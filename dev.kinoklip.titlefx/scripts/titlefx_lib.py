@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
     "preset": "title_typewriter",  # title.add 的 preset（Effect 库 > Titles 的 id）
     "lanes": 3,                 # 用几条视频轨；0 = 只用 cfg["tracks"]
     "tracks": [],               # 显式轨道名，例如 ["V10","V11"]；非空时覆盖 lanes
+    "plate_track": "",          # 底板轨（显式，例如 "V1"）；空 = 不铺底板
     "offset": 0,                # 所有 cue 整体后移的帧数（可为负）
     "gap": 2,                   # 同轨两条字幕之间至少留的帧数
     "max_lines": 2,
@@ -443,7 +444,7 @@ def count_reading_chars(text):
 
 
 class Cue:
-    __slots__ = ("text", "start", "end", "lane", "track", "clip", "source_id")
+    __slots__ = ("text", "start", "end", "lane", "track", "clip", "plate", "source_id")
 
     def __init__(self, text, start=-1, end=-1, source_id=""):
         self.text = text
@@ -452,6 +453,7 @@ class Cue:
         self.lane = 0
         self.track = ""
         self.clip = 0
+        self.plate = 0
         self.source_id = source_id
 
     @property
@@ -593,6 +595,83 @@ def subtitle_parts(style):
     text = next((item for item in elements if item.get("kind") == "text"), None)
     extras = [item for item in elements if item is not text]
     return text, extras
+
+
+def plate_source(style, cfg):
+    """字幕剪辑声明的底板来源：generator > composition > media，轨道必须显式。
+
+    `plate_track` 为空时不铺底板——批量脚本没有可靠办法猜“字幕轨下面那条”，
+    猜错会盖住画面或压到别的剪辑。
+    """
+    clip = subtitle_clip(style) or {}
+    source = {}
+    for key in ("media", "composition", "generator"):
+        value = clip.get(key) or cfg.get("plate_" + key)
+        if value:
+            source[key] = value
+    track = clip.get("plate_track") or cfg.get("plate_track") or ""
+    if not track or not source:
+        return None
+    source["track"] = str(track)
+    return source
+
+
+def media_pool():
+    return list(call("media.list").get("media") or [])
+
+
+def find_media(value, pool):
+    text = str(value)
+    for item in pool:
+        if text in (str(item.get("id") or ""), str(item.get("name") or ""),
+                    str(item.get("path") or "")):
+            return item
+    return None
+
+
+def generator_settings(source):
+    if isinstance(source, dict):
+        values = list(source.get("set") or [])
+        for key, value in (source.get("params") or {}).items():
+            values.append("%s=%s" % (key, value))
+        return values
+    return []
+
+
+def place_plate(cue, source, pool, fps):
+    """把一条底板放到 source["track"]；返回剪辑 id。失败抛 Abort，由调用方回滚。"""
+    track = source["track"]
+    start = int(cue.start)
+    duration = max(1, int(cue.duration()))
+    if source.get("generator"):
+        value = source["generator"]
+        generator = value.get("type") or value.get("id") if isinstance(value, dict) else value
+        if not generator:
+            raise Abort("底板生成器没有写 type/id")
+        args = {"generator": generator, "track": track, "at": start, "duration": duration}
+        values = generator_settings(value)
+        if values:
+            args["set"] = values
+        result = call("generator.add", **args)
+        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        if clip_id <= 0:
+            raise Abort("generator.add 没有返回剪辑 id")
+        return clip_id
+    value = source.get("media") or source.get("composition")
+    item = find_media(value, pool)
+    if item is None:
+        raise Abort("底板素材不在媒体池：%s（先在媒体池导入/建好）" % value)
+    length = 0
+    if item.get("durationUs") and fps:
+        length = int(int(item["durationUs"]) * float(fps) / 1000000)
+    use = min(duration, length) if length > 0 else duration
+    result = call("clip.add", media=str(item.get("id") or ""), track=track, at=start,
+                  **{"source-in": 0, "source-out": max(1, use)})
+    clips = result.get("clips") or []
+    clip_id = int((clips[0].get("id") if clips else 0) or 0)
+    if clip_id <= 0:
+        raise Abort("clip.add 没有返回底板剪辑 id")
+    return clip_id
 
 
 def text_element(style):
@@ -748,6 +827,9 @@ def clear_previous(state, tracks, dry):
     """rebuild：删掉上一次生成的、还在目标轨道上的字幕条。返回删除条数。"""
     live = [int(clip["id"]) for _entry, clip in title_entries(state)
             if clip.get("track") in tracks]
+    live += [int(entry.get("plate") or 0) for entry in state.get("cues", [])
+             if entry.get("plate")]
+    live = [clip_id for clip_id in dict.fromkeys(live) if clip_id > 0]
     if not live:
         return 0
     if dry:
@@ -870,7 +952,7 @@ def ensure_plate_bottom(clip_id, plate_id):
         call("title.layer_move", clip=clip_id, layer=plate_id, by=-index)
 
 
-def emit_cue(cue, style, cfg):
+def emit_cue(cue, style, cfg, plate=None, pool=None, fps=25.0):
     text, extras = subtitle_parts(style) if style.get("elements") else (None, [])
     text = text or {}
     args = {
@@ -918,6 +1000,9 @@ def emit_cue(cue, style, cfg):
         if values:
             effect_args["set"] = values
         call("effect.add", **effect_args)
+
+    if plate:
+        cue.plate = place_plate(cue, plate, pool or [], fps)
     return clip_id
 
 
@@ -975,6 +1060,26 @@ def build(cues, cfg, state=None, style=None):
     if not window:
         raise Abort("cursor=%d 已经超过 %d 条 cue，没有要做的了" % (cursor, len(pending)))
 
+    plate = plate_source(style, cfg)
+    pool = []
+    fps = project_fps()[0]
+    if plate:
+        names = {t["track"] for t in video_tracks()}
+        if plate["track"] not in names:
+            raise Abort("plate_track=%s 不存在（现有：%s）"
+                        % (plate["track"], ", ".join(sorted(names)) or "无"))
+        own_plates = {int(entry.get("plate") or 0) for entry in state.get("cues", [])}
+        for existing in clips_on(plate["track"]):
+            if int(existing.get("id") or 0) in own_plates:
+                continue
+            start = int(existing.get("start") or 0)
+            end = start + int(existing.get("duration") or 0)
+            for cue in window:
+                if cue.start < end and start < cue.end:
+                    raise Abort("底板轨 %s 上的剪辑 %s 与 %d-%d 重叠"
+                                % (plate["track"], existing.get("id"), cue.start, cue.end))
+        pool = media_pool()
+
     if dry:
         for cue in window:
             log("[dry-run] %s  %s" % (cue.track, describe_cue(cue)))
@@ -985,15 +1090,18 @@ def build(cues, cfg, state=None, style=None):
     emitted = 0
     for cue in window:
         try:
-            emit_cue(cue, style, cfg)
+            emit_cue(cue, style, cfg, plate=plate, pool=pool, fps=fps)
         except Exception as error:  # 一条失败不该留下半截工程
-            if cue.clip:
+            for clip_id, label in ((cue.clip, "剪辑"), (cue.plate, "底板")):
+                if not clip_id:
+                    continue
                 try:
-                    call("clip.delete", clip=[str(cue.clip)])
-                    log("回滚未完成的剪辑 %s" % cue.clip)
+                    call("clip.delete", clip=[str(clip_id)])
+                    log("回滚未完成的%s %s" % (label, clip_id))
                 except Exception:
                     pass
-                cue.clip = 0
+            cue.clip = 0
+            cue.plate = 0
             log("停止于 %s：%s" % (describe_cue(cue), error))
             break
         emitted += 1
@@ -1003,7 +1111,7 @@ def build(cues, cfg, state=None, style=None):
     state["cues"] = state.get("cues", [])
     for cue in window[:emitted]:
         entry = {"clip": cue.clip, "track": cue.track, "start": cue.start,
-                 "end": cue.end, "text": cue.text, "lane": cue.lane}
+                 "end": cue.end, "text": cue.text, "lane": cue.lane, "plate": cue.plate}
         replaced = False
         for old in state["cues"]:
             if old.get("clip") == cue.clip:

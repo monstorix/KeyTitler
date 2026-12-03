@@ -77,7 +77,7 @@ cd timing
 QT_QPA_PLATFORM=offscreen HOME=/tmp/tfx-home python3 -B tests/selftest.py
 # 全部通过（488 项）
 python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_selftest.py       # 42 项
-python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
+python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 ```
 
 新增回归：`timing/tests/selftest.py:626` `test_p0_regressions` 覆盖 copies 切模式、
@@ -127,7 +127,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
 | `7c24cd9` | 插件 v1 `motion.in=pop/typewriter` 引用未定义变量的崩溃 |
 | `24192e9` | 发布失败只恢复一次等待光标 |
 
-测试：timing 509 项、插件 47 项、桥接 27 项，全部通过。
+测试：timing 510 项、插件 48 项、桥接 34 项，全部通过。
 
 ## P2 文档收敛（本轮）
 
@@ -139,6 +139,6 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
 - `visual-editor.md`：三栏→两栏、176×99 缩略图、安全框吸附未接入、不做多剪辑同屏。
 - `goal-and-scope.md`：模板描述改 v2、两页签改两页、人名条不自动拆两行。
 - `handover.md`/`rules.md`：用户规则目录统一为 `~/.local/share/titlefx/data/languages/`；
-  effects 示例改 `params`；自检数 509。
+  effects 示例改 `params`；自检数 510。
 - `animated-elements.md`：人名条默认一行、轨道取最大 V+1。
 - `fields.json` 的 note 改为“只覆盖元素级字段，剪辑级仍有专用面板”。

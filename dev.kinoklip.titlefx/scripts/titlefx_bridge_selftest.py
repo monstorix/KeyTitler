@@ -19,7 +19,7 @@ KNOWN_COMMANDS = {
     "project.info", "track.list", "track.add", "clip.list", "clip.move", "clip.trim",
     "clip.delete", "title.add", "title.set", "title.layer_list", "title.layer_add",
     "title.layer_move", "keyframe.set", "effect.add", "effect.set", "effect.stack",
-    "media.list", "marker.list",
+    "media.list", "marker.list", "clip.add", "generator.add",
 }
 
 
@@ -31,6 +31,7 @@ class FakeBridge:
         self.layers = {}
         self.next_id = 100
         self.assigned = []
+        self.media_pool = []
 
     def log(self, *parts):
         pass
@@ -52,6 +53,21 @@ class FakeBridge:
             return {}
         if command == "clip.list":
             return {"clips": self.clips.get(args.get("track"), [])}
+        if command == "media.list":
+            return {"media": [dict(item) for item in self.media_pool]}
+        if command == "clip.add":
+            self.next_id += 1
+            clip = {"id": self.next_id, "track": args.get("track"),
+                    "start": args.get("at"), "duration": args.get("source-out")}
+            self.clips.setdefault(args.get("track"), []).append(clip)
+            return {"clips": [clip]}
+        if command == "generator.add":
+            self.next_id += 1
+            self.assigned.append(self.next_id)
+            self.clips.setdefault(args.get("track"), []).append(
+                {"id": self.next_id, "track": args.get("track"),
+                 "start": args.get("at"), "duration": args.get("duration")})
+            return {"clip": {"id": self.next_id}}
         if command == "title.add":
             self.next_id += 1
             self.assigned.append(self.next_id)
@@ -163,6 +179,60 @@ def main():
               and "shapeWidth=1500" in layer_adds[0].get("set", []), layer_adds)
         moves = fake.emitted("title.layer_move")
         check("底板压回最底", bool(moves) and moves[0].get("by") == -1, moves)
+
+        # 底板素材：显式 plate_track，按句铺媒体；id 从 clip.add 的 clips 里读
+        plate_cfg = dict(cfg)
+        plate_cfg.update({"tracks": ["V2"], "plate_track": "V1"})
+        plate_style = fx.load_style("variety")
+        plate_style["clips"][0].update({"media": "/tmp/plate.mov"})
+        fake.media_pool = [{"id": "m1", "name": "plate.mov", "kind": "file",
+                            "path": "/tmp/plate.mov", "durationUs": 40 * 40000}]
+        fake.calls.clear()
+        fx.build([fx.Cue("带底板", 500, 540)], plate_cfg, style=plate_style)
+        plate_adds = fake.emitted("clip.add")
+        check("底板按句铺到指定轨",
+              len(plate_adds) == 1 and plate_adds[0]["track"] == "V1"
+              and plate_adds[0]["at"] == 500 and plate_adds[0]["media"] == "m1", plate_adds)
+        plate_id = fx.load_state()["cues"][-1].get("plate")
+        check("状态记了底板 id",
+              plate_id == fake.clips["V1"][-1]["id"], (plate_id, fake.clips["V1"][-1]))
+
+        # 生成器底板：generator.add 返回 clip，set 来自 generator.set
+        gen_style = fx.load_style("variety")
+        gen_style["clips"][0].update({"media": "",
+                                      "generator": {"type": "solid_color",
+                                                    "set": ["color=black"]}})
+        fake.calls.clear()
+        fx.build([fx.Cue("生成底板", 560, 600)], plate_cfg, style=gen_style)
+        gens = fake.emitted("generator.add")
+        check("生成器底板走 generator.add",
+              len(gens) == 1 and gens[0]["generator"] == "solid_color"
+              and gens[0]["set"] == ["color=black"], gens)
+        check("生成器底板 id 记账",
+              fx.load_state()["cues"][-1].get("plate") == fake.assigned[-1],
+              (fx.load_state()["cues"][-1], fake.assigned[-3:]))
+
+        # 底板素材缺失：整条回滚，不留半截标题，也不写状态
+        fake.media_pool = []
+        bad_style = fx.load_style("variety")
+        bad_style["clips"][0].update({"media": "/tmp/nope.mov"})
+        fake.calls.clear()
+        result_bad = fx.build([fx.Cue("坏底板", 620, 660)], plate_cfg, style=bad_style)
+        check("底板失败回滚标题",
+              result_bad["emitted"] == 0 and bool(fake.emitted("clip.delete")),
+              (result_bad, fake.emitted("clip.delete")))
+        check("坏条不写状态",
+              all(entry.get("text") != "坏底板" for entry in fx.load_state()["cues"]),
+              fx.load_state()["cues"][-2:])
+
+        # 底板轨被别的剪辑占用：发布前就拒绝，不删旧、不加新
+        fake.clips["V1"] = [{"id": 900, "start": 700, "duration": 40}]
+        caught = None
+        try:
+            fx.build([fx.Cue("占用", 700, 740)], plate_cfg, style=plate_style)
+        except fx.Abort as error:
+            caught = error
+        check("底板轨占用时拒绝", caught is not None and "重叠" in str(caught), caught)
 
         # 带特效的样式
         style = fx.load_style("variety")
