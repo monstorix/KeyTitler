@@ -498,6 +498,9 @@ dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
   「文件 → 对账当前稿件」可手动查一次（打开带 `doc.api` 的文档时也会静默对账）；
 - 署名（`role=signature`）、纯标签行（如 `【新媒用稿】`）、与标题重复的行都不会变成字幕；
 - `doc.api` 记住 `{id, ver, etag, fetched_at, index_map}`（段落 → cue 位置）；时间码仍全部在本地打。
+- **类型列与下拉同源**：导入时 cue 会带 `content`（lead/vo/sync/live…），表格「类型」列与
+  左侧类型下拉都显示规则里的 label（导语/正文/同期声/现场声），改下拉会同时更新
+  显示类型与上屏 kind（导语仍按正文上屏）。
 
 接口与映射细节见 `docs/manuscript-api.md`。
 

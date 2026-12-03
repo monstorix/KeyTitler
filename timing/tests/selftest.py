@@ -1357,6 +1357,18 @@ def test_main_menu():
     check("声音入口已标准化",
           window.act_timeline.text().startswith("获取时间轴声音"),
           window.act_timeline.text())
+    check("类型下拉含导语", window.kind_box.findData("lead") >= 0,
+          [window.kind_box.itemText(i) for i in range(window.kind_box.count())])
+    window.document.cues = [docmod.Cue(text="导语一句", start=0, end=10, kind="vo",
+                                       content="lead"),
+                            docmod.Cue(text="正文一句", start=10, end=20, kind="vo",
+                                       content="vo")]
+    window._refresh_all()
+    check("类型列区分导语",
+          window.table.item(0, 1).text() == "导语"
+          and window.table.item(1, 1).text() == "正文",
+          (window.table.item(0, 1).text(), window.table.item(1, 1).text()))
+    window.select_row(0) if hasattr(window, "select_row") else None
     check("菜单有语言入口",
           {"zh-Hans", "en"} <= set(window._language_actions), list(window._language_actions))
     window.set_language("en")
@@ -2068,6 +2080,9 @@ def test_api():
               calls and calls[0][1].get("Authorization") == "Bearer oa_test", calls[:1])
         content = client.content(10231)
         cues = api_mod.to_cues(content.get("paragraphs"), max_chars=12)
+        check("生成 cue 带内容类型",
+              {cue.get("content") for cue in cues} == {"lead", "sync", "live", "vo"},
+              [cue.get("content") for cue in cues[:4]])
         only_sync = api_mod.to_cues(content.get("paragraphs"), 12, "", ["sync"])
         check("按类型只拉同期声",
               bool(only_sync) and all(cue["kind"] == "sync" for cue in only_sync)
@@ -2303,6 +2318,11 @@ def test_incremental_update():
           window.document.api.get("index_map") == {"1": [0, 1], "2": [2], "3": [3]},
           window.document.api.get("index_map"))
     check("元数据升版", window.document.api.get("ver") == 4, window.document.api)
+    check("cue 内容类型可存",
+          docmod.Cue(text="x", content="lead").to_json().get("content") == "lead"
+          and docmod.Cue.from_json(
+              docmod.Cue(text="x", content="lead").to_json()).content == "lead",
+          docmod.Cue(text="x", content="lead").to_json())
     window.dirty = False
     window.close()
     application.processEvents()

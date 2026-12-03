@@ -438,8 +438,7 @@ class MainWindow(QMainWindow):
         panel.addWidget(self._divider())
         form = QFormLayout()
         self.kind_box = QComboBox()
-        for label, value in (("正文", "vo"), ("同期声", "sync"), ("现场声", "live")):
-            self.kind_box.addItem(label, value)
+        self._fill_kind_box()
         self.kind_box.currentIndexChanged.connect(self._meta_changed)
         form.addRow("类型", self.kind_box)
         self.speaker_edit = QLineEdit()
@@ -628,6 +627,7 @@ class MainWindow(QMainWindow):
         self._undo.clear()      # 换文档了，不跨文档撤销
         self._redo.clear()
         docmod.apply_language(self.document.language)
+        self._fill_kind_box()
         if self.document.api.get("id"):
             self.check_manuscript(quiet=True)
         if self.document.source == "timeline":
@@ -838,10 +838,37 @@ class MainWindow(QMainWindow):
                                   total_frames / fps, chars / len(timed) if timed else 0))
         self._update_title()
 
+    def _fill_kind_box(self) -> None:
+        """类型下拉 = 当前语言的内容类型（导语/正文/同期声/现场声…）。"""
+        current = self.kind_box.currentData()
+        self.kind_box.blockSignals(True)
+        self.kind_box.clear()
+        for spec in manuscript.content_types():
+            self.kind_box.addItem(str(spec.get("label") or spec.get("id")),
+                                  str(spec.get("id")))
+        if current:
+            index = self.kind_box.findData(current)
+            self.kind_box.setCurrentIndex(max(0, index))
+        self.kind_box.blockSignals(False)
+
+    def _content_spec(self, content: str, kind: str = "") -> dict:
+        specs = manuscript.content_types()
+        for spec in specs:
+            if content and str(spec.get("id")) == content:
+                return spec
+        for spec in specs:
+            if kind and str(spec.get("cue")) == kind and str(spec.get("id")) != "lead":
+                return spec
+        return specs[0] if specs else {"id": "vo", "label": "正文", "cue": "vo"}
+
+    def _content_label(self, cue) -> str:
+        spec = self._content_spec(cue.content, cue.kind)
+        return str(spec.get("label") or KIND_LABELS.get(cue.kind, ""))
+
     def _fill_row(self, row: int) -> None:
         cue = self.document.cues[row]
         fps = self.document.fps
-        values = [str(row + 1), KIND_LABELS.get(cue.kind, ""),
+        values = [str(row + 1), self._content_label(cue),
                   docmod.format_tc(cue.start, fps), docmod.format_tc(cue.end, fps),
                   str(cue.duration()), str(cue.chars()), "%.1f" % cue.cps(fps),
                   cue.text.replace("\n", NEWLINE)]
@@ -955,7 +982,8 @@ class MainWindow(QMainWindow):
                 cue = self.document.cues[self.current]
                 self.meta_title.setText("当前句 · %d/%d"
                                         % (self.current + 1, len(self.document.cues)))
-                index = self.kind_box.findData(cue.kind)
+                spec = self._content_spec(cue.content, cue.kind)
+                index = self.kind_box.findData(str(spec.get("id")))
                 self.kind_box.setCurrentIndex(index if index >= 0 else 0)
                 if self.speaker_edit.text() != cue.speaker:
                     self.speaker_edit.setText(cue.speaker)
@@ -1000,13 +1028,17 @@ class MainWindow(QMainWindow):
         if self._meta_loading or not (0 <= self.current < len(self.document.cues)):
             return
         cue = self.document.cues[self.current]
-        kind = self.kind_box.currentData() or ""
+        content = self.kind_box.currentData() or ""
+        spec = self._content_spec(content)
+        kind = str(spec.get("cue") or "vo")
         speaker = self.speaker_edit.text().strip()
         style = self.cue_style_box.currentData() or ""
         motion = self.motion_box.currentData() or ""
-        if (cue.kind, cue.speaker, cue.style, cue.motion) == (kind, speaker, style, motion):
+        if (cue.content, cue.kind, cue.speaker, cue.style, cue.motion) == (
+                content, kind, speaker, style, motion):
             return
         self._snapshot()
+        cue.content = content
         cue.kind, cue.speaker, cue.style, cue.motion = kind, speaker, style, motion
         self.dirty = True
         self._loading = True
@@ -1159,6 +1191,7 @@ class MainWindow(QMainWindow):
                 len(self.document.cues))
             self.document.cues.append(docmod.Cue(text=piece["text"], style="",
                                                  motion="fade", kind=piece["kind"],
+                                                 content=piece.get("content") or "",
                                                  speaker=piece.get("speaker") or ""))
         meta = dict(dialog.meta)
         meta["fetched_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -1167,13 +1200,17 @@ class MainWindow(QMainWindow):
         self.document.api = meta
         self.dirty = True
         self._refresh_all()
-        counts = {"vo": 0, "sync": 0, "live": 0}
+        counts: dict = {}
         for piece in dialog.cues:
-            counts[piece["kind"]] = counts.get(piece["kind"], 0) + 1
-        self.statusBar().showMessage(
-            "稿件 #%s（ver %s）：正文 %d · 同期声 %d · 现场声 %d"
-            % (meta.get("id") or "?", meta.get("ver") or "?",
-               counts["vo"], counts["sync"], counts["live"]))
+            counts[piece.get("content") or piece["kind"]] = \
+                counts.get(piece.get("content") or piece["kind"], 0) + 1
+        labels = {str(spec.get("id")): str(spec.get("label") or spec.get("id"))
+                  for spec in manuscript.content_types()}
+        detail = " · ".join("%s %d" % (labels.get(key, key), value)
+                            for key, value in counts.items())
+        self.statusBar().showMessage("稿件 #%s（ver %s）：%s"
+                                     % (meta.get("id") or "?", meta.get("ver") or "?",
+                                        detail))
 
     def _apply_incremental(self, dialog) -> None:
         """同篇增量：按段落 index 重建 cue，未变/同长度段落保留已打时间。"""
@@ -1205,6 +1242,7 @@ class MainWindow(QMainWindow):
                                           style=base.style if base else "",
                                           motion=base.motion if base else "fade",
                                           kind=cue["kind"],
+                                          content=cue.get("content") or "",
                                           speaker=cue.get("speaker") or "",
                                           start=base.start if base else 0,
                                           end=base.end if base else 0))
@@ -1694,6 +1732,7 @@ class MainWindow(QMainWindow):
         self.document.language = language_id
         docmod.apply_language(language_id)
         self._sync_language_actions()
+        self._fill_kind_box()
         self.dirty = True
         profile = docmod.load_language(language_id)
         self.statusBar().showMessage("规则语言：%s（%s）"

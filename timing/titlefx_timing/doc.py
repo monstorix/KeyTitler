@@ -89,7 +89,8 @@ class Cue:
     start: int = 0
     end: int = 0
     text: str = ""
-    kind: str = ""          # "" | "vo"（正文）| "sync"（同期声）
+    kind: str = ""          # "" | "vo"（正文）| "sync"（同期声）| "live"（现场声）
+    content: str = ""       # 内容类型 id（导语/正文/同期声…）；空 = 按 kind 兼容旧文档
     speaker: str = ""       # 同期声的说话人（不进字幕，只作备注）
     style: str = ""
     motion: str = ""
@@ -120,7 +121,7 @@ class Cue:
 
     def to_json(self) -> dict:
         return {"start": self.start, "end": self.end, "text": self.text,
-                "kind": self.kind, "speaker": self.speaker,
+                "kind": self.kind, "content": self.content, "speaker": self.speaker,
                 "style": self.style, "motion": self.motion,
                 "clip": self.clip, "layer": self.layer, "block": self.block,
                 "pub": self.pub}
@@ -132,6 +133,7 @@ class Cue:
         cue.end = int(data.get("end") or 0)
         cue.text = data.get("text") or ""
         cue.kind = data.get("kind") or ""
+        cue.content = data.get("content") or ""
         cue.speaker = data.get("speaker") or ""
         cue.style = data.get("style") or ""
         cue.motion = data.get("motion") or ""

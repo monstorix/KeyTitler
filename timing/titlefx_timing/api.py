@@ -198,12 +198,14 @@ def to_cues(paragraphs, max_chars: int | None = None, title: str = "",
     for piece in pieces(paragraphs, title, contents):
         if piece["kind"] == "vo":
             for part in segmentation.split_cue(piece["text"], limit):
-                cues.append({"kind": "vo", "speaker": "", "text": part,
+                cues.append({"content": piece["content"], "kind": "vo",
+                             "speaker": "", "text": part,
                              "index": piece["index"]})
             continue
         for speaker, body in manuscript.speaker_segments(piece["text"]):
             for part in segmentation.split_cue(body, limit):
-                cues.append({"kind": piece["kind"], "speaker": speaker, "text": part,
+                cues.append({"content": piece["content"], "kind": piece["kind"],
+                             "speaker": speaker, "text": part,
                              "index": piece["index"]})
     return cues
 
