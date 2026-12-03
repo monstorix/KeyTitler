@@ -2602,6 +2602,72 @@ def test_incremental_update():
           and docmod.Cue.from_json(
               docmod.Cue(text="x", content="lead").to_json()).content == "lead",
           docmod.Cue(text="x", content="lead").to_json())
+    check("cue 段落号可存",
+          docmod.Cue(text="x", paragraph=5).to_json().get("paragraph") == 5
+          and docmod.Cue.from_json(
+              docmod.Cue(text="x", paragraph=5).to_json()).paragraph == 5,
+          docmod.Cue(text="x", paragraph=5).to_json())
+
+    # 重断/整理会打乱 index_map；段落号还在就不能贴错句
+    window.document.cues = [
+        docmod.Cue(start=10, end=15, text="A1", paragraph=1),
+        docmod.Cue(start=16, end=25, text="A2", paragraph=1),
+        docmod.Cue(start=30, end=40, text="B", paragraph=2),
+    ]
+    window.document.api = {
+        "id": 7, "ver": 5, "etag": "e2",
+        "paragraphs": {"1": "A", "2": "B"},
+        "index_map": {"1": [2], "2": [0, 1]},   # 故意错位
+    }
+    fake2 = types.SimpleNamespace(
+        paragraph_texts={"1": "A", "2": "B 改", "3": "C"},
+        cues=[{"index": 1, "kind": "vo", "speaker": "", "text": "A1"},
+              {"index": 1, "kind": "vo", "speaker": "", "text": "A2"},
+              {"index": 2, "kind": "vo", "speaker": "", "text": "B 改"},
+              {"index": 3, "kind": "vo", "speaker": "", "text": "C"}],
+        meta={"id": 7, "ver": 6, "etag": "e3"})
+    window._apply_incremental(fake2)
+    cues = window.document.cues
+    check("段落号优先于错位的 index_map",
+          [cue.text for cue in cues] == ["A1", "A2", "B 改", "C"], [cue.text for cue in cues])
+    check("段落号分组保留时间",
+          cues[0].start == 10 and cues[1].start == 16 and cues[2].start == 30,
+          [(cue.start, cue.end) for cue in cues])
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
+def test_tidy_runs():
+    print("整理短句按类型分组")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document.cues = [
+        docmod.Cue(start=0, end=10, text="嗯", kind="vo"),
+        docmod.Cue(start=10, end=20, text="对", kind="sync", speaker="张三"),
+    ]
+    window.tidy_cues()
+    check("导语和同期声不并句",
+          len(window.document.cues) == 2
+          and [cue.kind for cue in window.document.cues] == ["vo", "sync"],
+          [(cue.text, cue.kind) for cue in window.document.cues])
+    window.document.cues = [
+        docmod.Cue(start=0, end=10, text="嗯", kind="vo"),
+        docmod.Cue(start=10, end=20, text="好", kind="vo"),
+    ]
+    window.tidy_cues()
+    check("同类型短句还能合",
+          len(window.document.cues) == 1 and window.document.cues[0].start == 0
+          and window.document.cues[0].end == 20,
+          [(cue.text, cue.start, cue.end) for cue in window.document.cues])
     window.dirty = False
     window.close()
     application.processEvents()
@@ -2719,6 +2785,7 @@ def main():
     test_settings()
     test_manuscript_dialog()
     test_incremental_update()
+    test_tidy_runs()
     test_style_override()
     test_template()
     test_animation()

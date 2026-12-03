@@ -1205,10 +1205,11 @@ class MainWindow(QMainWindow):
         for piece in dialog.cues:
             index_map.setdefault(str(piece.get("index") or ""), []).append(
                 len(self.document.cues))
-            self.document.cues.append(docmod.Cue(text=piece["text"], style="",
-                                                 motion="fade", kind=piece["kind"],
-                                                 content=piece.get("content") or "",
-                                                 speaker=piece.get("speaker") or ""))
+            self.document.cues.append(docmod.Cue(
+                text=piece["text"], style="", motion="fade", kind=piece["kind"],
+                content=piece.get("content") or "",
+                paragraph=int(piece.get("index") or 0),
+                speaker=piece.get("speaker") or ""))
         meta = dict(dialog.meta)
         meta["fetched_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         meta["index_map"] = index_map
@@ -1242,6 +1243,10 @@ class MainWindow(QMainWindow):
             return
         old_map = meta.get("index_map") or {}
         old_cues = list(self.document.cues)
+        old_by_paragraph: dict = {}
+        for cue in old_cues:
+            if cue.paragraph:
+                old_by_paragraph.setdefault(cue.paragraph, []).append(cue)
         new_by_index: dict = {}
         for cue in dialog.cues:
             new_by_index.setdefault(str(cue.get("index") or ""), []).append(cue)
@@ -1250,15 +1255,26 @@ class MainWindow(QMainWindow):
         for index in sorted(new_paragraphs,
                             key=lambda value: (int(value) if str(value).isdigit() else 0,
                                                value)):
-            olds = [old_cues[position] for position in old_map.get(index, [])
-                    if 0 <= position < len(old_cues)]
-            for position, cue in enumerate(new_by_index.get(index, [])):
-                base = olds[position] if position < len(olds) else None
+            key = int(index) if str(index).isdigit() else 0
+            # 重断/整理会打乱 index_map，但每句自带段落号；两者都失效才退回位置。
+            if key in old_by_paragraph:
+                olds = list(old_by_paragraph[key])
+            else:
+                olds = [old_cues[position] for position in old_map.get(index, [])
+                        if 0 <= position < len(old_cues)]
+            news = new_by_index.get(index, [])
+            for position, cue in enumerate(news):
+                # 段内句数没变时可以按位置沿用时间；句数变了只认文字完全相同的句子。
+                base = None
+                if position < len(olds) and (len(olds) == len(news)
+                                             or olds[position].text == cue["text"]):
+                    base = olds[position]
                 rebuilt.append(docmod.Cue(text=cue["text"],
                                           style=base.style if base else "",
                                           motion=base.motion if base else "fade",
                                           kind=cue["kind"],
                                           content=cue.get("content") or "",
+                                          paragraph=key,
                                           speaker=cue.get("speaker") or "",
                                           start=base.start if base else 0,
                                           end=base.end if base else 0))
@@ -1379,6 +1395,7 @@ class MainWindow(QMainWindow):
             changed += 1
             for index, (text, start, end) in enumerate(parts):
                 piece = docmod.Cue(start=start, end=end, text=text, kind=cue.kind,
+                                   content=cue.content, paragraph=cue.paragraph,
                                    speaker=cue.speaker, style=cue.style, motion=cue.motion)
                 if index == 0:
                     # 首片继承原剪辑：发布时靠它把旧剪辑/旧块删干净
@@ -1441,9 +1458,28 @@ class MainWindow(QMainWindow):
         cues = self.document.cues
         if not cues:
             return
-        items = [(cue.text, cue.start, cue.end) for cue in cues]
-        tidied, groups = segmentation.tidy(items, self.document.cue_max_chars)
-        if len(tidied) == len(items) and all(a == b for a, b in zip(items, tidied)):
+        # 按 (kind, speaker) 分段整理：导语/正文/同期声不能互相并句，
+        # 否则并完的句子会带上错误的类型和署名。
+        runs, current = [], []
+        for index, cue in enumerate(cues):
+            key = (cue.kind, cue.content, cue.speaker)
+            if current and key != (cues[current[0]].kind, cues[current[0]].content,
+                                   cues[current[0]].speaker):
+                runs.append(current)
+                current = []
+            current.append(index)
+        if current:
+            runs.append(current)
+        tidied, groups = [], []
+        for run in runs:
+            items = [(cues[index].text, cues[index].start, cues[index].end)
+                     for index in run]
+            part, members = segmentation.tidy(items, self.document.cue_max_chars)
+            tidied.extend(part)
+            groups.extend([[run[member] for member in group] for group in members])
+        if len(tidied) == len(cues) and all(
+                tidied[index] == (cue.text, cue.start, cue.end)
+                for index, cue in enumerate(cues)):
             self.statusBar().showMessage("没有短于 %d 字的句子，不用整理"
                                          % segmentation.MIN_TAIL)
             return
@@ -1452,6 +1488,7 @@ class MainWindow(QMainWindow):
         for (text, start, end), members in zip(tidied, groups):
             first = cues[members[0]]
             piece = docmod.Cue(start=start, end=end, text=text, kind=first.kind,
+                               content=first.content, paragraph=first.paragraph,
                                speaker=first.speaker, style=first.style, motion=first.motion,
                                clip=first.clip, layer=first.layer, block=first.block,
                                pub=first.pub)
