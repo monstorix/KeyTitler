@@ -2001,6 +2001,111 @@ def test_rules():
           (segmentation.MODE, manuscript.SYNC_WORDS[:2]))
 
 
+def test_api():
+    print("稿件 API")
+    import json
+    import tempfile
+    from titlefx_timing import api as api_mod
+
+    folder = tempfile.mkdtemp(prefix="titlefx-api-")
+    try:
+        keyed = os.path.join(folder, "keyed.env")
+        with open(keyed, "w", encoding="utf-8") as handle:
+            handle.write("TITLEFX_API_TOKEN=oa_demo_token\nTITLEFX_API_BASE=http://example/api\n")
+        bare = os.path.join(folder, "bare.env")
+        with open(bare, "w", encoding="utf-8") as handle:
+            handle.write("oa_bare_token\n")
+        os.environ.pop("TITLEFX_API_TOKEN", None)
+        os.environ.pop("TITLEFX_API_BASE", None)
+        config = api_mod.load_config(env_path=keyed,
+                                     user_path=os.path.join(folder, "none.json"))
+        check("读 key=value 的 .env",
+              config["token"] == "oa_demo_token" and config["base"] == "http://example/api",
+              {k: api_mod.mask(v) if k == "token" else v for k, v in config.items()})
+        single = api_mod.load_config(env_path=bare,
+                                     user_path=os.path.join(folder, "none.json"))
+        check("裸 token 也认", single["token"] == "oa_bare_token",
+              api_mod.mask(single["token"]))
+        check("token 脱敏", "demo" not in api_mod.mask("oa_demo_token"),
+              api_mod.mask("oa_demo_token"))
+
+        calls = []
+        item = {"id": 10231, "title": "测试稿件", "ver": 3,
+                "updated_at": "2026-12-02 09:12:00",
+                "reporter": {"id": 12, "name": "张三"}}
+
+        def transport(url, headers, timeout):
+            calls.append((url, headers))
+            if "page=2" in url:
+                return 200, json.dumps({"ok": True, "data": {"items": [
+                    dict(item, id=10232)], "meta": {"page": 2, "pages": 2}}})
+            if "format=paragraphs" in url:
+                return 200, json.dumps({"ok": True, "data": {"paragraphs": [
+                    {"index": 1, "text": "【导语】今天上午县里召开冬季安全生产工作会议",
+                     "kind": "normal", "role": "lead", "marker": "【导语】"},
+                    {"index": 2, "text": "【同期声】某村村民 李四：我们村的道路修好以后出行方便多了",
+                     "kind": "sync", "role": "sync", "marker": "【同期声】"},
+                    {"index": 3, "text": "【现场声】机器轰鸣声不断工人们正在施工",
+                     "kind": "scene", "role": "scene", "marker": "【现场声】"},
+                    {"index": 4, "text": "记者/张三", "kind": "normal",
+                     "role": "signature", "marker": ""},
+                ]}})
+            return 200, json.dumps({"ok": True, "data": {"items": [item],
+                                                       "meta": {"page": 1, "pages": 2}}})
+
+        client = api_mod.Client(base="http://x/api", token="oa_test", transport=transport)
+        items = client.docs("2026-12-02")
+        check("列表自动翻页", [row["id"] for row in items] == [10231, 10232], items)
+        check("请求带 Bearer",
+              calls and calls[0][1].get("Authorization") == "Bearer oa_test", calls[:1])
+        content = client.content(10231)
+        cues = api_mod.to_cues(content.get("paragraphs"), max_chars=12)
+        kinds = sorted({cue["kind"] for cue in cues})
+        check("三种段落都认", kinds == ["live", "sync", "vo"], kinds)
+        check("署名不上屏", all("张三" not in cue["text"] for cue in cues),
+              [cue["text"] for cue in cues])
+        check("标签已剥掉",
+              all(not cue["text"].startswith("【") for cue in cues), cues[:2])
+        synced = [cue for cue in cues if cue["kind"] == "sync"]
+        check("同期声拆出说话人",
+              bool(synced) and "李四" in synced[0]["speaker"], synced)
+        check("每句不超上限", all(len(cue["text"]) <= 12 for cue in cues),
+              [len(cue["text"]) for cue in cues])
+        forbidden = set(segmentation.NO_LINE_START)
+        check("行首不禁则",
+              all(not cue["text"] or cue["text"][0] not in forbidden for cue in cues),
+              [cue["text"] for cue in cues])
+        summary = api_mod.DocSummary.from_item(item)
+        check("列表项能摘要", summary.id == 10231 and summary.reporter == "张三",
+              summary)
+
+        def failing(url, headers, timeout):
+            return 401, json.dumps({"ok": False, "error": {"code": "unauthorized",
+                                                           "message": "bad token"}})
+
+        try:
+            api_mod.Client(base="http://x/api", token="oa_bad", transport=failing).docs("2026-12-02")
+            check("401 会报错", False)
+        except api_mod.ApiError as error:
+            check("401 会报错", error.code == "unauthorized" and error.status == 401,
+                  (error.code, error.status))
+
+        attempts = []
+
+        def flaky(url, headers, timeout):
+            attempts.append(url)
+            return 500, "{}"
+
+        try:
+            api_mod.Client(base="http://x/api", token="oa_x", transport=flaky).docs("2026-12-02")
+        except api_mod.ApiError:
+            pass
+        check("5xx 只重试一次", len(attempts) == 2, len(attempts))
+    finally:
+        import shutil
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_protocol():
     print("控制协议")
     import base64
@@ -2107,6 +2212,7 @@ def main():
     test_composition_plate()
     test_main_menu()
     test_template_library()
+    test_api()
     test_style_override()
     test_template()
     test_animation()
