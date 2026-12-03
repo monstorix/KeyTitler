@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import os
+
 import copy
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -382,9 +384,43 @@ class CanvasEditor(QWidget):
             painter.setBrush(QColor(74, 163, 255, 40))
             painter.drawRect(QRectF(start, end).normalized())
 
+    def plate_caption(self) -> str:
+        """当前剪辑的底板来源（画布上只能画个示意，不去解视频）。"""
+        for clip in self.draft.get("clips") or []:
+            if str(clip.get("id") or "") != str(self.clip_id):
+                continue
+            media = str(clip.get("media") or "").strip()
+            if media:
+                return os.path.basename(media)
+            composition = str(clip.get("composition") or "").strip()
+            if composition:
+                return "合成 · %s" % composition
+            generator = clip.get("generator") or {}
+            if isinstance(generator, dict) and generator.get("type"):
+                return "生成 · %s" % generator.get("type")
+        return ""
+
     def _paint_element(self, painter: QPainter, frame: QRectF, scale: float,
                        element: dict) -> None:
         paint_element(painter, frame, scale, element, self.lines_for(element))
+        caption = self.plate_caption() if element.get("role") == "plate" else ""
+        if not caption:
+            return
+        rect = element_rect_in(frame, scale, element, self.lines_for(element))
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setPen(QPen(QColor(255, 255, 255, 70), 1))
+        step = max(8, int(18 * scale))
+        x = rect.left() - rect.height()
+        while x < rect.right():
+            painter.drawLine(int(x), int(rect.bottom()),
+                             int(x + rect.height()), int(rect.top()))
+            x += step
+        painter.setPen(QPen(QColor(255, 255, 255, 190), 1))
+        painter.setFont(QFont("Sans Serif", max(7, int(10 * scale))))
+        painter.drawText(rect.adjusted(6, 4, -6, -4),
+                         Qt.AlignLeft | Qt.AlignBottom, caption)
+        painter.restore()
 
     # ---- 交互 ----
     def mousePressEvent(self, event) -> None:
