@@ -612,6 +612,7 @@ class MainWindow(QMainWindow):
                                         fps=self.document.fps)
         self.document.language = "zh-Hans"
         docmod.apply_language(self.document.language)
+        self.document.cue_max_chars = docmod.cue_max_for_language(self.document.language)
         self._refresh_all()
         self.dirty = False
 
@@ -1750,9 +1751,13 @@ class MainWindow(QMainWindow):
         self._fill_kind_box()
         self.dirty = True
         profile = docmod.load_language(language_id)
-        self.statusBar().showMessage("规则语言：%s（%s）"
+        limit = docmod.cue_max_for_language(language_id)
+        if self.document.cue_max_chars != limit:
+            self.document.cue_max_chars = limit
+            self.chars_spin.setValue(limit)
+        self.statusBar().showMessage("规则语言：%s（%s，每句最多 %d）"
                                      % (profile.get("name") or language_id,
-                                        profile.get("mode") or "chars"))
+                                        profile.get("mode") or "chars", limit))
 
     def _sync_language_actions(self) -> None:
         action = self._language_actions.get(self.document.language)

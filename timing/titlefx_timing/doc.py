@@ -256,7 +256,10 @@ class Document:
         doc.qc_cps = float(data.get("qc_cps", 9.0))
         doc.qc_line_chars = int(data.get("qc_line_chars", 20))
         doc.qc_max_lines = int(data.get("qc_max_lines", 2))
-        doc.cue_max_chars = int(data.get("cue_max_chars", 18))
+        # 旧文档没有这个键时按语言取默认（英文 6 词、中文 18 字），
+        # 不再一律写死 18。
+        doc.cue_max_chars = int(data.get("cue_max_chars")
+                                or cue_max_for_language(doc.language))
         doc.clean_punctuation = bool(data.get("clean_punctuation", True))
         doc.style_override = dict(data.get("style_override") or {})
         doc.nameplate = bool(data.get("nameplate", False))
@@ -450,6 +453,16 @@ def language_ids() -> list:
 
 def load_language(language: str) -> dict:
     return rulemod.load_language(language)
+
+
+def cue_max_for_language(language: str) -> int:
+    """该语言的默认每句上限（中文按字，英文按词）；缺省回退 18。"""
+    profile = load_language(language or "zh-Hans")
+    cue = (profile.get("segmentation") or {}).get("cue") or {}
+    try:
+        return max(1, int(cue.get("max_chars") or 18))
+    except (TypeError, ValueError):
+        return 18
 
 
 def apply_language(language: str) -> dict:

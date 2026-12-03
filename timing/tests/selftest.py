@@ -2259,6 +2259,10 @@ def test_rules():
     check("代码用的是同一份数据",
           segmentation.MAX_CHARS == int(segmentation_rules["cue"]["max_chars"]),
           (segmentation.MAX_CHARS, segmentation_rules["cue"]["max_chars"]))
+    check("按语言取每句上限",
+          docmod.cue_max_for_language("zh-Hans") == 18
+          and docmod.cue_max_for_language("en") == 6,
+          (docmod.cue_max_for_language("zh-Hans"), docmod.cue_max_for_language("en")))
 
     import json
     import shutil
