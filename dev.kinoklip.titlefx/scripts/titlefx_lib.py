@@ -613,6 +613,9 @@ def plate_source(style, cfg):
     `plate_track` 为空时不铺底板——批量脚本没有可靠办法猜“字幕轨下面那条”，
     猜错会盖住画面或压到别的剪辑。
     """
+    if any(item.get("role") == "plate" and not item.get("enabled", True)
+           for item in resolve_elements(style)):
+        return None
     clip = subtitle_clip(style) or {}
     source = {}
     for key in ("media", "composition", "generator"):
@@ -1093,6 +1096,9 @@ def build(cues, cfg, state=None, style=None):
         if plate["track"] not in names:
             raise Abort("plate_track=%s 不存在（现有：%s）"
                         % (plate["track"], ", ".join(sorted(names)) or "无"))
+        if plate["track"] in tracks:
+            raise Abort("plate_track=%s 是字幕轨，底板要放到字幕下面的一条轨"
+                        % plate["track"])
         own_plates = {int(entry.get("plate") or 0) for entry in state.get("cues", [])}
         for existing in clips_on(plate["track"]):
             if int(existing.get("id") or 0) in own_plates:

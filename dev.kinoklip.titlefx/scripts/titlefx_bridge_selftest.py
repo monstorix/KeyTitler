@@ -200,7 +200,7 @@ def main():
         # 底板素材：显式 plate_track，按句铺媒体；id 从 clip.add 的 clips 里读
         plate_cfg = dict(cfg)
         plate_cfg.update({"tracks": ["V2"], "plate_track": "V1"})
-        plate_style = fx.load_style("variety")
+        plate_style = fx.load_style("newsbar")
         plate_style["clips"][0].update({"media": "/tmp/plate.mov"})
         fake.media_pool = [{"id": "m1", "name": "plate.mov", "kind": "file",
                             "path": "/tmp/plate.mov", "durationUs": 40 * 40000}]
@@ -215,7 +215,7 @@ def main():
               plate_id == fake.clips["V1"][-1]["id"], (plate_id, fake.clips["V1"][-1]))
 
         # 生成器底板：generator.add 返回 clip，set 来自 generator.set
-        gen_style = fx.load_style("variety")
+        gen_style = fx.load_style("newsbar")
         gen_style["clips"][0].update({"media": "",
                                       "generator": {"type": "solid_color",
                                                     "set": ["color=black"]}})
@@ -231,7 +231,7 @@ def main():
 
         # 底板素材缺失：整条回滚，不留半截标题，也不写状态
         fake.media_pool = []
-        bad_style = fx.load_style("variety")
+        bad_style = fx.load_style("newsbar")
         bad_style["clips"][0].update({"media": "/tmp/nope.mov"})
         fake.calls.clear()
         result_bad = fx.build([fx.Cue("坏底板", 620, 660)], plate_cfg, style=bad_style)
@@ -250,6 +250,31 @@ def main():
         except fx.Abort as error:
             caught = error
         check("底板轨占用时拒绝", caught is not None and "重叠" in str(caught), caught)
+
+        # 关掉模板里的底板元素 = 不铺底板
+        disabled = fx.load_style("newsbar")
+        disabled["clips"][0].update({"media": "/tmp/plate.mov", "plate_track": "V1"})
+        for element in disabled["elements"]:
+            if element.get("role") == "plate":
+                element["enabled"] = False
+        fake.clips["V1"] = []
+        fake.calls.clear()
+        fx.build([fx.Cue("不铺底板", 760, 790)], plate_cfg, style=disabled)
+        check("关掉底板元素就不铺", not fake.emitted("clip.add"),
+              fake.emitted("clip.add"))
+
+        # 底板轨不能就是字幕轨
+        same_track = fx.load_style("newsbar")
+        same_track["clips"][0]["media"] = "/tmp/plate.mov"
+        same_cfg = dict(cfg)
+        same_cfg.update({"tracks": ["V2"], "plate_track": "V2"})
+        caught = None
+        try:
+            fx.build([fx.Cue("同轨", 800, 830)], same_cfg, style=same_track)
+        except fx.Abort as error:
+            caught = error
+        check("底板轨不能是字幕轨",
+              caught is not None and "字幕轨" in str(caught), caught)
 
         # 带特效的样式
         style = fx.load_style("variety")

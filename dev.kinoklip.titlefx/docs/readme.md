@@ -83,7 +83,7 @@ Title 剪辑走正常图层路径，能挂任意特效与关键帧。所以本�
 
 ```sh
 python3 scripts/titlefx_selftest.py         # 42 项
-python3 scripts/titlefx_bridge_selftest.py  # 36 项，假命令层跑完整生成流程
+python3 scripts/titlefx_bridge_selftest.py  # 38 项，假命令层跑完整生成流程
 ```
 
 `samples/demo.srt` 与 `samples/demo-lines.txt` 是同一段六句的两种形态，拿来点一遍最省事。
