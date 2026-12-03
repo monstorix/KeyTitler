@@ -127,7 +127,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 | `7c24cd9` | 插件 v1 `motion.in=pop/typewriter` 引用未定义变量的崩溃 |
 | `24192e9` | 发布失败只恢复一次等待光标 |
 
-测试：timing 510 项、插件 50 项、桥接 34 项，全部通过。
+测试：timing 510 项、插件 50 项、桥接 36 项，全部通过。
 
 ## P2 文档收敛（本轮）
 

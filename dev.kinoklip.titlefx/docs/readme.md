@@ -83,7 +83,7 @@ Title 剪辑走正常图层路径，能挂任意特效与关键帧。所以本�
 
 ```sh
 python3 scripts/titlefx_selftest.py         # 42 项
-python3 scripts/titlefx_bridge_selftest.py  # 34 项，假命令层跑完整生成流程
+python3 scripts/titlefx_bridge_selftest.py  # 36 项，假命令层跑完整生成流程
 ```
 
 `samples/demo.srt` 与 `samples/demo-lines.txt` 是同一段六句的两种形态，拿来点一遍最省事。
@@ -144,8 +144,8 @@ python3 scripts/titlefx_bridge_selftest.py  # 34 项，假命令层跑完整生�
 - **撤销按调用计**：每生成一条字幕是一个撤销步，所以有 `batch` 上限。
 - **CPU 回退渲染下插件特效不显示**（Kinoklip 的既有行为），此时字幕仍然靠 Title 原生参数显示。
 - **拖剪辑边界后**尾部关键帧不会跟着挪：重新跑一次生成，或只用入场动效。
-- **批量只发字幕剪辑**：按 `clips[role=subtitle]` 的 `elements` 发文本与形状（含底板）；
-  额外文本层（例如人名条的职务层）不在批量路径里，要用就在打轴台的模板里做。
+- **批量只发字幕剪辑**：按 `clips[role=subtitle]` 的 `elements` 发文本、额外文本层与形状（含底板）；
+  额外文本层按元素 `bind` 取字（`fixed:直播中` 或 `cue.text`），不处理人名条的职务/姓名自动拆分。
 - **底板素材/合成/生成器**：字幕剪辑里的 `media`、`composition`、`generator` 会按句铺到
   `plate_track`（优先级 generator > composition > media），素材短于句子时截断；轨道被别的剪辑
   占用、或素材不在媒体池会直接报错并回滚这一条，不会留半截。

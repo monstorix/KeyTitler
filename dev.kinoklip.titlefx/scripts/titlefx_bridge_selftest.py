@@ -18,7 +18,7 @@ import titlefx_lib as fx
 KNOWN_COMMANDS = {
     "project.info", "track.list", "track.add", "clip.list", "clip.move", "clip.trim",
     "clip.delete", "title.add", "title.set", "title.layer_list", "title.layer_add",
-    "title.layer_move", "keyframe.set", "effect.add", "effect.set", "effect.stack",
+    "title.layer_move", "title.layer_set", "keyframe.set", "effect.add", "effect.set", "effect.stack",
     "media.list", "marker.list", "clip.add", "generator.add",
 }
 
@@ -179,6 +179,23 @@ def main():
               and "shapeWidth=1500" in layer_adds[0].get("set", []), layer_adds)
         moves = fake.emitted("title.layer_move")
         check("底板压回最底", bool(moves) and moves[0].get("by") == -1, moves)
+
+        # 额外文本层：fixed: 常量也发成图层（例如“直播中”角标）
+        extra = fx.load_style("broadcast")
+        extra["elements"].append({"id": "tag", "kind": "text", "role": "tag",
+                                  "to": "group", "dx": 0.4, "dy": 0.4,
+                                  "bind": "fixed:直播中", "size": 24})
+        extra["clips"][0]["elements"].append("tag")
+        fake.calls.clear()
+        fx.build([fx.Cue("带角标", 450, 480)], cfg, style=extra)
+        text_adds = [a for a in fake.emitted("title.layer_add")
+                     if a.get("kind") == "text"]
+        check("额外文本层按 fixed 文本加",
+              bool(text_adds) and text_adds[0].get("text") == "直播中", text_adds)
+        layer_sets = fake.emitted("title.layer_set")
+        check("额外文本层写字号与位置",
+              any("size=24" in a.get("set", []) and "textPosX=0.9" in a.get("set", [])
+                  for a in layer_sets), layer_sets)
 
         # 底板素材：显式 plate_track，按句铺媒体；id 从 clip.add 的 clips 里读
         plate_cfg = dict(cfg)

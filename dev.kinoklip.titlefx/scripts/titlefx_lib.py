@@ -597,6 +597,16 @@ def subtitle_parts(style):
     return text, extras
 
 
+def element_text(element, cue):
+    """额外文本层的字：fixed: 前缀是常量，其余取 cue.text。"""
+    bind = str(element.get("bind") or "")
+    if bind.startswith("fixed:"):
+        return bind[6:]
+    if bind in ("", "cue.text"):
+        return cue.text
+    return str(element.get("text") or "")
+
+
 def plate_source(style, cfg):
     """字幕剪辑声明的底板来源：generator > composition > media，轨道必须显式。
 
@@ -975,6 +985,21 @@ def emit_cue(cue, style, cfg, plate=None, pool=None, fps=25.0):
     # 额外文本层（例如人名条的职务）不在批量生成里出现，这里只处理形状。
     plate_id = 0
     for element in extras:
+        if element.get("kind") == "text":
+            shown = element_text(element, cue)
+            if not shown:
+                continue
+            layer = call("title.layer_add", clip=clip_id, kind="text",
+                         duplicate=0, text=shown)
+            layer_id = int(layer.get("layer") or 0)
+            if layer_id <= 0:
+                continue
+            call("title.layer_set", clip=clip_id, layer=layer_id, visible=True,
+                 set=text_params(element))
+            _apply_animation(clip_id, cue,
+                             animation_spec(element.get("animation") or style.get("animation")),
+                             element, layer=layer_id)
+            continue
         if element.get("kind") != "shape":
             continue
         layer = call("title.layer_add", clip=clip_id, kind="shape",
