@@ -129,6 +129,12 @@ def test_motion_frames():
         fx._apply_legacy_motion(1, short, {"motion": {"out": "fade", "outFrames": 10}})
         ats = [kw.get("at") for command, kw in calls if command == "keyframe.set"]
         check("短剪辑不打越界退场键", all(100 <= at <= 103 for at in ats), ats)
+        calls[:] = []
+        fx._apply_legacy_motion(1, cue, {"motion": {"in": "pop"}})
+        fx._apply_legacy_motion(1, cue, {"motion": {"in": "typewriter"}})
+        ats = [kw.get("at") for command, kw in calls if command == "keyframe.set"]
+        check("pop/typewriter 的关键字不引用未定义的 end",
+              ats and all(100 <= at <= 129 for at in ats), ats)
     finally:
         fx.call = original
 

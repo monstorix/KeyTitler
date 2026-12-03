@@ -814,6 +814,7 @@ def _apply_legacy_motion(clip_id, cue, style):
     frames_out = max(1, int(motion.get("outFrames") or 10))
 
     start = cue.start
+    end = cue.end
     last = max(start, cue.end - 1)      # 关键帧 at 必须落在 [start, start+duration-1]
     tail = max(start + 1, last - frames_out)
 

@@ -135,6 +135,6 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
 - `visual-editor.md`：三栏→两栏、176×99 缩略图、安全框吸附未接入、不做多剪辑同屏。
 - `goal-and-scope.md`：模板描述改 v2、两页签改两页、人名条不自动拆两行。
 - `handover.md`/`rules.md`：用户规则目录统一为 `~/.local/share/titlefx/data/languages/`；
-  effects 示例改 `params`；自检数 508。
+  effects 示例改 `params`；自检数 509。
 - `animated-elements.md`：人名条默认一行、轨道取最大 V+1。
 - `fields.json` 的 note 改为“只覆盖元素级字段，剪辑级仍有专用面板”。
