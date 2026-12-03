@@ -811,7 +811,7 @@ def test_dialog():
           dialog.canvas.clip_id)
     check("右栏切到人名条", dialog.stack.currentWidget() is dialog.np_container,
           type(dialog.stack.currentWidget()).__name__)
-    check("人名条页不自带预览", not dialog.np_page.preview.isVisible())
+    check("人名条页不带旧预览控件", not hasattr(dialog.np_page, "preview"))
     check("标题不带版本号", dialog.windowTitle() == "字幕样式", dialog.windowTitle())
     dialog.clip_box.setCurrentIndex(0)
     check("右栏切回字幕", dialog.stack.currentWidget() is dialog.sub_page,

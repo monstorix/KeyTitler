@@ -328,140 +328,6 @@ class EffectsForm(QWidget):
         self.changed.emit()
 
 
-class PreviewCanvas(QWidget):
-    """样式预览：按“画布比例”画一个 16:9 帧、安全框、底板与两行示例文字。"""
-
-    LINES = ("这是一条字幕示例", "看看位置对不对")
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumHeight(203)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.setFixedWidth(360)
-        self.setToolTip("预览按 1920×1080 画布比例缩小；虚线是 90% 安全框；"
-                        "位置 Y 从画面底部量（与 Kinoklip 一致）")
-        self._state: dict = {}
-        self._layers: list = []
-        self._selected = -1
-        self._lines = self.LINES
-
-    def sizeHint(self):
-        return QSize(360, 203)
-
-    def set_state(self, state: dict, lines=None) -> None:
-        self.set_layers([state or {}], -1, lines)
-
-    def set_layers(self, layers: list, selected: int = -1, lines=None) -> None:
-        """多层合成预览：layers 按底→顶顺序；selected 对应的层画蓝色高亮框。"""
-        self._layers = [layer or {} for layer in (layers or [])]
-        self._state = self._layers[0] if self._layers else {}
-        self._selected = selected
-        self._lines = tuple(lines) if lines else self.LINES
-        self.update()
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillRect(self.rect(), QColor("#12141a"))
-        margin = 8.0
-        avail_w = max(40.0, self.width() - margin * 2)
-        avail_h = max(30.0, self.height() - margin * 2)
-        width = min(avail_w, avail_h * 16 / 9)
-        height = width * 9 / 16
-        if height > avail_h:
-            height = avail_h
-            width = height * 16 / 9
-        frame = QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
-        painter.fillRect(frame, QColor("#000000"))
-        painter.setPen(QPen(QColor("#3a3f4a"), 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRect(frame)
-        painter.setPen(QPen(QColor(255, 255, 255, 45), 1, Qt.DashLine))
-        painter.drawRect(frame.adjusted(width * 0.05, height * 0.05,
-                                        -width * 0.05, -height * 0.05))
-
-        scale = width / 1920.0
-        layers = self._layers or [self._state or {}]
-        for index, state in enumerate(layers):
-            self._paint_layer(painter, frame, width, height, scale, state,
-                              index == self._selected)
-
-    def _paint_layer(self, painter, frame, width: float, height: float, scale: float,
-                     state: dict, highlight: bool) -> None:
-        plate = state.get("plate") or {}
-        plate_rect = None
-        if plate.get("enabled", True):
-            plate_w = float(plate.get("w") or 1200) * scale
-            plate_h = float(plate.get("h") or 170) * scale
-            centre_x = frame.x() + float(plate.get("x", 0.5)) * width
-            centre_y = frame.y() + (1.0 - float(plate.get("y", 0.86))) * height
-            radius = float(plate.get("radius") or 0) * scale
-            plate_rect = QRectF(centre_x - plate_w / 2, centre_y - plate_h / 2,
-                                plate_w, plate_h)
-            fill = QColor(plate.get("fill") or "#10131a")
-            alpha = max(0.0, min(1.0, float(plate.get("fillOpacity")
-                                           if plate.get("fillOpacity") is not None else 55)
-                                 / 100.0))
-            fill.setAlphaF(alpha)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(fill)
-            painter.drawRoundedRect(plate_rect, radius, radius)
-            painter.setBrush(Qt.NoBrush)
-
-        title = state.get("title") or {}
-        size = max(1.0, float(title.get("size") or 52) * scale)
-        font = QFont(str(title.get("font") or "Sans Serif"))
-        font.setPixelSize(max(1, int(round(size))))
-        font.setBold(bool(title.get("bold")))
-        painter.setFont(font)
-        metrics = QFontMetricsF(font)
-        spacing = max(0.5, float(title.get("lineSpacing") or 100) / 100.0)
-        line_height = metrics.height() * spacing
-        align = str(title.get("align") or "center")
-        centre_x = frame.x() + float(title.get("x", 0.5)) * width
-        centre_y = frame.y() + (1.0 - float(title.get("y", 0.08))) * height
-        top = centre_y - line_height * len(self._lines) / 2.0
-        outline = float(title.get("outlineWidth") or 0) * scale
-        widest = max((metrics.horizontalAdvance(line) for line in self._lines), default=0.0)
-        for index, line in enumerate(self._lines):
-            text_width = metrics.horizontalAdvance(line)
-            if align == "left":
-                x = centre_x
-            elif align == "right":
-                x = centre_x - text_width
-            else:
-                x = centre_x - text_width / 2
-            baseline = top + line_height * index + (line_height + metrics.ascent()
-                                                    - metrics.descent()) / 2
-            path = QPainterPath()
-            path.addText(QPointF(x, baseline), font, line)
-            if title.get("shadow"):
-                offset = max(1.0, size * 0.05)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(0, 0, 0, 150))
-                painter.translate(offset, offset)
-                painter.drawPath(path)
-                painter.translate(-offset, -offset)
-            if outline > 0.2:
-                painter.setBrush(Qt.NoBrush)
-                painter.setPen(QPen(QColor(str(title.get("outlineColor") or "#000000")),
-                                    outline * 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                painter.drawPath(path)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(str(title.get("color") or "#ffffff")))
-            painter.drawPath(path)
-        if highlight:
-            box = plate_rect or QRectF(centre_x - widest / 2, top, max(widest, 1.0),
-                                       max(line_height * len(self._lines), 1.0))
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor("#4aa3ff"), 1.5, Qt.DashLine))
-            painter.drawRect(box.adjusted(-3, -3, 3, 3))
-
-
-# ---------------------------------------------------------------------------
-# 字段表 → 控件
-# ---------------------------------------------------------------------------
-
 def _make_widget(spec: dict, value, parent=None):
     kind = spec.get("type")
     if kind == "text":
@@ -750,10 +616,6 @@ class ClipPage(QWidget):
         self.list_box = elements_box
         outer.addWidget(elements_box)
 
-        self.preview = PreviewCanvas(self)
-        self.preview.set_state({}, lines)
-        self.preview.hide()
-        self.extra_form = None
         self._rebuild()
 
     # ---- 数据 ----
@@ -802,7 +664,6 @@ class ClipPage(QWidget):
         index = ids.index(select) if select in ids else 0
         self.list.setCurrentRow(index)
         self._show_element()
-        self._refresh_preview()
 
     def reload_from_draft(self, select: str = "") -> None:
         """撤销/重做后按草稿重载列表和表单，不能先用旧表单 _flush 覆盖回去。"""
@@ -950,10 +811,6 @@ class ClipPage(QWidget):
         text, _extras = tplmod.clip_parts(merged, self._clip_by_id(), only_enabled=False)
         plate = tplmod.find(tplmod.resolve(merged), role="plate")
         return {"title": text or {}, "plate": plate or {"enabled": False}}
-
-    def _refresh_preview(self) -> None:
-        if self.preview is not None:
-            self.preview.set_state(self.state())
 
     # ---- 增删/排序 ----
     def add_element(self, kind: str) -> None:
@@ -1189,7 +1046,6 @@ class StyleDialog(QDialog):
                                 compositions=self.compositions,
                                 baseline=self.base_nameplate)
         np_layout.addWidget(self.np_page, 1)
-        self.np_page.preview.hide()
         self.stack.addWidget(np_page)
         self.np_container = np_page
         self.np_enabled.toggled.connect(self._refresh_shared)
@@ -1327,8 +1183,6 @@ class StyleDialog(QDialog):
                             self.sample_lines, self, share=True,
                             compositions=self.compositions,
                             baseline=self.base_template)
-            page.preview.hide()
-            page._refresh_preview = self._refresh_shared
             page.changed.connect(self._refresh_shared)
             page.selected.connect(self.canvas.set_selected)
             self.stack.addWidget(page)
@@ -1474,10 +1328,6 @@ class StyleDialog(QDialog):
 
     def nameplate_override(self) -> dict:
         return self.np_page.values()
-
-    @property
-    def sub_element(self) -> dict:
-        return tplmod.find(tplmod.resolve(self.style_template), role="subtitle") or {}
 
     def _reset(self) -> None:
         self.reset = True
