@@ -61,7 +61,11 @@ def main():
         print("  " + rel)
 
     if os.path.isdir(APP):
+        # 打轴台要读插件自带的样式与模板；zip 里必须一起带上，否则解压后
+        # 找不到 dev.kinoklip.titlefx/styles，会退回空样式。
         app_files = collect(APP)
+        app_files += collect(os.path.join(SRC, "styles"))
+        app_files += collect(os.path.join(SRC, "templates"))
         with zipfile.ZipFile(APP_OUT, "w", zipfile.ZIP_DEFLATED) as archive:
             for rel in app_files:
                 archive.write(os.path.join(ROOT, rel), rel)
