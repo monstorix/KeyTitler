@@ -1,5 +1,8 @@
 # Title FX — 给 Kinoklip 用的特效字幕插件（独立工作目录）
 
+仓库：<https://github.com/monstorix/KeyTitler>（初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；
+老的 SHA-1 工具链需 git ≥ 2.42）。
+
 **目标与边界以 [`docs/goal-and-scope.md`](docs/goal-and-scope.md) 为准**（一句话目标、北极星指标、三个不变量、
 从 LibreTitle 拆掉的围栏）。下面只是操作手册。
 
