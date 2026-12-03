@@ -1,0 +1,503 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""cue 文档：打轴台的唯一真源。
+
+时间一律是**时间线帧**（整数）。文档与工程并列存放：`<工程名>.titlefx.json`。
+
+一个 cue 发布到 Kinoklip 之后记下 clip id 与"上次发布出去的快照"，用来做增量发布与
+冲突检测（在 Kinoklip 里被手改过的文本能被发现）。
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import os
+import time
+from dataclasses import dataclass, field
+
+from . import rules as rulemod
+from . import template as tplmod
+
+FORMAT = "titlefx-cues/1"
+PLUGIN_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "dev.kinoklip.titlefx")
+STYLE_DIR = os.path.join(PLUGIN_DIR, "styles")
+# 模板 JSON：插件自带一份，用户另存的写在用户目录
+TEMPLATE_DIRS = (
+    os.path.join(PLUGIN_DIR, "templates"),
+    os.path.join(os.path.expanduser("~"), ".local", "share", "titlefx", "templates"),
+)
+
+
+def round_half_up(value: float) -> int:
+    """四舍五入（Python 的 round 是银行家舍入，半帧会跑偏）。"""
+    return int(math.floor(float(value) + 0.5))
+
+
+# ---------------------------------------------------------------------------
+# 时间
+# ---------------------------------------------------------------------------
+
+
+def format_tc(frames: int, fps: float) -> str:
+    """HH:MM:SS:FF（帧号按四舍五入后的整数帧率拆）。"""
+    rate = max(1, int(round(fps)))
+    frames = max(0, int(frames))
+    ff = frames % rate
+    total = frames // rate
+    return "%02d:%02d:%02d:%02d" % (total // 3600, (total // 60) % 60, total % 60, ff)
+
+
+def parse_time(text: str, fps: float) -> int | None:
+    """'HH:MM:SS:FF' / 'MM:SS:FF' / '12.5'（秒）/ '125'（帧） → 帧。失败返回 None。"""
+    value = (text or "").strip()
+    if not value:
+        return None
+    rate = max(1, int(round(fps)))
+    try:
+        if ":" in value:
+            parts = value.split(":")
+            if len(parts) == 4:
+                h, m, s, f = (int(part) for part in parts)
+                return (h * 3600 + m * 60 + s) * rate + f
+            if len(parts) == 3:
+                m, s, f = (int(part) for part in parts)
+                return (m * 60 + s) * rate + f
+            return None
+        if value.endswith("s"):
+            return round_half_up(float(value[:-1]) * fps)
+        number = float(value)
+        return round_half_up(number) if number.is_integer() else round_half_up(number * fps)
+    except ValueError:
+        return None
+
+
+def seconds_to_frames(seconds: float, fps: float) -> int:
+    return round_half_up(float(seconds) * float(fps))
+
+
+# ---------------------------------------------------------------------------
+# 数据
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Cue:
+    start: int = 0
+    end: int = 0
+    text: str = ""
+    kind: str = ""          # "" | "vo"（正文）| "sync"（同期声）
+    speaker: str = ""       # 同期声的说话人（不进字幕，只作备注）
+    style: str = ""
+    motion: str = ""
+    clip: int = 0
+    layer: int = 0          # 块模式：这一句在剪辑里的图层 id（0 = 未发布）
+    block: int = 0          # 块模式下所属块的序号（0 = 还没发布）
+    pub: dict | None = None  # 上次发布出去的快照
+
+    def duration(self) -> int:
+        return max(0, self.end - self.start)
+
+    def chars(self) -> int:
+        return sum(1 for ch in self.text if not ch.isspace())
+
+    def cps(self, fps: float) -> float:
+        seconds = self.duration() / max(float(fps), 1e-6)
+        return self.chars() / seconds if seconds > 0 else 0.0
+
+    def snapshot(self) -> dict:
+        return {"start": self.start, "end": self.end, "text": self.text,
+                "style": self.style, "motion": self.motion}
+
+    def is_published(self) -> bool:
+        if self.clip <= 0 or not self.pub:
+            return False
+        # pub 里可能有额外字段（比如上屏用的去标点文本），只比快照里的键
+        return all(self.pub.get(key) == value for key, value in self.snapshot().items())
+
+    def to_json(self) -> dict:
+        return {"start": self.start, "end": self.end, "text": self.text,
+                "kind": self.kind, "speaker": self.speaker,
+                "style": self.style, "motion": self.motion,
+                "clip": self.clip, "layer": self.layer, "block": self.block,
+                "pub": self.pub}
+
+    @staticmethod
+    def from_json(data: dict) -> "Cue":
+        cue = Cue()
+        cue.start = int(data.get("start") or 0)
+        cue.end = int(data.get("end") or 0)
+        cue.text = data.get("text") or ""
+        cue.kind = data.get("kind") or ""
+        cue.speaker = data.get("speaker") or ""
+        cue.style = data.get("style") or ""
+        cue.motion = data.get("motion") or ""
+        cue.clip = int(data.get("clip") or 0)
+        cue.layer = int(data.get("layer") or 0)
+        cue.block = int(data.get("block") or 0)
+        cue.pub = data.get("pub") or None
+        return cue
+
+
+@dataclass
+class Document:
+    path: str = ""
+    fps: float = 25.0
+    anchor: int = 0                 # 发布偏移：文档 0 帧 → 时间线的第几帧
+    source: str = "file"            # timeline（从粗剪拼的）| file（直接打开的媒体）
+    media: str = ""                 # timeline：拼出来的 WAV；file：源文件
+    preset: str = "text_title"      # title.add 用的预设 id
+    style: str = "broadcast"        # 默认样式 id
+    language: str = "zh-Hans"      # 断句/判定规则的语言（data/languages/*.json）
+    tracks: list = field(default_factory=list)   # 发布用的视频轨（空 = 自动取最上面几条）
+    lanes: int = 2
+    mode: str = "block"             # block | clips
+    block_max: int = 20             # 每块最多几句（纹理缓存 24）
+    markers: bool = True            # 块模式发布时给每块加一个标记（时间线上看得见）
+    save_after: bool = False        # 发布成功后让 Kinoklip 保存工程
+    gap_frames: int = 2             # 回车步进时上一句提前这么多帧结束（0 = 首尾相接）
+    snap_lead: int = 2              # 吸附后保留的前置帧（字幕先于话音）
+    snap_window_ms: int = 200       # 吸附窗口：只在 ±这么多毫秒内找语音段起点
+    qc_cps: float = 9.0             # 中文口径：每秒字数上限（拉丁 20）
+    qc_line_chars: int = 20         # 单行字数上限
+    qc_max_lines: int = 2
+    cue_max_chars: int = 18         # 导入稿件时每句最多多少字（长句按分句符/连词补切）
+    clean_punctuation: bool = True  # 上屏时去标点（播出习惯）；文档里保留
+    style_override: dict = field(default_factory=dict)   # 文档级样式覆盖（对话框改的项）
+    nameplate: bool = False         # 同期声/现场声旁边加“姓名条”
+    nameplate_track: str = ""       # 留空 = 自动选一条非字幕轨
+    nameplate_clips: list = field(default_factory=list)   # 上次生成的人名条剪辑（发布时先删）
+    static_clips: list = field(default_factory=list)      # 固定文本剪辑（绑 fixed:…、不复制）
+    plate_track: str = ""           # 字幕底板腾出来的轨（发布时自动记住）
+    plate_clips: list = field(default_factory=list)
+    nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
+    hidden_columns: list = field(default_factory=lambda: ["类型", "时长", "字数", "CPS"])
+    latency_ms: int = 0
+    cues: list = field(default_factory=list)
+    retired: list = field(default_factory=list)   # 整理/重断时丢弃的剪辑 id，发布时删掉
+
+    # ---- 基本 ----
+    def timed(self) -> list:
+        return [cue for cue in self.cues if cue.duration() > 0 and cue.text.strip()]
+
+    def ensure_defaults(self, style: str) -> None:
+        for cue in self.cues:
+            if not cue.style:
+                cue.style = style
+            if not cue.motion:
+                cue.motion = "fade"
+
+    # ---- 文件 ----
+    def to_json(self) -> dict:
+        return {"format": FORMAT, "fps": self.fps, "anchor": self.anchor,
+                "source": self.source, "media": self.media,
+                "preset": self.preset, "style": self.style,
+                "language": self.language,
+                "tracks": list(self.tracks), "lanes": self.lanes, "mode": self.mode,
+                "block_max": self.block_max, "latency_ms": self.latency_ms,
+                "markers": self.markers, "save_after": self.save_after,
+                "gap_frames": self.gap_frames,
+                "snap_lead": self.snap_lead, "snap_window_ms": self.snap_window_ms,
+                "qc_cps": self.qc_cps, "qc_line_chars": self.qc_line_chars,
+                "qc_max_lines": self.qc_max_lines, "cue_max_chars": self.cue_max_chars,
+                "clean_punctuation": self.clean_punctuation,
+                "style_override": dict(self.style_override),
+                "nameplate": self.nameplate, "nameplate_track": self.nameplate_track,
+                "nameplate_clips": list(self.nameplate_clips),
+                "static_clips": list(self.static_clips),
+                "plate_track": self.plate_track, "plate_clips": list(self.plate_clips),
+                "nameplate_override": copy.deepcopy(self.nameplate_override),
+                "hidden_columns": list(self.hidden_columns),
+                "retired": list(self.retired),
+                "cues": [cue.to_json() for cue in self.cues]}
+
+    def save(self, path: str | None = None) -> str:
+        target = path or self.path
+        if not target:
+            raise ValueError("document has no path")
+        self.path = target
+        with open(target, "w", encoding="utf-8") as handle:
+            json.dump(self.to_json(), handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        return target
+
+    @staticmethod
+    def load(path: str) -> "Document":
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        doc = Document(path=path)
+        doc.fps = float(data.get("fps") or 25.0)
+        doc.anchor = int(data.get("anchor") or 0)
+        doc.source = data.get("source") or "file"
+        doc.media = data.get("media") or ""
+        doc.preset = data.get("preset") or "text_title"
+        doc.style = data.get("style") or "broadcast"
+        doc.language = data.get("language") or "zh-Hans"
+        doc.tracks = list(data.get("tracks") or [])
+        doc.lanes = int(data.get("lanes") or 2)
+        doc.mode = data.get("mode") or "block"
+        doc.block_max = int(data.get("block_max") or 20)
+        doc.markers = bool(data.get("markers", True))
+        doc.save_after = bool(data.get("save_after", False))
+        doc.gap_frames = int(data.get("gap_frames", 2))
+        doc.snap_lead = int(data.get("snap_lead", 2))
+        doc.snap_window_ms = int(data.get("snap_window_ms", 200))
+        doc.qc_cps = float(data.get("qc_cps", 9.0))
+        doc.qc_line_chars = int(data.get("qc_line_chars", 20))
+        doc.qc_max_lines = int(data.get("qc_max_lines", 2))
+        doc.cue_max_chars = int(data.get("cue_max_chars", 18))
+        doc.clean_punctuation = bool(data.get("clean_punctuation", True))
+        doc.style_override = dict(data.get("style_override") or {})
+        doc.nameplate = bool(data.get("nameplate", False))
+        doc.nameplate_track = data.get("nameplate_track") or ""
+        doc.nameplate_clips = [int(value) for value in data.get("nameplate_clips") or []]
+        doc.static_clips = [int(value) for value in data.get("static_clips") or []]
+        doc.plate_track = data.get("plate_track") or ""
+        doc.plate_clips = [int(value) for value in data.get("plate_clips") or []]
+        doc.nameplate_override = copy.deepcopy(data.get("nameplate_override") or {})
+        doc.hidden_columns = list(data.get("hidden_columns", ["类型", "时长", "字数", "CPS"]))
+        doc.latency_ms = int(data.get("latency_ms") or 0)
+        doc.cues = [Cue.from_json(item) for item in data.get("cues") or []]
+        doc.retired = [int(value) for value in data.get("retired") or []]
+        return doc
+
+    # ---- 编辑 ----
+    def insert(self, index: int, start: int, end: int, text: str = "", style: str = "") -> Cue:
+        # style 留空 = 跟随文档样式；切换文档样式时这些句子会跟着变
+        cue = Cue(start=start, end=max(start + 1, end), text=text,
+                  style=style, motion="fade")
+        index = max(0, min(index, len(self.cues)))
+        self.cues.insert(index, cue)
+        return cue
+
+    def remove(self, index: int) -> None:
+        if 0 <= index < len(self.cues):
+            self.cues.pop(index)
+
+    def sort_by_time(self) -> None:
+        self.cues.sort(key=lambda cue: (cue.start, cue.end))
+
+    def next_untimed(self, index: int) -> int:
+        for pos in range(index + 1, len(self.cues)):
+            if self.cues[pos].duration() <= 0:
+                return pos
+        return -1
+
+    # ---- 导出 ----
+    def to_srt(self) -> str:
+        out = []
+        number = 0
+        for cue in self.cues:
+            if cue.duration() <= 0 or not cue.text.strip():
+                continue
+            number += 1
+            out.append("%d\n%s --> %s\n%s\n" % (
+                number, srt_stamp(cue.start, self.fps), srt_stamp(cue.end, self.fps), cue.text))
+        return "\n".join(out)
+
+    def write_srt(self, path: str) -> str:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(self.to_srt())
+        return path
+
+
+def srt_stamp(frames: int, fps: float) -> str:
+    ms = int(math.floor(max(0, frames) / max(float(fps), 1e-6) * 1000.0 + 0.5))
+    hours, ms = divmod(ms, 3600000)
+    minutes, ms = divmod(ms, 60000)
+    seconds, ms = divmod(ms, 1000)
+    return "%02d:%02d:%02d,%03d" % (hours, minutes, seconds, ms)
+
+
+# ---------------------------------------------------------------------------
+# 样式
+# ---------------------------------------------------------------------------
+
+
+def _json_dirs() -> list:
+    """样式/模板的查找路径：插件自带样式 → 插件自带模板 → 用户模板。"""
+    return [STYLE_DIR] + list(TEMPLATE_DIRS)
+
+
+def style_ids() -> list:
+    found = []
+    for folder in _json_dirs():
+        if not os.path.isdir(folder):
+            continue
+        for name in os.listdir(folder):
+            if name.endswith(".json") and name[:-5] not in found:
+                found.append(name[:-5])
+    return sorted(found)
+
+
+def load_style(style_id: str) -> dict:
+    for folder in _json_dirs():
+        path = os.path.join(folder, "%s.json" % style_id)
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    return tplmod.normalize(json.load(handle))
+            except (OSError, ValueError):
+                continue
+    return tplmod.blank_template(style_id)
+
+
+def template_dir() -> str:
+    """用户模板（“另存为模板”写这里，不污染插件自带样式）。"""
+    return TEMPLATE_DIRS[-1]
+
+
+def save_template(style: dict, template_id: str, name: str = "") -> str:
+    folder = template_dir()
+    os.makedirs(folder, exist_ok=True)
+    data = dict(style)
+    data["id"] = template_id
+    data["name"] = name or template_id
+    data["template"] = True
+    path = os.path.join(folder, "%s.json" % template_id)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return path
+
+
+def is_user_template(style_id: str) -> bool:
+    """只存在于用户模板目录（可改名/删除）。"""
+    return os.path.isfile(os.path.join(template_dir(), "%s.json" % style_id))
+
+
+def unique_template_id(name: str) -> str:
+    slug = "".join(ch for ch in name if ch.isalnum() or ch in "_-") or "template"
+    candidate, index = slug, 2
+    while any(os.path.isfile(os.path.join(folder, "%s.json" % candidate))
+              for folder in _json_dirs()):
+        candidate = "%s-%d" % (slug, index)
+        index += 1
+    return candidate
+
+
+def rename_template(style_id: str, name: str) -> bool:
+    path = os.path.join(template_dir(), "%s.json" % style_id)
+    if not os.path.isfile(path):
+        return False
+    data = load_style(style_id)
+    data["name"] = name
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return True
+
+
+def delete_template(style_id: str) -> bool:
+    path = os.path.join(template_dir(), "%s.json" % style_id)
+    if not os.path.isfile(path):
+        return False
+    os.remove(path)
+    return True
+
+
+def export_template(style_id: str, path: str) -> str:
+    data = load_style(style_id)
+    data.pop("template", None)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return path
+
+
+def import_template(path: str) -> str:
+    """导入一份模板 JSON，写进用户模板目录；返回新 id（失败空串）。"""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict) or not data.get("elements"):
+        return ""
+    data = tplmod.normalize(data)
+    name = str(data.get("name") or os.path.basename(path).rsplit(".", 1)[0] or "template")
+    new_id = unique_template_id(name)
+    save_template(data, new_id, name)
+    return new_id
+
+
+def load_nameplate() -> dict:
+    """人名条规则：提前/延后帧、合并间隔与样式。"""
+    return rulemod.load("nameplate", {})
+
+
+def nameplate_spec(override: dict | None = None) -> dict:
+    """人名条模板（已补齐缺省值）+ 文档级覆盖。"""
+    return tplmod.apply_override(tplmod.normalize(rulemod.load("nameplate", {})), override)
+
+
+def language_ids() -> list:
+    return rulemod.language_ids()
+
+
+def load_language(language: str) -> dict:
+    return rulemod.load_language(language)
+
+
+def apply_language(language: str) -> dict:
+    """把某语言的规则应用到断句/稿件判定（发布与载入文档时调）。"""
+    from . import manuscript, segmentation
+
+    profile = rulemod.load_language(language or "zh-Hans")
+    segmentation.apply_profile(profile)
+    manuscript.apply_profile(profile)
+    return profile
+
+
+def load_fields() -> dict:
+    """对话框的字段表（controls 由数据描述）。"""
+    return rulemod.load("fields", {"layout": [], "kinds": {}, "extras": {}})
+
+
+def animation_names() -> list:
+    """`data/animations/*.json` 里的预设名（含用户目录）。"""
+    names: list = []
+    for folder in (rulemod.DATA_DIR, rulemod.USER_DIR):
+        path = os.path.join(folder, "animations")
+        if not os.path.isdir(path):
+            continue
+        for name in sorted(os.listdir(path)):
+            if name.endswith(".json") and name[:-5] not in names:
+                names.append(name[:-5])
+    return names
+
+
+def load_animation(spec) -> dict:
+    """动画配置：可以直接是字典，也可以是 `data/animations/` 里的名字。"""
+    if isinstance(spec, dict):
+        return spec
+    if isinstance(spec, str) and spec.strip():
+        return rulemod.load("animations/%s" % spec.strip(), {})
+    return {}
+
+
+def style_hash(style: dict) -> str:
+    """样式内容的指纹：值变了（不是 id 变了）也要能看出来。"""
+    blob = json.dumps(style, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha1(blob).hexdigest()[:12]
+
+
+def value_text(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return "%g" % value
+    return str(value)
+
+
+def default_doc_path(media: str) -> str:
+    base = os.path.splitext(media)[0] if media else os.path.join(
+        os.path.expanduser("~"), "untitled")
+    return base + ".titlefx.json"
+
+
+def stamp_now() -> str:
+    return time.strftime("%H:%M:%S")

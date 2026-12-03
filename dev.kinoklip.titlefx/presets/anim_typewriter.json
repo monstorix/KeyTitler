@@ -1,0 +1,6 @@
+{
+  "commands": [
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "writeOnEnd", "at": "$start", "value": "0" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "writeOnEnd", "at": "$start+16", "value": "1", "interp": "linear" } }
+  ]
+}

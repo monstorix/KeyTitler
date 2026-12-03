@@ -1,0 +1,51 @@
+{
+  "id": "film",
+  "version": 2,
+  "name": "影片",
+  "description": "细字、无描边、宽字距，贴底。纪录片、片名。",
+  "layout": { "x": 0.5, "y": 0.07 },
+  "elements": [
+    {
+      "id": "sub",
+      "kind": "text",
+      "role": "subtitle",
+      "name": "字幕文字",
+      "to": "group",
+      "size": 46,
+      "color": "#f2efe4",
+      "outlineColor": "#000000",
+      "outlineWidth": 0,
+      "shadow": true,
+      "bgEnabled": false,
+      "bgColor": "#000000",
+      "bgOpacity": 60,
+      "tracking": 3,
+      "lineSpacing": 100,
+      "align": "center",
+      "anchor": "center"
+    },
+    {
+      "id": "plate",
+      "kind": "shape",
+      "role": "plate",
+      "name": "底板",
+      "to": "sub",
+      "dy": -0.005,
+      "enabled": false,
+      "shape": "rect",
+      "w": 1500,
+      "h": 160,
+      "radius": 12,
+      "fill": "#000000",
+      "fillOpacity": 30,
+      "outlineWidth": 0
+    }
+  ],
+  "clips": [
+    { "id": "subtitle", "name": "字幕", "role": "subtitle",
+      "elements": ["sub", "plate"],
+      "bind": "cue.text", "copies": "per_block", "track": "auto" }
+  ],
+  "animation": "",
+  "effects": []
+}

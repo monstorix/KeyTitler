@@ -1,0 +1,2141 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""无界面自检：文档、时间码、发布命令序列（假 Kinoklip）。
+
+    python3 tests/selftest.py
+
+这些断言盯的是“发布出去的东西对不对”：一条命令都不多、不少，
+块模式真的把多句装进一个剪辑，增量发布只碰变了的句子。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from titlefx_timing import doc as docmod
+from titlefx_timing import checkup, manuscript, publish, segmentation, template, timeline
+from titlefx_timing.kino import KinoError
+
+try:
+    import numpy as np
+except Exception:  # pragma: no cover
+    np = None
+
+FAILED = []
+
+
+def check(name, condition, detail=""):
+    if condition:
+        print("  ok   %s" % name)
+    else:
+        print("  FAIL %s %s" % (name, detail))
+        FAILED.append(name)
+
+
+class FakeKino:
+    """记录命令，模拟 title.add / title.layer_add 的返回值。"""
+
+    def __init__(self, tracks=("V1", "V2"), clips=None, info=None, media=None, track_list=None,
+                 markers=None):
+        self.calls = []
+        self.tracks = list(tracks)
+        self.clips = dict(clips or {})
+        self.info = dict(info or {"fps": 25.0, "name": "示例", "timelines": [
+            {"active": True, "durationFrames": 0}]})
+        self.media_items = list(media or [])
+        self.markers = list(markers or [])
+        self.deleted_markers = []
+        self.track_items = list(track_list or [
+            {"track": name, "type": "video" if name.startswith("V") else "audio",
+             "muted": False, "solo": False} for name in tracks])
+        self.clip_id = 100
+        self.layer_id = 0
+        self.deleted = []
+        self.moved = []
+        self.media_clips = []
+        self.media_frames = 0
+        self.effect_id = 0
+        self.generators = []
+        self.layers = {}      # clip id -> [{"layer": id, "kind": "text"|"shape"}]
+
+    def video_tracks(self):
+        return list(self.tracks)
+
+    def project_info(self):
+        return dict(self.info)
+
+    def track_list(self):
+        return [dict(item) for item in self.track_items]
+
+    def media_list(self):
+        return [dict(item) for item in self.media_items]
+
+    def clip_list(self, track=None):
+        if track:
+            return list(self.clips.get(track, []))
+        return [clip for items in self.clips.values() for clip in items]
+
+    def call(self, command, **arguments):
+        self.calls.append((command, arguments))
+        if command == "track.add":
+            self.tracks.append("V%d" % (len(self.tracks) + 1))
+            return {}
+        if command == "title.add":
+            self.clip_id += 1
+            self.layers[self.clip_id] = [{"layer": 0, "kind": "text"}]
+            track = arguments.get("track") or "V1"
+            self.clips.setdefault(track, []).append({
+                "id": self.clip_id, "start": int(arguments.get("at") or 0),
+                "duration": int(arguments.get("duration") or 0)})
+            return {"clip": {"id": self.clip_id}}
+        if command == "title.layer_add":
+            self.layer_id += 1
+            clip = int(arguments.get("clip") or 0)
+            kind = "shape" if arguments.get("kind") == "shape" else "text"
+            self.layers.setdefault(clip, [{"layer": 0, "kind": "text"}]).append(
+                {"layer": self.layer_id, "kind": kind})
+            return {"layer": self.layer_id}
+        if command == "title.layer_list":
+            clip = int(arguments.get("clip") or 0)
+            return {"layers": [dict(item) for item in self.layers.get(clip, [])]}
+        if command == "title.layer_move":
+            clip = int(arguments.get("clip") or 0)
+            layer = int(arguments.get("layer") or 0)
+            items = self.layers.get(clip, [])
+            ids = [item["layer"] for item in items]
+            if layer in ids:
+                source = ids.index(layer)
+                target = max(0, min(source + int(arguments.get("by") or 0), len(ids) - 1))
+                items.insert(target, items.pop(source))
+            return {}
+        if command == "title.layer_remove":
+            clip = int(arguments.get("clip") or 0)
+            layer = int(arguments.get("layer") or 0)
+            self.layers[clip] = [item for item in self.layers.get(clip, [])
+                                 if item["layer"] != layer]
+            return {}
+        if command == "generator.add":
+            self.clip_id += 1
+            track = arguments.get("track") or "V1"
+            start = int(arguments.get("at") or 0)
+            duration = int(arguments.get("duration") or 0)
+            self.clips.setdefault(track, []).append(
+                {"id": self.clip_id, "start": start, "duration": duration})
+            self.generators.append((track, start, duration, arguments.get("generator"),
+                                    list(arguments.get("set") or [])))
+            return {"clip": {"id": self.clip_id}}
+        if command == "effect.add":
+            self.effect_id += 1
+            return {"effect": {"id": self.effect_id, "type": arguments.get("type")}}
+        if command == "media.list":
+            return {"media": [dict(item) for item in self.media_items]}
+        if command == "media.import":
+            imported = []
+            for path in arguments.get("file") or []:
+                item = {"id": "m%d" % (len(self.media_items) + 1), "path": path,
+                        "durationUs": int(self.media_frames * 40000)}
+                self.media_items.append(item)
+                imported.append(dict(item))
+            return {"imported": imported}
+        if command == "clip.add":
+            self.clip_id += 1
+            track = arguments.get("track") or "V1"
+            start = int(arguments.get("at") or 0)
+            source_in = int(arguments.get("source-in") or 0)
+            source_out = arguments.get("source-out")
+            duration = int(source_out) - source_in if source_out is not None else 0
+            self.clips.setdefault(track, []).append(
+                {"id": self.clip_id, "start": start, "duration": duration,
+                 "mediaId": arguments.get("media")})
+            self.media_clips.append((track, start, duration, arguments.get("media")))
+            return {"clip": {"id": self.clip_id}}
+        if command == "clip.move":
+            clip_id = int(arguments.get("clip") or 0)
+            track = arguments.get("track")
+            to = int(arguments.get("to") or 0)
+            for name in list(self.clips):
+                for item in list(self.clips[name]):
+                    if int(item["id"]) != clip_id:
+                        continue
+                    self.clips[name].remove(item)
+                    item["start"] = to
+                    self.clips.setdefault(track or name, []).append(item)
+                    self.moved.append((clip_id, track or name, to))
+                    return {}
+            return {}
+        if command == "clip.delete":
+            removed = [int(value) for value in arguments.get("clip") or []]
+            self.deleted.extend(arguments.get("clip") or [])
+            for track, items in self.clips.items():
+                self.clips[track] = [item for item in items
+                                     if int(item.get("id") or 0) not in removed]
+            return {}
+        if command == "marker.list":
+            return {"markers": [dict(item) for item in self.markers]}
+        if command == "marker.delete":
+            self.deleted_markers.append(int(arguments.get("at") or 0))
+            return {}
+        return {}
+
+    def named(self, command):
+        return [args for name, args in self.calls if name == command]
+
+
+def make_doc(mode="block", count=3):
+    document = docmod.Document(fps=25.0, mode=mode, style="variety")
+    for index in range(count):
+        document.insert(index, 25 + index * 50, 60 + index * 50, "第%d句" % (index + 1),
+                        style="variety")
+    return document
+
+
+def make_style(size=40, y=0.1, plate=None, animation="", effects=None, x=0.5,
+               copies="per_block"):
+    """一份最小 v2 模板（测试用）：字幕文字 + 可选底板。"""
+    built = {"id": "test", "version": 2, "layout": {"x": x, "y": y},
+             "elements": [{"id": "sub", "kind": "text", "role": "subtitle",
+                           "to": "group", "size": size, "color": "#ffffff",
+                           "outlineColor": "#000000", "outlineWidth": 0,
+                           "align": "center", "anchor": "center"}],
+             "clips": [{"id": "subtitle", "name": "字幕", "role": "subtitle",
+                        "elements": ["sub"], "bind": "cue.text",
+                        "copies": copies, "track": "auto"}],
+             "animation": animation, "effects": effects or []}
+    if plate:
+        element = {"id": "plate", "kind": "shape", "role": "plate", "to": "sub"}
+        element.update(dict(plate))
+        built["elements"].append(element)
+        built["clips"][0]["elements"].append("plate")
+    return built
+
+
+def test_time():
+    print("时间码")
+    check("格式", docmod.format_tc(125, 25) == "00:00:05:00")
+    check("解析 4 段", docmod.parse_time("00:00:05:12", 25) == 137)
+    check("解析秒", docmod.parse_time("2.5", 25) == 63)
+    check("解析帧", docmod.parse_time("125", 25) == 125)
+    check("坏值", docmod.parse_time("abc", 25) is None)
+
+
+def test_doc():
+    print("文档")
+    document = make_doc("clips", 2)
+    check("两句", len(document.cues) == 2)
+    check("时长", document.cues[0].duration() == 35)
+    check("CPS", abs(document.cues[0].cps(25) - 3 / 1.4) < 0.01, document.cues[0].cps(25))
+    srt = document.to_srt()
+    check("srt 序号", srt.startswith("1\n00:00:01,000 --> 00:00:02,400\n"), srt[:48])
+    check("srt 两句", srt.count("-->") == 2)
+
+    path = "/tmp/titlefx_timing_selftest.titlefx.json"
+    document.save(path)
+    again = docmod.Document.load(path)
+    os.unlink(path)
+    check("往返", again.cues[1].text == "第2句" and again.fps == 25.0)
+    check("样式列表", "variety" in docmod.style_ids(), docmod.style_ids())
+    style = docmod.load_style("variety")
+    check("样式有特效", len(style.get("effects") or []) == 2)
+    check("set 列表有字号",
+          any(item.startswith("size=") for item in
+              template.text_params(template.subtitle_parts(style)[0])))
+
+
+def test_publish_clips():
+    print("发布 · 逐条")
+    original = docmod.load_style
+    docmod.load_style = lambda style_id: make_style(
+        size=40, y=0.1, animation="fade", copies="per_cue",
+        effects=[{"type": "a", "params": {}}, {"type": "b", "params": {}}])
+    try:
+        kino = FakeKino()
+        document = make_doc("clips", 2)
+        report = publish.publish(kino, document, "clips")
+    finally:
+        pass
+    adds = kino.named("title.add")
+    check("两句两个剪辑", len(adds) == 2, len(adds))
+    check("参数齐全", all({"preset", "track", "at", "duration", "text", "set"} <= set(a)
+                          for a in adds), adds)
+    check("位置含偏移", adds[0]["at"] == 25 and adds[1]["at"] == 75, [a["at"] for a in adds])
+    check("动效关键帧", len(kino.named("keyframe.set")) >= 4, len(kino.named("keyframe.set")))
+    check("样式里的特效", len(kino.named("effect.add")) == 4, kino.named("effect.add"))
+    check("报告条数", report.added == 2 and report.deleted == 0, report.summary())
+    check("记住了 clip id", all(cue.clip > 0 and cue.is_published() for cue in document.cues))
+
+    kino.calls.clear()
+    report = publish.publish(kino, document, "clips")
+    check("第二次是 0 条", not kino.named("title.add") and report.added == 0, report.summary())
+
+    old = document.cues[0].clip
+    document.cues[0].text = "改过了"
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "clips")
+    check("改文本只发一条 title.set",
+          len(kino.named("title.set")) == 1 and not kino.named("title.add"), kino.calls)
+    check("改文本不删剪辑", not kino.deleted, kino.deleted)
+    check("clip id 不变", document.cues[0].clip == old, document.cues[0].clip)
+
+    document.cues[0].end += 50
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    trims = kino.named("clip.trim")
+    check("改时间只移动/改尾", bool(trims) and not kino.named("title.add"), kino.calls)
+    check("改尾的增量正确", trims and trims[0]["delta"] == 50, trims)
+    docmod.load_style = original
+
+
+def test_publish_blocks():
+    print("发布 · 块")
+    kino = FakeKino()
+    document = make_doc("block", 3)
+    report = publish.publish(kino, document, "block")
+    adds = kino.named("title.add")
+    check("一段话一个剪辑", len(adds) == 1, len(adds))
+    check("时长盖住整段", adds[0]["duration"] == 135, adds[0]["duration"])
+    check("基础层隐藏", kino.named("title.layer_set")[0]["visible"] is False,
+          kino.named("title.layer_set"))
+    check("三句三个图层", len(kino.named("title.layer_add")) == 3)
+    layers = kino.named("title.layer_add")
+    check("每句都是基础层副本", all(item.get("duplicate") == 0 for item in layers), layers)
+    check("不再逐层下发整套样式", all(not item.get("set") for item in layers), layers)
+    shown = [a for a in kino.named("title.layer_set") if a.get("visible") is True]
+    check("副本显式打开可见", len(shown) == 3, shown)
+    effects = kino.named("effect.add")
+    check("块也带上样式里的特效", len(effects) == 2, effects)
+    check("特效参数是 set 列表", all(isinstance(a.get("set"), list) and a["set"] for a in effects),
+          effects)
+    holds = [k for k in kino.named("keyframe.set") if k["param"] == "layerOpacity"]
+    check("每句两到三个 hold 关键帧", 6 <= len(holds) <= 9, len(holds))
+    check("全部 hold", all(k["interp"] == "hold" for k in holds), holds[:3])
+    check("同一个剪辑 id", len({cue.clip for cue in document.cues}) == 1)
+    check("记住了块号", [cue.block for cue in document.cues] == [1, 1, 1],
+          [cue.block for cue in document.cues])
+    check("报告", report.blocks == 1 and report.added == 3, report.summary())
+
+    old = document.cues[0].clip
+    layer = document.cues[1].layer
+    kino.calls.clear()
+    kino.deleted.clear()
+    document.cues[1].text = "改了第二句"
+    publish.publish(kino, document, "block")
+    patches = kino.named("title.layer_set")
+    check("改文本就地改图层", [a["layer"] for a in patches] == [layer], patches)
+    check("不重建块", not kino.named("title.add") and not kino.deleted, kino.calls)
+    check("clip id 不变", document.cues[0].clip == old, document.cues[0].clip)
+
+    kino.calls.clear()
+    kino.deleted.clear()
+    document.cues[1].start += 10
+    publish.publish(kino, document, "block")
+    check("结构变了才重建那块",
+          kino.deleted == [str(old)] and len(kino.named("title.add")) == 1,
+          (kino.deleted, kino.named("title.add")))
+    check("重建后 layer 重新记下", all(cue.layer > 0 for cue in document.cues),
+          [cue.layer for cue in document.cues])
+
+    big = make_doc("block", 25)
+    kino = FakeKino()
+    publish.publish(kino, big, "block")
+    check("超过 20 句自动切块", len(kino.named("title.add")) == 2,
+          len(kino.named("title.add")))
+    kino.calls.clear()
+    kino.deleted.clear()
+    big.cues[22].start += 10
+    publish.publish(kino, big, "block")
+    check("只重建变化的那一块",
+          len(kino.named("title.add")) == 1 and len(kino.deleted) == 1,
+          (kino.deleted, kino.named("title.add")))
+
+
+def test_plate():
+    print("底板")
+    original = docmod.load_style
+    docmod.load_style = lambda style_id: make_style(size=40, y=0.9, plate={
+        "enabled": True, "shape": "rect", "w": 1200, "h": 160,
+        "radius": 24, "dy": -0.04, "fill": "#10131a", "fillOpacity": 55})
+    try:
+        kino = FakeKino()
+        document = make_doc("block", 2)
+        publish.publish(kino, document, "block")
+        layers = list(kino.named("title.layer_add"))
+        clip_id = document.cues[0].clip
+        kino.calls.clear()
+        publish.publish(kino, document, "block", rebuild=True)
+        stack = [item["kind"] for item in kino.layers.get(clip_id, [])]
+    finally:
+        docmod.load_style = original
+    check("先加底板再加文本", bool(layers) and layers[0].get("kind") == "shape", layers[:2])
+    check("底板形状是 rect", layers[0].get("shape") == "rect", layers[0])
+    values = dict(item.split("=", 1) for item in layers[0].get("set") or [])
+    check("底板尺寸与圆角", values.get("shapeWidth") == "1200"
+          and values.get("cornerRadius") == "24", values)
+    check("底板填充", values.get("color") == "#10131a"
+          and values.get("fillOpacity") == "55", values)
+    check("底板位置", values.get("textPosY") == "0.86", values)
+    check("文本层仍是基础层副本",
+          all(item.get("duplicate") == 0 for item in layers[1:]), layers[1:])
+    check("底板压在最底层", stack[0] == "shape", stack)
+    check("文字都在底板之上", stack.count("text") == 1 + len(document.cues), stack)
+    check("重建后底板不重复", stack.count("shape") == 1, stack)
+    check("重建后底板仍在最底", stack[0] == "shape", stack)
+    moves = kino.named("title.layer_move")
+    check("层序用 by 参数", all("by" in item and "delta" not in item for item in moves), moves)
+
+
+def test_plate_repair():
+    print("底板层序自愈")
+    original = docmod.load_style
+    docmod.load_style = lambda style_id: make_style(size=40, y=0.87, plate={
+        "enabled": True, "shape": "rounded", "w": 1500, "h": 150,
+        "radius": 18, "fill": "#10131a", "fillOpacity": 60})
+    try:
+        kino = FakeKino()
+        document = make_doc("block", 2)
+        publish.publish(kino, document, "block")
+        clip_id = document.cues[0].clip
+        # 模拟旧版本留下的错误层序：底板被顶到了最上
+        items = kino.layers[clip_id]
+        kino.layers[clip_id] = ([item for item in items if item["kind"] != "shape"]
+                                + [item for item in items if item["kind"] == "shape"])
+        kino.calls.clear()
+        kino.deleted.clear()
+        publish.publish(kino, document, "block")
+        stack = [item["kind"] for item in kino.layers[clip_id]]
+        check("发布时自动修正底板层序", stack[0] == "shape", stack)
+        check("修正不删剪辑", not kino.deleted, kino.deleted)
+    finally:
+        docmod.load_style = original
+
+
+def test_style_follow():
+    print("样式跟随")
+    original = docmod.load_style
+    state = {"size": 40}
+
+    def fake(style_id):
+        return make_style(size=state["size"], y=0.9)
+
+    docmod.load_style = fake
+    try:
+        kino = FakeKino()
+        document = make_doc("block", 2)
+        publish.publish(kino, document, "block")
+        check("首次发布建块", len(kino.named("title.add")) == 1)
+
+        kino.calls.clear()
+        publish.publish(kino, document, "block")
+        check("样式没变就走增量", not kino.named("title.add"), kino.calls)
+
+        state["size"] = 52          # 只改样式文件内容，id 不变
+        kino.calls.clear()
+        kino.deleted.clear()
+        publish.publish(kino, document, "block")
+        check("样式变了原地刷新", not kino.named("title.add") and not kino.deleted, kino.calls)
+        sets = kino.named("title.set")
+        check("基础层拿到新字号", bool(sets) and "size=52" in (sets[0].get("set") or []),
+              sets)
+        check("副本也重做了", len(kino.named("title.layer_add")) == len(document.cues),
+              kino.named("title.layer_add"))
+
+        kino.calls.clear()
+        kino.deleted.clear()
+        publish.publish(kino, document, "block", rebuild=True)
+        check("重建发布不删剪辑", not kino.named("title.add") and not kino.deleted, kino.calls)
+        clip_id = document.cues[0].clip
+        kinds = [item["kind"] for item in kino.layers.get(clip_id, [])]
+        check("重建发布只重做副本", kinds.count("text") == 1 + len(document.cues), kinds)
+        check("副本没有越积越多", len(kino.layers[clip_id]) == 1 + len(document.cues),
+              kino.layers[clip_id])
+    finally:
+        docmod.load_style = original
+
+
+def test_style_override():
+    print("样式覆盖")
+    base = make_style(size=40, y=0.1, plate={"enabled": False, "w": 800},
+                      effects=[{"type": "a"}])
+    merged = template.apply_override(base, {"layout": {"y": 0.2},
+                                            "elements": {"sub": {"size": 60}}})
+    check("覆盖改指定项", template.find(template.resolve(merged), role="subtitle")["size"] == 60,
+          merged)
+    check("没碰的项保留",
+          template.find(template.resolve(merged), role="subtitle")["color"] == "#ffffff",
+          merged)
+    check("覆盖组位置", merged["layout"]["y"] == 0.2, merged["layout"])
+    check("覆盖底板",
+          template.find(template.resolve(template.apply_override(
+              base, {"elements": {"plate": {"w": 900}}})), role="plate")["w"] == 900)
+    check("空覆盖原样返回", template.apply_override(base, {}) is base)
+
+    kino = FakeKino()
+    document = make_doc("block", 2)
+    document.style_override = {"elements": {"sub": {"size": 60}}}
+    publish.publish(kino, document, "block")
+    adds = kino.named("title.add")
+    check("基础层带覆盖值", bool(adds) and "size=60" in (adds[0].get("set") or []),
+          adds[0].get("set") if adds else None)
+
+    kino.calls.clear()
+    kino.deleted.clear()
+    document.style_override = {"elements": {"sub": {"size": 72}}}
+    publish.publish(kino, document, "block")
+    check("覆盖变化原地刷新", not kino.named("title.add") and not kino.deleted, kino.calls)
+    sets = kino.named("title.set")
+    check("基础层收到新覆盖", bool(sets) and "size=72" in (sets[0].get("set") or []), sets)
+
+
+def test_template():
+    print("模板")
+    check("插件自带模板可列出", "newsbar" in docmod.style_ids(), docmod.style_ids())
+    shipped = docmod.load_style("newsbar")
+    shipped_plate = template.find(template.resolve(shipped), role="plate")
+    check("自带模板带底板", bool(shipped_plate) and shipped_plate.get("enabled", True),
+          shipped_plate)
+    import shutil
+    import tempfile
+    original = docmod.TEMPLATE_DIRS
+    folder = tempfile.mkdtemp(prefix="titlefx-tpl-")
+    docmod.TEMPLATE_DIRS = (os.path.join(docmod.PLUGIN_DIR, "templates"), folder)
+    try:
+        path = docmod.save_template(make_style(size=66), "mybar", "我的条")
+        check("模板文件写成", os.path.isfile(path), path)
+        check("模板可列出", "mybar" in docmod.style_ids(), docmod.style_ids())
+        loaded = docmod.load_style("mybar")
+        check("模板读回来",
+              template.subtitle_parts(loaded)[0]["size"] == 66 and loaded.get("template") is True,
+              loaded)
+    finally:
+        docmod.TEMPLATE_DIRS = original
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_animation():
+    print("动画入场")
+    original = docmod.load_style
+
+    def publish_with(animation):
+        docmod.load_style = lambda style_id: make_style(size=40, y=0.1, animation=animation)
+        try:
+            kino = FakeKino()
+            document = make_doc("block", 2)
+            publish.publish(kino, document, "block")
+        finally:
+            docmod.load_style = original
+        return kino
+
+    kino = publish_with("")
+    keys = kino.named("keyframe.set")
+    check("没动画时全是 hold", keys and all(k["interp"] == "hold" for k in keys), keys[:3])
+
+    kino = publish_with("fade")
+    opacity = [k for k in kino.named("keyframe.set") if k["param"] == "layerOpacity"]
+    starts = [k for k in opacity if k["value"] == "0" and k["interp"] == "easeOut"]
+    check("淡入从提前帧开始", bool(starts) and starts[0]["at"] == 69, starts)
+    check("淡入到句首满亮", any(k["value"] == "100" and k["at"] == 75 for k in opacity),
+          opacity[:6])
+    check("句尾淡出用 easeIn", any(k["interp"] == "easeIn" for k in opacity), opacity)
+
+    kino = publish_with("slide_up")
+    moves = [k for k in kino.named("keyframe.set") if k["param"] == "textPosY"]
+    check("上滑动位置", len(moves) == 2 and moves[0]["value"] == "0.04", moves)
+
+    kino = publish_with("pop")
+    sizes = [k for k in kino.named("keyframe.set") if k["param"] == "size"]
+    check("弹跳动字号", len(sizes) == 2 and sizes[0]["value"] == "28", sizes)
+
+    check("动画配置可从文件读", docmod.load_animation("fade").get("in_frames") == 6,
+          docmod.load_animation("fade"))
+
+
+def test_plate_animation():
+    print("底板出入")
+    original = docmod.load_style
+    docmod.load_style = lambda style_id: make_style(size=40, y=0.87, plate={
+        "enabled": True, "shape": "rounded", "w": 1500, "h": 150,
+        "radius": 18, "fill": "#10131a", "fillOpacity": 60, "animation": "fade"})
+    try:
+        kino = FakeKino()
+        document = make_doc("block", 2)
+        publish.publish(kino, document, "block")
+    finally:
+        docmod.load_style = original
+    clip_id = document.cues[0].clip
+    plate_id = [item["layer"] for item in kino.layers.get(clip_id, [])
+                if item["kind"] == "shape"][0]
+    keys = [k for k in kino.named("keyframe.set") if k["layer"] == plate_id]
+    fade_in = [k for k in keys if k["value"] == "0" and k["interp"] == "easeOut"]
+    check("底板按块入场（不是按句）", len(fade_in) == 1, fade_in)
+    check("底板入场后满亮", any(k["value"] == "100" and k["interp"] == "hold" for k in keys),
+          keys)
+    check("底板出场淡出", any(k["interp"] == "easeIn" for k in keys), keys)
+    check("底板尺寸固定不随句变",
+          all(k["param"] != "shapeWidth" for k in keys), keys)
+
+
+def test_follow_style():
+    print("跟随文档样式")
+    document = docmod.Document(fps=25.0, mode="block", style="variety")
+    document.insert(0, 25, 60, "一句")
+    check("新句不写死样式", document.cues[0].style == "", document.cues[0].style)
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    first = kino.named("title.add")[0].get("set") or []
+    check("首次用文档样式", "size=58" in first, first)
+
+    document.style = "film"
+    kino.calls.clear()
+    publish.publish(kino, document, "block")
+    adds = kino.named("title.add")
+    check("切文档样式会重发", bool(adds), kino.calls)
+    check("新样式生效", "size=46" in (adds[0].get("set") or []),
+          adds[0].get("set") if adds else None)
+
+
+def test_mode_switch():
+    print("切换模式")
+    document = docmod.Document(fps=25.0, mode="block", style="variety")
+    document.insert(0, 25, 60, "一")
+    document.insert(1, 75, 110, "二")
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    block_clip = document.cues[0].clip
+
+    document.mode = "clips"
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "clips")
+    check("切到逐条删旧块", str(block_clip) in kino.deleted, kino.deleted)
+    check("切到逐条建两条", len(kino.named("title.add")) == 2, kino.named("title.add"))
+    check("逐条的块号归零", all(cue.block == 0 for cue in document.cues),
+          [cue.block for cue in document.cues])
+
+    document.mode = "block"
+    document.style_override = {"clips": {"subtitle": {"copies": "per_block"}}}
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "block")
+    check("切回块删旧剪辑", len(kino.deleted) == 2, kino.deleted)
+    check("切回块建一块", len(kino.named("title.add")) == 1, kino.named("title.add"))
+
+
+def test_dialog():
+    print("模板编辑器")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.styledlg import StyleDialog
+
+    dialog = StyleDialog(docmod.Document(fps=25.0, style="broadcast"))
+    check("左栏列出输出剪辑",
+          [dialog.clip_box.itemText(index) for index in range(dialog.clip_box.count())]
+          == ["字幕", "人名条"],
+          [dialog.clip_box.itemText(index) for index in range(dialog.clip_box.count())])
+    page = dialog.sub_page
+    check("右栏列出图层", page.element_ids() == ["sub", "plate"], page.element_ids())
+
+    page._element_forms["sub"].widgets["size"].setValue(99)
+    values = dialog.override()
+    check("改值进覆盖", values["elements"]["sub"]["size"] == 99, values.get("elements"))
+    check("只改值不写全量模板", "template" not in values, list(values))
+
+    copies_box = page.clip_form.widgets["copies"]
+    copies_box.setCurrentIndex(copies_box.findData("per_cue"))
+    changed = dialog.override()
+    check("复制方式写进模板",
+          isinstance(changed.get("template"), dict)
+          and changed["template"]["clips"][0]["copies"] == "per_cue", list(changed))
+    copies_box.setCurrentIndex(copies_box.findData("per_block"))
+
+    page.add_element("shape")
+    full = dialog.override()
+    check("加图层会写全量模板",
+          isinstance(full.get("template"), dict)
+          and len(full["template"]["elements"]) == 3, list(full))
+    check("新图层进了剪辑", full["template"]["clips"][0]["elements"][-1].startswith("el"),
+          full["template"]["clips"][0]["elements"])
+
+    guard = StyleDialog(docmod.Document(fps=25.0, style="broadcast"))
+    guard.sub_page.list.setCurrentRow(0)
+    guard.sub_page.remove_element()
+    check("不能删掉最后一个文本层", guard.sub_page.element_ids() == ["sub", "plate"],
+          guard.sub_page.element_ids())
+    check("给了提示", "文本图层" in guard.sub_page.warning.text(),
+          guard.sub_page.warning.text())
+    guard.sub_page.move_element(1)
+    check("图层可调顺序", guard.sub_page.element_ids() == ["plate", "sub"],
+          guard.sub_page.element_ids())
+
+    np_page = dialog.np_page
+    check("人名条页也有图层列表", np_page.element_ids() == ["np-text", "np-plate"],
+          np_page.element_ids())
+    np_page._element_forms["np-text"].widgets["size"].setValue(44)
+    check("人名条改值进覆盖",
+          dialog.nameplate_override()["elements"]["np-text"]["size"] == 44,
+          dialog.nameplate_override())
+
+    dialog.np_enabled.setChecked(True)
+    check("画布有当前剪辑图层", len(dialog.canvas.elements()) >= 1,
+          [item["id"] for item in dialog.canvas.elements()])
+    dialog.clip_box.setCurrentIndex(1)
+    check("切到人名条时画布跟着换", dialog.canvas.clip_id == "nameplate",
+          dialog.canvas.clip_id)
+    check("右栏切到人名条", dialog.stack.currentWidget() is dialog.np_container,
+          type(dialog.stack.currentWidget()).__name__)
+    check("人名条页不自带预览", not dialog.np_page.preview.isVisible())
+    check("标题不带版本号", dialog.windowTitle() == "字幕样式", dialog.windowTitle())
+    dialog.clip_box.setCurrentIndex(0)
+    check("右栏切回字幕", dialog.stack.currentWidget() is dialog.sub_page,
+          type(dialog.stack.currentWidget()).__name__)
+    check("画布回到字幕剪辑", dialog.canvas.clip_id == "subtitle", dialog.canvas.clip_id)
+    dialog.clip_box.setCurrentIndex(1)
+
+    dialog.add_static_clip()
+    check("新增剪辑出现在列表", dialog.clip_box.count() == 3, dialog.clip_box.count())
+    full = dialog.override()
+    check("新增剪辑进全量模板",
+          isinstance(full.get("template"), dict)
+          and len(full["template"]["clips"]) == 2, list(full))
+    dialog.clip_box.setCurrentIndex(0)
+    dialog.remove_clip()
+    check("字幕剪辑不能删",
+          dialog.clip_box.count() == 3 and "不能删" in dialog.clip_warning.text(),
+          (dialog.clip_box.count(), dialog.clip_warning.text()))
+    dialog.clip_box.setCurrentIndex(1)
+    dialog.remove_clip()
+    check("删掉固定文本后回到两项", dialog.clip_box.count() == 2, dialog.clip_box.count())
+    before_clip = dialog.canvas.clip_id
+    dialog.np_enabled.setChecked(False)
+    check("关人名条开关不换画布", dialog.canvas.clip_id == before_clip,
+          dialog.canvas.clip_id)
+
+    dialog.clip_box.setCurrentIndex(1)
+    dialog.add_static_clip()
+    dialog.duplicate_clip()
+    check("复制剪辑出现在列表", dialog.clip_box.count() == 4, dialog.clip_box.count())
+    full = dialog.override()
+    clips = full["template"]["clips"]
+    check("副本引用了新图层",
+          len(clips) == 3 and clips[1]["elements"] != clips[2]["elements"],
+          [clip["elements"] for clip in clips])
+
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QLabel, QTableWidgetItem
+    dialog.resize(1120, 740)
+    dialog.layout().setGeometry(QRect(0, 0, 1120, 740))
+    application.processEvents()
+    hint = dialog.layout().itemAt(0).widget()
+    check("没有占位提示行", not isinstance(hint, QLabel), type(hint).__name__)
+    check("内容从顶部开始", hint.y() <= 16, hint.y())
+    check("内容占住大部分高度", hint.height() > 600, hint.height())
+    check("空警告不占位", not dialog.sub_page.warning.isVisible())
+
+    dialog.clip_box.setCurrentIndex(0)
+    page = dialog.sub_page
+    check("图层列表常驻在页面底部", page.list_box.parent() is page)
+    check("动效默认折叠", page.anim_section.body.isHidden())
+    page.anim_section.toggle.click()
+    check("动效可展开", not page.anim_section.body.isHidden())
+    check("底板有选择按钮", page.browse_button.text().startswith("选择底板"))
+    check("按钮带图标", not page.browse_button.icon().isNull())
+    check("对齐菜单有七项", dialog.align_button.menu() is not None
+          and len(dialog.align_button.menu().actions()) == 7,
+          dialog.align_button.menu().actions() if dialog.align_button.menu() else None)
+    page._set_media("/tmp/plate.mov")
+    check("选底板写进剪辑", page.clip().get("media") == "/tmp/plate.mov",
+          page.clip().get("media"))
+    page._set_media("")
+    check("清除底板", page.clip().get("media") == "", page.clip().get("media"))
+    page.select_by_id("plate")
+    page.apply_resize("plate", 1000, 200, 0.0, 0.0)
+    check("缩放回填字段",
+          page._element_forms["plate"].widgets["w"].value() == 1000,
+          page._element_forms["plate"].widgets["w"].value())
+
+    page.composition_box.setCurrentText("LowerThird")
+    check("合成下拉写进剪辑", page.clip().get("composition") == "LowerThird",
+          page.clip().get("composition"))
+    page.composition_box.setCurrentText("（不使用）")
+    page.composition_box.setCurrentIndex(0)
+    check("清掉节点合成", page.clip().get("composition") in ("", "（不使用）"),
+          page.clip().get("composition"))
+
+    form = page.generator_form
+    form.type_box.setCurrentIndex(form.type_box.findData("linear_gradient"))
+    generator = page.clip().get("generator") or {}
+    check("生成器类型写进剪辑", generator.get("type") == "linear_gradient", generator)
+    check("生成器带两个颜色",
+          sum(1 for piece in generator.get("set") or [] if piece.startswith("color")) == 2,
+          generator.get("set"))
+    form._add_key()
+    form.keys.setItem(0, 1, QTableWidgetItem("6"))
+    form.keys.setItem(0, 2, QTableWidgetItem("120"))
+    form._apply()
+    keys = (page.clip().get("generator") or {}).get("keys") or []
+    check("生成器关键帧写进剪辑",
+          bool(keys) and keys[0]["at"] == 6 and keys[0]["value"] == "120", keys)
+    form.type_box.setCurrentIndex(form.type_box.findData(""))
+    check("关闭生成器", not page.clip().get("generator"), page.clip().get("generator"))
+
+    effects = page.effects_form
+    effects._add()
+    effects.table.setItem(0, 1, QTableWidgetItem("radius=20"))
+    effects.table.setItem(0, 2, QTableWidgetItem("radius@4=30"))
+    effects._apply()
+    stored = page.clip().get("effects") or []
+    check("特效表写进剪辑",
+          bool(stored) and stored[0]["type"].startswith("plugin:")
+          and stored[0]["keys"][0]["at"] == 4, stored)
+
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    page = dialog.sub_page
+    before_rows = page.list.count()
+    dialog.canvas.set_tool("rect")
+    corner = dialog.canvas.frame()
+    a = QPointF(corner.x() + 30, corner.y() + 30)
+    b = QPointF(a.x() + 140, a.y() + 60)
+    for event in (QMouseEvent(QEvent.MouseButtonPress, a, Qt.LeftButton, Qt.LeftButton,
+                              Qt.NoModifier),
+                  QMouseEvent(QEvent.MouseMove, b, Qt.NoButton, Qt.LeftButton, Qt.NoModifier),
+                  QMouseEvent(QEvent.MouseButtonRelease, b, Qt.LeftButton, Qt.NoButton,
+                              Qt.NoModifier)):
+        event_type = event.type()
+        if event_type == QEvent.MouseButtonPress:
+            dialog.canvas.mousePressEvent(event)
+        elif event_type == QEvent.MouseMove:
+            dialog.canvas.mouseMoveEvent(event)
+        else:
+            dialog.canvas.mouseReleaseEvent(event)
+    check("画布新建的形状进了图层列表",
+          page.list.count() == before_rows + 1, page.list.count())
+    check("新图层被选中",
+          dialog.canvas.selected_id in page.element_ids(), dialog.canvas.selected_id)
+
+    dialog.apply_button.click()
+    check("应用按钮会接受", dialog.result() == int(dialog.DialogCode.Accepted), dialog.result())
+    for window in (dialog, guard):
+        window.close()
+    application.processEvents()
+
+
+def test_nameplate():
+    print("人名条")
+    document = docmod.Document(fps=25.0, mode="block", style="variety")
+    document.insert(0, 25, 60, "一", style="variety")
+    document.cues[0].kind, document.cues[0].speaker = "sync", "某村村民 李四"
+    document.insert(1, 65, 90, "二", style="variety")
+    document.cues[1].kind, document.cues[1].speaker = "sync", "某村村民 李四"
+    document.insert(2, 200, 230, "三", style="variety")
+    document.cues[2].kind, document.cues[2].speaker = "sync", "张三"
+    document.nameplate = True
+    kino = FakeKino()
+    report = publish.publish(kino, document, "block")
+    check("字幕轨被记住", document.tracks == ["V2"], document.tracks)
+    adds = [item for item in kino.named("title.add") if item.get("track") == "V3"]
+    check("人名条在字幕轨上面", len(adds) == 2, adds)
+    check("同人连续句合并", adds[0]["at"] == 23 and adds[0]["duration"] == 71, adds[0])
+    check("说话人原样上屏（不强制换行）",
+          adds[0].get("text") == "某村村民 李四", adds[0].get("text"))
+    check("单人只一行", adds[1].get("text") == "张三", adds[1].get("text"))
+    check("报告计数", report.nameplates == 2, report.summary())
+    stack = [item["kind"] for item in kino.layers.get(document.nameplate_clips[0], [])]
+    check("姓名条底板在文字下", stack[:2] == ["shape", "text"], stack)
+    blocks = [item for item in kino.named("title.add") if item.get("track") != "V3"]
+    check("字幕块没被挪到画面轨", all(item.get("track") == "V2" for item in blocks), blocks)
+
+    document.nameplate = False
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "block")
+    check("关闭后删旧人名条", len(kino.deleted) == 2, kino.deleted)
+
+    single = docmod.Document(fps=25.0, mode="block", style="variety")
+    single.insert(0, 25, 60, "一", style="variety")
+    single.cues[0].kind, single.cues[0].speaker = "sync", "张三"
+    single.nameplate = True
+    kino = FakeKino(tracks=("V1",))
+    report = publish.publish(kino, single, "block")
+    check("只有一条轨时会新建人名条轨", "V2" in kino.video_tracks(), kino.video_tracks())
+    check("一条轨也能生成人名条", report.nameplates == 1, report.nameplates)
+
+    missing = docmod.Document(fps=25.0, mode="block", style="variety")
+    missing.insert(0, 25, 60, "一", style="variety")
+    missing.cues[0].kind, missing.cues[0].speaker = "sync", "张三"
+    missing.nameplate = True
+    missing.nameplate_track = "V9"
+    report = publish.publish(FakeKino(), missing, "block")
+    check("指定轨不存在时给提示",
+          any("轨道不存在" in note for note in report.notes), report.notes)
+
+
+def test_rebuild_after_delete():
+    print("宿主删掉剪辑")
+
+    def wipe(kino, clip_id):
+        for track, items in kino.clips.items():
+            kino.clips[track] = [item for item in items
+                                 if int(item.get("id") or 0) != clip_id]
+
+    document = make_doc("block", 2)
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    wipe(kino, document.cues[0].clip)
+    kino.calls.clear()
+    report = publish.publish(kino, document, "block")
+    check("删掉的块会重建", len(kino.named("title.add")) == 1, kino.named("title.add"))
+    check("重建不报错", not report.errors, report.errors)
+    check("提示了重建", any("删除" in note for note in report.notes), report.notes)
+
+    clip_id = document.cues[0].clip
+    kino.layers[clip_id] = [item for item in kino.layers[clip_id]
+                            if int(item["layer"] or 0) != 0]
+    kino.calls.clear()
+    publish.publish(kino, document, "block")
+    check("基础层没了也重建", len(kino.named("title.add")) == 1, kino.named("title.add"))
+
+    layer_id = document.cues[1].layer
+    kino.layers[document.cues[0].clip] = [item for item in kino.layers[document.cues[0].clip]
+                                          if int(item["layer"] or 0) != layer_id]
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "block")
+    check("某句副本被删就地刷新", not kino.named("title.add") and not kino.deleted, kino.calls)
+    check("副本补回来了",
+          any(int(item["layer"]) != layer_id for item in
+              kino.layers[document.cues[0].clip]), kino.layers[document.cues[0].clip])
+
+    document.mode = "clips"
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    lost = document.cues[0].clip
+    wipe(kino, lost)
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    check("逐条模式也会补回", len(kino.named("title.add")) == 1, kino.named("title.add"))
+
+
+def test_keys_inside_clip():
+    print("关键帧不越界")
+    original = docmod.load_style
+
+    def check_window(kino, label):
+        windows = {int(item["id"]): (int(item.get("start") or 0),
+                                     int(item.get("duration") or 0))
+                   for items in kino.clips.values() for item in items}
+        bad = []
+        for args in kino.named("keyframe.set"):
+            clip_id = int(args.get("clip") or 0)
+            start, duration = windows.get(clip_id, (0, 0))
+            if not (start <= int(args.get("at") or 0) < start + duration):
+                bad.append((label, args, windows.get(clip_id)))
+        check("%s：关键帧都在剪辑内" % label, not bad, bad)
+
+    docmod.load_style = lambda style_id: {
+        "id": style_id, "title": {"size": 40, "textPosY": 0.12},
+        "plate": {"enabled": True, "shape": "rounded", "width": 1200, "height": 140,
+                  "posY": 0.12, "animation": "fade"},
+        "animation": "fade", "motion": {"in": "fade", "out": "fade"},
+        "effects": []}
+    try:
+        kino = FakeKino()
+        document = make_doc("block", 2)
+        publish.publish(kino, document, "block")
+        check_window(kino, "块模式")
+
+        kino = FakeKino()
+        document = make_doc("clips", 2)
+        publish.publish(kino, document, "clips")
+        check_window(kino, "逐条模式")
+
+        kino = FakeKino()
+        document = make_doc("block", 2)
+        for cue in document.cues:
+            cue.kind, cue.speaker = "sync", "张三"
+        document.nameplate = True
+        publish.publish(kino, document, "block")
+        check_window(kino, "含人名条")
+    finally:
+        docmod.load_style = original
+
+
+def test_nameplate_override():
+    print("人名条覆盖")
+    document = docmod.Document(fps=25.0, mode="block", style="variety")
+    document.insert(0, 25, 60, "一", style="variety")
+    document.cues[0].kind, document.cues[0].speaker = "sync", "某村村民 李四"
+    document.nameplate = True
+    document.nameplate_override = {"lead_frames": 6, "animation": "pop", "elements": {
+        "np-text": {"size": 44}, "np-plate": {"fillOpacity": 90}}}
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    adds = [item for item in kino.named("title.add") if item.get("track") == "V3"]
+    check("人名条用覆盖字号", bool(adds) and "size=44" in (adds[0].get("set") or []),
+          adds[0].get("set") if adds else None)
+    check("没覆盖的键仍用默认",
+          bool(adds) and "textPosX=0.06" in (adds[0].get("set") or []),
+          adds[0].get("set") if adds else None)
+    check("提前帧也生效", bool(adds) and adds[0]["at"] == 25 - 6,
+          adds[0]["at"] if adds else None)
+    plate = [item for item in kino.named("title.layer_add") if item.get("kind") == "shape"]
+    check("底板透明度用覆盖值",
+          bool(plate) and "fillOpacity=90" in (plate[0].get("set") or []),
+          plate[0].get("set") if plate else None)
+
+    document.nameplate = False
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    check("关了就不生成", not [item for item in kino.named("title.add")
+                               if item.get("track") == "V3"])
+
+
+def test_clip_model():
+    print("剪辑模型")
+    style = docmod.load_style("broadcast")
+    built = template.clips(style)
+    check("样式有字幕剪辑", len(built) == 1 and built[0]["role"] == "subtitle", built)
+    check("剪辑按顺序引用图层", built[0]["elements"] == ["sub", "plate"], built[0])
+    check("剪辑带绑定与复制方式", built[0]["bind"] == "cue.text"
+          and built[0]["copies"] == "per_block", built[0])
+
+    spec = docmod.nameplate_spec()
+    np_clip = template.clip_by_role(spec, "nameplate")
+    check("人名条也是一个剪辑", bool(np_clip) and np_clip["bind"] == "cue.speaker", np_clip)
+    check("人名条剪辑只在同期声生成",
+          bool(np_clip) and "sync" in (np_clip.get("when") or {}).get("kind", []), np_clip)
+
+    text, extras = template.clip_parts(style, built[0], only_enabled=False)
+    check("剪辑里第一个文本层当基础层", text["id"] == "sub", text)
+    check("底板算额外图层", [item["id"] for item in extras] == ["plate"], extras)
+
+    manual = {"elements": [{"id": "only", "kind": "text"}]}
+    check("没写 clips 也能合成",
+          template.normalize(manual)["clips"][0]["elements"] == ["only"],
+          template.normalize(manual)["clips"])
+
+
+def test_clip_bind():
+    print("剪辑绑定")
+    original = docmod.load_style
+    try:
+        for bind, expect in (("cue.speaker", "某村村民 李四"),
+                             ("fixed:直播中", "直播中"),
+                             ("cue.text", "这是字幕")):
+            style = make_style(size=40, y=0.1)
+            style["clips"][0]["bind"] = bind
+            docmod.load_style = lambda style_id, value=style: value
+            document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+            document.insert(0, 25, 60, "这是字幕。")
+            document.cues[0].kind, document.cues[0].speaker = "sync", "某村村民 李四"
+            kino = FakeKino()
+            publish.publish(kino, document, "block")
+            copies = kino.named("title.layer_add")
+            check("绑定 %s 上屏正确" % bind,
+                  bool(copies) and copies[0].get("text") == expect,
+                  copies[0].get("text") if copies else None)
+    finally:
+        docmod.load_style = original
+
+
+def test_static_clip():
+    print("固定文本剪辑")
+    original = docmod.load_style
+    style = make_style(size=40, y=0.1)
+    style["elements"].append({"id": "badge", "kind": "text", "role": "label",
+                              "to": "frame", "dy": 0.3, "size": 24, "color": "#ffffff"})
+    style["clips"].append({"id": "label1", "name": "固定文本", "role": "label",
+                           "elements": ["badge"], "bind": "fixed:直播中",
+                           "copies": "none", "track": "above"})
+    docmod.load_style = lambda style_id: style
+    try:
+        document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+        document.insert(0, 25, 60, "一")
+        document.insert(1, 75, 110, "二")
+        kino = FakeKino()
+        report = publish.publish(kino, document, "block")
+        adds = [item for item in kino.named("title.add") if item.get("track") == "V3"]
+        check("生成了固定文本剪辑", len(adds) == 1, adds)
+        check("文本是固定值", bool(adds) and adds[0].get("text") == "直播中",
+              adds[0].get("text") if adds else None)
+        check("覆盖整段", bool(adds) and adds[0]["at"] == 25 and adds[0]["duration"] == 85,
+              adds[0] if adds else None)
+        check("报告计数", report.statics == 1, report.summary())
+
+        style["clips"].append({"id": "label2", "name": "固定文本 2", "role": "label",
+                               "elements": ["badge"], "bind": "fixed:OnAir",
+                               "copies": "none", "track": "above"})
+        kino.calls.clear()
+        kino.deleted.clear()
+        publish.publish(kino, document, "block")
+        both = [item for item in kino.named("title.add")
+                if item.get("track") in ("V3", "V4")]
+        check("两条固定文本分轨", [item["track"] for item in both] == ["V3", "V4"], both)
+        check("两条各自上屏", sorted(item["text"] for item in both) == ["OnAir", "直播中"],
+              [item.get("text") for item in both])
+
+        style["clips"] = [clip for clip in style["clips"] if clip["id"] != "label1"]
+        kino.calls.clear()
+        kino.deleted.clear()
+        publish.publish(kino, document, "block")
+        left = [item for item in kino.named("title.add") if item.get("track") == "V3"]
+        check("删掉剪辑后清旧剪辑", len(kino.deleted) == 2 and len(left) == 1,
+              (kino.deleted, left))
+    finally:
+        docmod.load_style = original
+
+
+def test_clip_copies():
+    print("剪辑复制方式")
+    original = docmod.load_style
+    try:
+        for copies, expect in (("per_block", 1), ("per_cue", 2)):
+            style = make_style(size=40, y=0.1)
+            style["clips"][0]["copies"] = copies
+            docmod.load_style = lambda style_id, value=style: value
+            document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+            document.insert(0, 25, 60, "一")
+            document.insert(1, 75, 110, "二")
+            kino = FakeKino()
+            publish.publish(kino, document, "block")
+            check("%s 生成 %d 个剪辑" % (copies, expect),
+                  len(kino.named("title.add")) == expect, len(kino.named("title.add")))
+            check("%s 同步顶部模式" % copies,
+                  document.mode == ("clips" if copies == "per_cue" else "block"),
+                  document.mode)
+    finally:
+        docmod.load_style = original
+
+
+def test_plate_media():
+    print("动画底板")
+    original = docmod.load_style
+    style = make_style(size=40, y=0.1)
+    style["clips"][0]["media"] = "/tmp/plate.mov"
+    docmod.load_style = lambda style_id: style
+    try:
+        document = make_doc("block", 2)
+        kino = FakeKino(tracks=("V1", "V2"))
+        kino.media_frames = 200
+        report = publish.publish(kino, document, "block")
+        check("字幕整体上移一条",
+              "V3" in kino.video_tracks() and document.tracks == ["V3"],
+              (kino.video_tracks(), document.tracks))
+        check("字幕发到新轨",
+              any(item.get("track") == "V3" for item in kino.named("title.add")),
+              kino.named("title.add"))
+        check("底板放在腾出的轨", [item[0] for item in kino.media_clips] == ["V2"],
+              kino.media_clips)
+        check("底板按块对齐",
+              kino.media_clips and kino.media_clips[0][1:3] == (25, 85), kino.media_clips)
+        check("报告写了腾轨与计数",
+              report.plates == 1 and any("腾给底板" in note for note in report.notes),
+              (report.summary(), report.notes))
+
+        style["clips"][0]["media"] = "/tmp/short.mov"
+        short = make_doc("block", 2)
+        short.plate_track = ""
+        kino = FakeKino(tracks=("V1", "V2"))
+        kino.media_frames = 40
+        report = publish.publish(kino, short, "block")
+        check("素材比块短会截断",
+              kino.media_clips and kino.media_clips[0][2] == 40
+              and any("截断" in note for note in report.notes),
+              (kino.media_clips, report.notes))
+
+        style["clips"][0]["media"] = ""
+        stale = list(document.plate_clips)
+        kino = FakeKino(tracks=("V1", "V2", "V3"))
+        publish.publish(kino, document, "block")
+        check("关掉底板会清旧剪辑",
+              bool(stale) and all(str(clip_id) in kino.deleted for clip_id in stale)
+              and not kino.media_clips, (stale, kino.deleted, kino.media_clips))
+    finally:
+        docmod.load_style = original
+
+
+def test_line_start_rules():
+    print("行首禁则")
+    texts = ["今天我们要学习的是关于河道治理的办法与措施",
+             "这是一条非常重要的规定我们需要认真执行并且长期坚持",
+             "他们讨论的问题是如何把新的技术用到实际生产里面去",
+             "村里的道路修好以后大家的出行变得非常方便了很多人都很高兴"]
+    forbidden = set(segmentation.NO_LINE_START)
+    check("行首禁则表非空", bool(forbidden), sorted(forbidden)[:5])
+    for text in texts:
+        for limit in (8, 10, 12):
+            pieces = segmentation.split_cue(text, limit)
+            bad = [piece for piece in pieces if piece and piece[0] in forbidden]
+            check("句首不是虚词（%s…，%d 字）" % (text[:6], limit), not bad, pieces)
+    check("禁则只影响断点，不丢字",
+          "".join(segmentation.split_cue(texts[0], 10)).replace(" ", "")
+          == texts[0].replace(" ", ""), segmentation.split_cue(texts[0], 10))
+
+
+def test_clip_media_bind():
+    print("剪辑底板与元素绑定")
+    original = docmod.nameplate_spec
+    spec = template.normalize(docmod.nameplate_spec())
+    spec["elements"].append({"id": "np-title", "kind": "text", "role": "title",
+                             "to": "np-text", "dy": -0.06, "size": 24,
+                             "color": "#ffffff", "bind": "cue.speaker.title",
+                             "align": "left", "anchor": "left"})
+    spec["clips"][0]["elements"] = ["np-text", "np-plate", "np-title"]
+    spec["clips"][0]["bind"] = "cue.speaker.name"
+    spec["clips"][0]["media"] = "/tmp/np.mov"
+    docmod.nameplate_spec = lambda override=None: spec
+    try:
+        document = docmod.Document(fps=25.0, mode="block", style="variety")
+        document.insert(0, 25, 60, "一")
+        document.cues[0].kind, document.cues[0].speaker = "sync", "某村村民 李四"
+        document.nameplate = True
+        kino = FakeKino(tracks=("V1", "V2"))
+        kino.media_frames = 100
+        publish.publish(kino, document, "block")
+        adds = [item for item in kino.named("title.add") if item.get("track") == "V4"]
+        check("人名条按姓名绑定上屏", bool(adds) and adds[0].get("text") == "李四", adds)
+        extra = [item for item in kino.named("title.layer_add")
+                 if item.get("text") == "某村村民"]
+        check("职务作为单独一层（不强制换行）", bool(extra), kino.named("title.layer_add"))
+        check("人名条底板占下一条轨", [item[0] for item in kino.media_clips] == ["V3"],
+              kino.media_clips)
+    finally:
+        docmod.nameplate_spec = original
+
+
+def test_canvas():
+    print("画布编辑")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.canvas import (CanvasEditor, drag_offset, frame_rect, new_shape,
+                                       snap_value, to_fraction)
+
+    rect = frame_rect(800, 450, 0)
+    check("画布保持 16:9", abs(rect.width() / rect.height() - 16 / 9) < 0.01, rect)
+    centre = to_fraction(rect.center(), rect)
+    check("中心点是 0.5/0.5", abs(centre.x() - 0.5) < 0.01 and abs(centre.y() - 0.5) < 0.01,
+          centre)
+    top = to_fraction(QPointF(rect.center().x(), rect.top()), rect)
+    check("y 从画面底部量", abs(top.y() - 1.0) < 0.01, top)
+    dx, dy = drag_offset(QPointF(0, 0),
+                         QPointF(rect.width() * 0.1, -rect.height() * 0.05), rect)
+    check("拖动换算成比例", abs(dx - 0.1) < 0.01 and abs(dy - 0.05) < 0.01, (dx, dy))
+    check("吸附到已有目标", snap_value(0.502, [0.5]) == 0.5 and snap_value(0.6, [0.5]) == 0.6)
+    shape = new_shape("rect", QPointF(0, 0),
+                      QPointF(rect.width() * 0.5, rect.height() * 0.25), rect, "el9")
+    check("拉框生成形状", shape["w"] == 960 and shape["h"] == 270, (shape["w"], shape["h"]))
+
+    application = QApplication.instance() or QApplication([])
+    draft = template.normalize(make_style(size=40, y=0.1, plate={"enabled": True}))
+    canvas = CanvasEditor()
+    canvas.resize(800, 470)
+    canvas.set_template(draft, "subtitle")
+    elements = canvas.elements()
+    check("画布列出剪辑图层", [item["id"] for item in elements] == ["sub", "plate"],
+          [item["id"] for item in elements])
+    sub_rect = canvas.element_rect(elements[0])
+    check("命中测试选中文字", canvas.element_at(sub_rect.center()) == "sub",
+          canvas.element_at(sub_rect.center()))
+
+    moved = []
+    canvas.moveRequested.connect(
+        lambda element_id, mx, my: moved.append((element_id, round(mx, 3), round(my, 3))))
+    start = sub_rect.center()
+    canvas.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, start, Qt.LeftButton,
+                                       Qt.LeftButton, Qt.NoModifier))
+    target = QPointF(start.x() + canvas.frame().width() * 0.05, start.y())
+    canvas.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, target, Qt.NoButton,
+                                      Qt.LeftButton, Qt.NoModifier))
+    check("拖动写回 dx", bool(moved) and moved[0][0] == "sub"
+          and abs(moved[0][1] - 0.05) < 0.006, moved)
+    canvas.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, target, Qt.LeftButton,
+                                         Qt.NoButton, Qt.NoModifier))
+
+    before = float(draft["layout"]["y"])
+    canvas._snapshot()
+    draft["layout"]["y"] = 0.3
+    canvas.undo()
+    check("画布内可撤销", abs(draft["layout"]["y"] - before) < 1e-6, draft["layout"])
+    created = []
+    canvas.createRequested.connect(created.append)
+    canvas.set_tool("rect")
+    a = QPointF(canvas.frame().x() + 40, canvas.frame().y() + 40)
+    b = QPointF(a.x() + 120, a.y() + 60)
+    canvas.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, a, Qt.LeftButton,
+                                       Qt.LeftButton, Qt.NoModifier))
+    canvas.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, b, Qt.NoButton,
+                                      Qt.LeftButton, Qt.NoModifier))
+    canvas.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, b, Qt.LeftButton,
+                                         Qt.NoButton, Qt.NoModifier))
+    check("拉框建出形状元素",
+          bool(created) and created[0]["kind"] == "shape" and created[0]["w"] > 0,
+          created)
+
+    canvas.set_selected("plate")
+    plate = canvas.element("plate")
+    plate_rect = canvas.element_rect(plate)
+    resized = []
+    canvas.resizeRequested.connect(
+        lambda element_id, w, h, mx, my: resized.append((element_id, w, h)))
+    corner = QPointF(plate_rect.right(), plate_rect.bottom())
+    canvas.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, corner, Qt.LeftButton,
+                                       Qt.LeftButton, Qt.NoModifier))
+    canvas.mouseMoveEvent(QMouseEvent(QEvent.MouseMove,
+                                      QPointF(corner.x() + 30, corner.y() + 20), Qt.NoButton,
+                                      Qt.LeftButton, Qt.NoModifier))
+    check("拖控制点改宽高",
+          bool(resized) and resized[0][0] == "plate" and resized[0][1] > 1200
+          and resized[0][2] > 170, resized)
+    canvas.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease,
+                                         QPointF(corner.x() + 30, corner.y() + 20),
+                                         Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+
+    texts = []
+    canvas.textRequested.connect(lambda element_id, value: texts.append((element_id, value)))
+    canvas.mouseDoubleClickEvent(QMouseEvent(QEvent.MouseButtonDblClick, sub_rect.center(),
+                                             Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    check("双击文字出现就地编辑框", canvas._text_edit is not None)
+    canvas._text_edit.setText("改好的字")
+    canvas._text_edit.editingFinished.emit()
+    check("就地编辑写回文字", texts == [("sub", "改好的字")], texts)
+    canvas.set_guides(False)
+    check("参考线可关", canvas.guides is False)
+
+    moved.clear()
+    canvas.set_selected("sub")
+    canvas.align_selected("left")
+    layout_x = float(draft["layout"]["x"])
+    width = canvas.element_rect(canvas.element("sub")).width() / canvas.frame().width()
+    check("左对齐到安全区", abs(layout_x + moved[-1][1] - (0.05 + width / 2)) < 0.01,
+          (layout_x + moved[-1][1], width))
+    moved.clear()
+    canvas.align_selected("center")
+    check("画面居中", abs(layout_x + moved[-1][1] - 0.5) < 1e-6, moved[-1])
+    canvas.close()
+    application.processEvents()
+
+
+def test_main_menu():
+    print("主界面模板入口")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    application.processEvents()
+    index = window.style_box.currentIndex()
+    check("工具栏下拉显示模板名",
+          window.style_box.itemData(index) == window.document.style,
+          window.style_box.itemText(index))
+    check("菜单显示当前模板",
+          window.act_current_template.text().startswith("当前模板："),
+          window.act_current_template.text())
+    check("工具栏有模板库入口", window.style_library.toolTip().startswith("模板库"))
+    check("菜单有语言入口",
+          {"zh-Hans", "en"} <= set(window._language_actions), list(window._language_actions))
+    window.set_language("en")
+    check("切换语言写进文档", window.document.language == "en", window.document.language)
+    check("英文规则已生效", segmentation.MODE == "words", segmentation.MODE)
+    window.set_language("zh-Hans")
+    window.style_box.setCurrentIndex(1 if window.style_box.count() > 1 else 0)
+    application.processEvents()
+    check("下拉切换会改文档样式",
+          window.document.style == window.style_box.currentData(), window.document.style)
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
+def test_template_library():
+    print("模板库")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.templatelib import TemplateLibrary, render_style
+
+    application = QApplication.instance() or QApplication([])
+    ids = docmod.style_ids()
+    check("内置模板可列出", {"broadcast", "variety", "film"} <= set(ids), ids)
+    image = render_style("broadcast")
+    check("缩略图能渲染", not image.isNull() and image.width() == 176,
+          (image.width(), image.height()))
+    dialog = TemplateLibrary(None, "broadcast")
+    check("模板库列出全部模板", dialog.grid.count() == len(docmod.style_ids()),
+          dialog.grid.count())
+
+    style_id = docmod.unique_template_id("测试模板")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_export_test.json")
+    try:
+        docmod.save_template(docmod.load_style("broadcast"), style_id, "测试模板")
+        check("另存为生成用户模板", docmod.is_user_template(style_id)
+              and style_id in docmod.style_ids(), style_id)
+        dialog.reload(select=style_id)
+        check("用户模板排在库里", dialog.grid.count() == len(docmod.style_ids()),
+              dialog.grid.count())
+        docmod.rename_template(style_id, "改名后")
+        check("重命名生效", docmod.load_style(style_id).get("name") == "改名后",
+              docmod.load_style(style_id).get("name"))
+        docmod.export_template(style_id, path)
+        imported = docmod.import_template(path)
+        check("导出再导入得到新模板",
+              bool(imported) and imported != style_id and docmod.is_user_template(imported),
+              imported)
+        docmod.delete_template(imported)
+        docmod.delete_template(style_id)
+        check("删除用户模板", not docmod.is_user_template(style_id), style_id)
+        check("内置模板不能删", not docmod.delete_template("broadcast"))
+    finally:
+        for stale in (style_id,):
+            docmod.delete_template(stale)
+        if os.path.isfile(path):
+            os.unlink(path)
+        dialog.close()
+        application.processEvents()
+
+
+def test_clip_effects():
+    print("剪辑特效链")
+    original = docmod.load_style
+    style = make_style(size=40, y=0.1)
+    style["clips"][0]["effects"] = [{
+        "type": "ofx:com.example.glow", "set": ["radius=20"],
+        "keys": [{"param": "radius", "at": 5, "value": "40", "interp": "easeIn"}]}]
+    docmod.load_style = lambda style_id: style
+    try:
+        document = make_doc("block", 2)
+        kino = FakeKino()
+        publish.publish(kino, document, "block")
+        adds = kino.named("effect.add")
+        check("剪辑特效已发",
+              any(item.get("type") == "ofx:com.example.glow" for item in adds), adds)
+        keys = kino.named("keyframe.set")
+        check("特效参数打了关键帧",
+              any(item.get("param") == "radius" and item.get("at") == 30
+                  and item.get("effect") == 1 for item in keys), keys)
+    finally:
+        docmod.load_style = original
+
+
+def test_generator_plate():
+    print("程序化底板")
+    original = docmod.load_style
+    style = make_style(size=40, y=0.1)
+    style["clips"][0]["generator"] = {
+        "type": "linear_gradient",
+        "set": ["color1=#102a43", "color2=#000000", "angle=90"],
+        "keys": [{"param": "angle", "at": 3, "value": "120", "interp": "linear"}]}
+    docmod.load_style = lambda style_id: style
+    try:
+        document = make_doc("block", 2)
+        kino = FakeKino(tracks=("V1", "V2"))
+        report = publish.publish(kino, document, "block")
+        check("字幕上移腾轨", document.tracks == ["V3"], document.tracks)
+        generators = kino.generators
+        check("生成器底板已建",
+              bool(generators) and generators[0][0] == "V2"
+              and generators[0][3] == "linear_gradient", generators)
+        check("底板区间对齐块", bool(generators) and generators[0][1:3] == (25, 85),
+              generators)
+        check("生成器参数已传", bool(generators) and "angle=90" in generators[0][4],
+              generators)
+        keys = [item for item in kino.named("keyframe.set")
+                if item.get("param") == "angle"]
+        check("生成器参数关键帧", bool(keys) and keys[0]["at"] == 28, keys)
+        check("报告计数", report.plates == 1, report.summary())
+        check("没有导入素材", not kino.named("media.import"))
+    finally:
+        docmod.load_style = original
+
+
+def test_composition_plate():
+    print("节点合成底板")
+    original = docmod.load_style
+    style = make_style(size=40, y=0.1)
+    style["clips"][0]["composition"] = "LowerThird"
+    docmod.load_style = lambda style_id: style
+    pool = [{"id": "c1", "name": "LowerThird", "kind": "composition",
+             "durationUs": 85 * 40000}]
+    try:
+        document = make_doc("block", 2)
+        kino = FakeKino(tracks=("V1", "V2"), media=pool)
+        publish.publish(kino, document, "block")
+        check("合成底板放到腾出的轨", [item[0] for item in kino.media_clips] == ["V2"],
+              kino.media_clips)
+        check("合成按块对齐", bool(kino.media_clips) and kino.media_clips[0][1:3] == (25, 85),
+              kino.media_clips)
+        check("用的是合成 id", bool(kino.media_clips) and kino.media_clips[0][3] == "c1",
+              kino.media_clips)
+
+        style["clips"][0]["composition"] = "没有这个"
+        missing = make_doc("block", 2)
+        missing.plate_track = "V2"
+        kino = FakeKino(tracks=("V1", "V2", "V3"), media=pool)
+        report = publish.publish(kino, missing, "block")
+        check("找不到合成只提示不报错",
+              any("节点合成" in note for note in report.notes) and not kino.media_clips,
+              (report.notes, kino.media_clips))
+    finally:
+        docmod.load_style = original
+
+
+def test_publish_options():
+    print("发布选项")
+    kino = FakeKino()
+    document = make_doc("block", 3)
+    document.save_after = True
+    publish.publish(kino, document, "block")
+    check("块首标记", len(kino.named("marker.add")) == 1, kino.named("marker.add"))
+    check("发布后存盘", len(kino.named("project.save")) == 1, kino.calls)
+
+    kino = FakeKino()
+    document = make_doc("block", 3)
+    document.markers = False
+    publish.publish(kino, document, "block")
+    check("关掉块首标记", not kino.named("marker.add"), kino.calls)
+    check("没开存盘就不存", not kino.named("project.save"), kino.calls)
+
+    kino = FakeKino(markers=[{"frame": 1, "name": "字幕块 1"},
+                             {"frame": 900, "name": "别人的标记"}])
+    publish.publish(kino, make_doc("block", 3), "block")
+    check("旧块标记先删", kino.deleted_markers == [1], kino.deleted_markers)
+    check("别人的标记不碰", 900 not in kino.deleted_markers, kino.deleted_markers)
+    check("新标记补回来", len(kino.named("marker.add")) == 1, kino.named("marker.add"))
+
+    many = make_doc("block", 45)
+    kino = FakeKino()
+    report = publish.publish(kino, many, "block")
+    check("45 句自动分三块", len(kino.named("title.add")) == 3,
+          len(kino.named("title.add")))
+    check("报告说明分块", any("分 3 块" in note for note in report.notes), report.notes)
+    check("块标记按块数", len(kino.named("marker.add")) == 3, kino.named("marker.add"))
+
+
+def test_clean_publish():
+    print("去标点发布")
+    kino = FakeKino()
+    document = make_doc("clips", 2)
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    document.clean_punctuation = True
+    document.cues[0].text = "他说，我们走吧。"
+    publish.publish(kino, document, "clips")
+    texts = [args.get("text") for args in kino.named("title.add")]
+    check("上屏文本去标点", "他说我们走吧" in texts, texts)
+
+    document.cues[0].text = "他说，我们走吧！"   # 只改标点
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    check("只改标点不重发", not kino.named("title.set") and not kino.named("title.add"),
+          kino.calls)
+
+    document.cues[0].text = "他说，我们走。"      # 内容真的变了
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    check("内容变了才重发", len(kino.named("title.set")) == 1, kino.calls)
+
+    kino = FakeKino()
+    document = make_doc("clips", 1)
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    document.clean_punctuation = False
+    document.cues[0].text = "他说，我们走吧。"
+    publish.publish(kino, document, "clips")
+    check("关掉去标点就原样上屏",
+          "他说，我们走吧。" in [args.get("text") for args in kino.named("title.add")],
+          kino.named("title.add"))
+
+
+def test_lanes():
+    print("车道")
+    document = docmod.Document(fps=25.0, mode="clips", style="broadcast", lanes=2)
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    document.insert(0, 0, 50, "甲")
+    document.insert(1, 10, 60, "乙")
+    document.insert(2, 70, 90, "丙")
+    kino = FakeKino(tracks=("V1", "V2"))
+    publish.publish(kino, document, "clips")
+    tracks = [a["track"] for a in kino.named("title.add")]
+    check("重叠句换轨", tracks[0] != tracks[1], tracks)
+    check("后面的回到第一轨", tracks[2] == tracks[0], tracks)
+
+
+def test_occupancy():
+    print("占用保护")
+    kino = FakeKino(tracks=("V1", "V2"),
+                    clips={"V2": [{"id": 9, "start": 30, "duration": 20}]})
+    document = docmod.Document(fps=25.0, mode="clips", style="broadcast", tracks=["V2"])
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    document.insert(0, 40, 60, "会压在别人身上")
+    try:
+        publish.publish(kino, document, "clips")
+        check("压到素材要拒绝", False, "没有报错")
+    except KinoError as error:
+        check("压到素材要拒绝", error.code == "track_busy", error.code)
+    check("拒绝后什么都没建", not kino.named("title.add"), kino.named("title.add"))
+
+
+def test_timeline_read():
+    print("粗剪读取")
+    kino = FakeKino(
+        tracks=("V1", "V2"),
+        info={"fps": 25.0, "name": "粗剪", "timelines": [
+            {"active": False, "durationFrames": 100},
+            {"active": True, "durationFrames": 250}]},
+        media=[{"id": "m1", "kind": "file", "path": "/tmp/采访.mp4"}],
+        track_list=[{"track": "V1", "type": "video"},
+                    {"track": "V2", "type": "video"},
+                    {"track": "A1", "type": "audio", "muted": False, "solo": False}],
+        clips={"A1": [{"id": 7, "track": "A1", "start": 25, "duration": 50,
+                       "sourceInUs": 1000000, "speed": 1.0, "volumeDb": -3.0,
+                       "fadeIn": 5, "fadeOut": 5, "mediaId": "m1", "enabled": True}]})
+    cut = timeline.read(kino)
+    check("读到 fps", cut.fps == 25.0, cut.fps)
+    check("读到长度", cut.frames == 250, cut.frames)
+    check("数到多条时间线", cut.timelines == 2, cut.timelines)
+    check("一段音频", len(cut.spans) == 1, cut.spans)
+    span = cut.spans[0]
+    check("字段完整", span.source_us == 1000000 and span.volume_db == -3.0
+          and span.fade_in == 5 and span.media == "/tmp/采访.mp4", span)
+    check("可用", len(cut.usable()) == 1)
+    cut.muted.add("A1")
+    check("静音轨不要", not cut.usable())
+    cut.muted.clear()
+    cut.solo.add("A1")
+    check("独奏轨要", len(cut.usable()) == 1)
+    cut.solo.clear()
+    span.enabled = False
+    check("关掉的片段不要", not cut.usable())
+
+
+def test_timeline_mix():
+    print("粗剪拼声")
+    if np is None:
+        check("要有 numpy", False)
+        return
+    rate = 8000
+    span = timeline.Span(track="A1", start=25, duration=25, volume_db=0.0, media="x")
+    cut = timeline.Timeline(fps=25.0, frames=100, audio_tracks=["A1"], spans=[span])
+    samples = timeline.mix(cut, rate, decode=lambda item: np.full(rate, 0.5, dtype="float32"))
+    check("长度含尾部", len(samples) == 4 * rate + rate, len(samples))
+    check("句前静音", abs(float(samples[rate - 1])) < 1e-6, samples[rate - 1])
+    check("落在正确位置", abs(float(samples[rate]) - 0.5) < 1e-6, samples[rate])
+    check("之后回到静音", abs(float(samples[2 * rate + 1])) < 1e-6, samples[2 * rate + 1])
+
+    span.volume_db = -6.0
+    samples = timeline.mix(cut, rate, decode=lambda item: np.full(rate, 0.5, dtype="float32"))
+    check("音量 -6dB", abs(float(samples[rate]) - 0.5 * 10 ** (-6 / 20)) < 1e-4, samples[rate])
+
+    span.volume_db = 0.0
+    span.fade_in = 25
+    samples = timeline.mix(cut, rate, decode=lambda item: np.full(rate, 0.5, dtype="float32"))
+    check("淡入从 0 起", abs(float(samples[rate])) < 1e-6, samples[rate])
+    check("淡入到满", abs(float(samples[2 * rate - 1]) - 0.5) < 1e-3, samples[2 * rate - 1])
+
+
+def _speech(rate=16000, total=8.0):
+    """造一条“语音”：底噪 + 三段有渐强起头的句子。"""
+    timeline = np.arange(int(total * rate), dtype="float32") / rate
+    signal = (np.random.default_rng(1).standard_normal(len(timeline)).astype("float32") * 0.001)
+
+    def say(start, length, amp=0.7, rise=0.15):
+        begin = int(start * rate)
+        count = int(length * rate)
+        step = int(rise * rate)
+        shape = np.ones(count, dtype="float32")
+        shape[:step] = np.linspace(0.0, 1.0, step)
+        signal[begin:begin + count] += (np.sin(2 * np.pi * 180 * timeline[:count])
+                                        * shape * amp).astype("float32")
+
+    say(1.0, 0.6)
+    say(2.4, 0.6)
+    say(4.0, 0.5)
+    return signal
+
+
+def test_checkup():
+    print("对帧体检")
+    if np is None:
+        check("要有 numpy", False)
+        return
+    rate = 16000
+    samples = _speech(rate)
+    starts = checkup.speech_starts(samples, rate)
+    check("找到三段语音", len(starts) == 3, starts)
+    check("段起点不晚（渐强也不误判）",
+          len(starts) == 3 and all(abs(a - b) < 0.05 for a, b in zip(starts, (1.0, 2.4, 4.0))),
+          starts)
+
+    fps = 50.0
+    aligned = [docmod.Cue(start=int(round(t * fps)), end=int(round((t + 0.5) * fps)), text="句")
+               for t in (1.0, 2.4, 4.0)]
+    report = checkup.check(aligned, fps, samples, rate)
+    check("三句都匹配上", report.matched_start == 3, report.matched_start)
+    check("基本重合", abs(report.median_ms) <= 20.0, report.median_ms)
+    check("结果可信", not report.unreliable and report.coverage >= 0.99, report.coverage)
+    check("没有相对偏出", not report.outliers, report.outliers)
+    check("报告不提改设置", "体检不改任何设置" in report.text(fps), report.text(fps))
+
+    early = [docmod.Cue(start=int(round(t * fps)) - 4, end=int(round((t + 0.5) * fps)), text="句")
+             for t in (1.0, 2.4, 4.0)]
+    report = checkup.check(early, fps, samples, rate)
+    check("量出整批提前", report.median_ms > 60, report.median_ms)
+    check("报告说“早”", "比话音起点早" in report.text(fps), report.text(fps).splitlines()[1])
+
+    skewed = [docmod.Cue(start=int(round(t * fps)), end=int(round((t + 0.5) * fps)), text="句")
+              for t in (1.0, 2.4, 4.0)]
+    skewed[1].start += 10   # 第 2 句故意晚 10 帧
+    report = checkup.check(skewed, fps, samples, rate)
+    check("找出相对偏出的那一句", [n for n, _r in report.outliers] == [2], report.outliers)
+
+    long_line = _speech(rate)
+    long_line[:] = 0.0
+    long_line[int(1.0 * rate):int(5.0 * rate)] = (
+        np.sin(2 * np.pi * 180 * np.arange(int(4.0 * rate)) / rate) * 0.7).astype("float32")
+    crowded = [docmod.Cue(start=int(round(t * fps)), end=int(round((t + 0.5) * fps)), text="句")
+               for t in (1.0, 2.0, 3.0)]
+    report = checkup.check(crowded, fps, long_line, rate)
+    check("没有停顿就说不可靠", report.unreliable, report.coverage)
+    check("报告说不可靠", "不适合自动体检" in report.text(fps), report.text(fps)[:60])
+
+
+def test_snap():
+    print("吸附")
+    if np is None:
+        check("要有 numpy", False)
+        return
+    rate = 16000
+    samples = _speech(rate)
+    fps = 50.0
+    cues = [docmod.Cue(start=int(t * fps) + 3, end=int(t * fps) + 28, text="句")
+            for t in (1.0, 2.4, 4.0)]
+    report = checkup.snap(cues, fps, samples, rate, lead_frames=2, window_s=0.2)
+    check("三句都吸上", report.moved == 3, report.text(fps))
+    check("落点是段起点+前置", all(abs(c.start - e) <= 2 for c, e in
+                                zip(cues, (52, 122, 202))), [c.start for c in cues])
+    check("时长不变", all(c.duration() == 25 for c in cues), [c.duration() for c in cues])
+
+    far = [docmod.Cue(start=int(1.0 * fps) + 20, end=int(1.0 * fps) + 45, text="句")]
+    report = checkup.snap(far, fps, samples, rate, lead_frames=2, window_s=0.2)
+    check("超出窗口不吸", report.moved == 0 and report.skipped == 1, report.text(fps))
+
+    published = [docmod.Cue(start=53, end=78, text="句", clip=9,
+                            pub={"start": 53, "end": 78, "text": "句",
+                                 "style": "", "motion": ""})]
+    report = checkup.snap(published, fps, samples, rate, lead_frames=2, window_s=0.2)
+    check("动已上屏的会报出来", report.moved == 1 and report.published == 1,
+          report.text(fps))
+
+
+def test_segmentation():
+    print("断句")
+    long = ("我们公司从2019年开始做这个产业，当时规模很小只有十几个人，"
+            "经过这几年发展现在有三百多个员工，产值翻了好几倍，下一步打算把深加工做起来，"
+            "这样可以提高附加值")
+    pieces = segmentation.split_cue(long)
+    check("长句被切开", len(pieces) >= 4, [len(p) for p in pieces])
+    check("每片不超上限", all(len(p) <= segmentation.MAX_CHARS + 2 for p in pieces),
+          [len(p) for p in pieces])
+    check("不丢字", "".join(pieces) == long, "".join(pieces))
+    check("行首不是标点", all(p[0] not in "，。、；：）」" for p in pieces), [p[0] for p in pieces])
+    check("短句不动", segmentation.split_cue("很短的一句。") == ["很短的一句。"])
+
+    digits = "2024年实现产值123456万元同比增长百分之十八"
+    cut = segmentation.split_cue(digits, max_chars=10)
+    check("不拆数字串", any("123456" in piece for piece in cut), cut)
+
+    sentences = segmentation.split_sentences("第一句。第二句！第三句？")
+    check("按句末标点切", sentences == ["第一句。", "第二句！", "第三句？"], sentences)
+
+    tricky = "一二三四五六七八九十一二三四五六，七八。"
+    parts = segmentation.split_cue(tricky)
+    check("尾字不独立成句", all(len(p) >= segmentation.MIN_TAIL for p in parts), parts)
+
+    flat = "一" * 40
+    even = segmentation.split_cue(flat)
+    check("无标点时均分", max(map(len, even)) - min(map(len, even)) <= 6,
+          [len(p) for p in even])
+    check("均分不丢字", "".join(even) == flat, even)
+
+    check("去标点", segmentation.strip_punctuation("他说，我们走吧。") == "他说我们走吧")
+    check("保留小数与区间",
+          segmentation.strip_punctuation("增长3.5倍，2019-2024年") == "增长3.5倍2019-2024年",
+          segmentation.strip_punctuation("增长3.5倍，2019-2024年"))
+    check("保留换行", segmentation.strip_punctuation("第一行。\n第二行！") == "第一行\n第二行")
+
+    saved = (segmentation._jieba, segmentation._jieba_tried)
+    segmentation._jieba, segmentation._jieba_tried = None, True
+    try:
+        plain = segmentation.split_cue(long)
+        check("没装 jieba 也能切", len(plain) >= 4 and "".join(plain) == long,
+              [len(p) for p in plain])
+        check("没装 jieba 也不留孤尾",
+              all(len(p) >= segmentation.MIN_TAIL for p in plain), [len(p) for p in plain])
+    finally:
+        segmentation._jieba, segmentation._jieba_tried = saved
+
+
+def test_manuscript():
+    print("稿件解析")
+    text = ("【正文】今天，领导召开了XX会议……，XXX参加了会议。\n"
+            "【同期声 某公司经理：我们打算扩建，这样就可以增收。将来还会扩大。】")
+    pieces = manuscript.parse(text)
+    check("正文长句被切成两句", len(pieces) == 4, [(p.kind, p.text) for p in pieces])
+    check("第一句是正文", pieces and pieces[0].kind == "vo" and "XX会议" in pieces[0].text,
+          pieces[0] if pieces else None)
+    check("正文共两句", [p.kind for p in pieces[:2]] == ["vo", "vo"], pieces[:2])
+    check("同期声两句", [p.kind for p in pieces[2:]] == ["sync", "sync"], pieces[2:])
+    check("说话人取到", pieces[2].speaker == "某公司经理", pieces[2].speaker)
+    check("说话人不进字幕文本", "经理" not in pieces[2].text, pieces[2].text)
+    check("汇总文字", "正文 2 句 / 同期声 2 句" in manuscript.summary(pieces),
+          manuscript.summary(pieces))
+
+    inline = manuscript.parse("【同期声】没署名的说法。")
+    check("【同期声】单独标签",
+          inline and inline[0].kind == "sync" and inline[0].speaker == "", inline)
+
+    other = manuscript.parse("【导语】开头两句。第二句。\n【采访 张记者：我说一句。】")
+    check("其他标签当正文", other[0].kind == "vo" and other[0].text == "开头两句。", other[0])
+    check("【采访】也算同期声", len(other) == 3 and other[2].kind == "sync"
+          and other[2].speaker == "张记者", other)
+
+    plain = manuscript.parse("没有标签的一整段话。")
+    check("无标签当正文", len(plain) == 1 and plain[0].kind == "vo", plain)
+
+    cue = docmod.Cue(start=1, end=2, text="句", kind="sync", speaker="张三")
+    back = docmod.Cue.from_json(cue.to_json())
+    check("kind/speaker 存得下来", back.kind == "sync" and back.speaker == "张三", back)
+
+    long_sync = manuscript.parse(
+        "【同期声 某公司经理：我们公司从2019年开始做这个产业，当时规模很小只有十几个人，"
+        "经过这几年发展现在有三百多个员工，产值翻了好几倍，下一步打算把深加工做起来，"
+        "这样可以提高附加值】")
+    check("长同期声切成多句", len(long_sync) >= 4 and all(p.kind == "sync" for p in long_sync),
+          len(long_sync))
+    check("说话人跟着每一句", {p.speaker for p in long_sync} == {"某公司经理"},
+          {p.speaker for p in long_sync})
+    check("每句不超上限", all(len(p.text) <= 20 for p in long_sync),
+          [len(p.text) for p in long_sync])
+
+    huge = manuscript.parse("【同期声 " + "我们打算扩大生产，" * 30 + "】")
+    check("超长同期声不被吞成正文", bool(huge) and all(p.kind == "sync" for p in huge),
+          huge[0].kind if huge else None)
+
+    check("现场声归到 live", manuscript.kind_of_tag("现场声") == "live")
+    check("同期声归到 sync", manuscript.kind_of_tag("同期声") == "sync")
+
+    live = manuscript.parse(
+        "【现场声 张三：饭要吃多点，盐要少吃，吃清淡点，你血压太高了，要起来多走动，"
+        "不要一直躺着睡。某村村民 李四：好的，也没有一直睡。】")
+    speakers = []
+    for piece in live:
+        if piece.speaker not in speakers:
+            speakers.append(piece.speaker)
+    check("现场声算 live", bool(live) and all(p.kind == "live" for p in live), live[:1])
+    check("多人对白拆开", speakers == ["张三", "某村村民 李四"], speakers)
+    check("每人至少一句", len(live) >= 4, [(p.speaker, len(p.text)) for p in live])
+    check("每句不超上限", all(len(p.text) <= 20 for p in live), [len(p.text) for p in live])
+    check("汇总含现场声", "现场声" in manuscript.summary(live), manuscript.summary(live))
+
+    single = manuscript.parse("【现场声 县长甲：我宣布，项目开工！】")
+    check("单人现场声", bool(single) and all(p.kind == "live" for p in single),
+          [p.kind for p in single])
+    check("单人说话人", {p.speaker for p in single} == {"县长甲"}, {p.speaker for p in single})
+
+    ambience = manuscript.parse("【现场声 鞭炮声响起，人群欢呼。】")
+    check("没人名的现场声不硬安说话人",
+          bool(ambience) and ambience[0].speaker == "" and ambience[0].kind == "live", ambience)
+
+    followup = manuscript.parse(
+        "【现场声 张三：吃清淡点。某村村民 李四：好的。】\n"
+        "【同期声 某村 李四：我同意。】")
+    syncs = [piece for piece in followup if piece.kind == "sync"]
+    check("后续同期声认得出人名", bool(syncs) and syncs[0].text == "我同意。", syncs)
+    check("后续同期声归一说话人",
+          bool(syncs) and syncs[0].speaker == "某村村民 李四",
+          syncs[0].speaker if syncs else "")
+
+    reversed_order = manuscript.parse(
+        "【现场声 某村村民 李四：好的。】\n【同期声 李四 某村村民：我同意。】")
+    syncs = [piece for piece in reversed_order if piece.kind == "sync"]
+    check("姓名/职务顺序反了也能认", bool(syncs) and syncs[0].text == "我同意。", syncs)
+    check("反序也归到同一人",
+          bool(syncs) and syncs[0].speaker == "某村村民 李四",
+          syncs[0].speaker if syncs else "")
+
+    leftover = manuscript.parse("【同期声 县长甲：我宣布开工。县长甲：散会。】")
+    check("同一人重复出现不留在文本里",
+          all("县长甲" not in piece.text for piece in leftover), leftover)
+
+
+def test_resplit():
+    print("重新断句")
+    text = ("我们公司从2019年开始做这个产业，当时规模很小只有十几个人，"
+            "经过这几年发展现在有三百多个员工，产值翻了好几倍，"
+            "下一步打算把深加工做起来，这样可以提高附加值")
+    parts = segmentation.split_cue_times(text, 100, 1300)
+    check("拆成多句", len(parts) >= 4, len(parts))
+    check("时间首尾不变", parts[0][1] == 100 and parts[-1][2] == 1300,
+          (parts[0][1], parts[-1][2]))
+    check("时间连续", all(parts[i][2] == parts[i + 1][1] for i in range(len(parts) - 1)),
+          parts)
+    check("每段至少一帧", all(end - start >= 1 for _t, start, end in parts), parts)
+    check("文本拼回原文", "".join(item[0] for item in parts) == text, [item[0] for item in parts])
+    expected = (1200 * len(parts[0][0]) / len(text))
+    check("按字数比例分配", abs((parts[0][2] - parts[0][1]) - expected) <= 3,
+          (parts[0][2] - parts[0][1], expected))
+
+    untimed = segmentation.split_cue_times(text, 0, 0)
+    check("没时间就留空", all(start == 0 and end == 0 for _t, start, end in untimed), untimed)
+    check("短句不动", segmentation.split_cue_times("很短。", 10, 20) == [("很短。", 10, 20)])
+    tiny = segmentation.split_cue_times(text, 0, 3)
+    check("帧数不够就不硬拆", tiny == [(text, 0, 3)], tiny)
+
+
+def test_tidy():
+    print("整理短句")
+    items = [("我们打算明年扩大到三条生产线，", 0, 100), ("好。", 100, 120)]
+    tidied, groups = segmentation.tidy(items, max_chars=18)
+    check("短句并回上一句", len(tidied) == 1, tidied)
+    check("并句保留句号前的文字", tidied[0][0] == "我们打算明年扩大到三条生产线，好。",
+          tidied[0][0])
+    check("时间合并", tidied[0][1] == 0 and tidied[0][2] == 120, tidied[0])
+    check("来源分组", groups == [[0, 1]], groups)
+
+    long_items = [("一" * 18, 0, 90), ("好呀。", 90, 100)]
+    tidied, _groups = segmentation.tidy(long_items, max_chars=18)
+    check("合不下就均分", len(tidied) == 2 and all(len(item[0]) >= 6 for item in tidied),
+          tidied)
+    check("均分后时间仍连续", tidied[0][2] == tidied[1][1] and tidied[-1][2] == 100, tidied)
+    check("总字数不变", sum(len(item[0]) for item in tidied) == 21,
+          [len(item[0]) for item in tidied])
+
+    clean = [("一二三四五六七八。", 0, 50), ("九十十一十二。", 50, 100)]
+    tidied, groups = segmentation.tidy(clean, max_chars=18)
+    check("没有短句就不动", tidied == clean and groups == [[0], [1]], (tidied, groups))
+
+
+def test_retired():
+    print("孤儿剪辑")
+    kino = FakeKino()
+    document = make_doc("clips", 1)
+    document.retired = [77]
+    publish.publish(kino, document, "clips")
+    check("发布先删整理掉的剪辑", "77" in kino.deleted, kino.deleted)
+    check("清单清空", document.retired == [], document.retired)
+
+
+def test_rules():
+    print("规则数据")
+    from titlefx_timing import rules
+
+    profile = rules.load_language("zh-Hans")
+    segmentation_rules = profile["segmentation"]
+    check("断句规则有字数上限", int(segmentation_rules["cue"]["max_chars"]) > 0,
+          segmentation_rules.get("cue"))
+    check("断句规则有连词", len(segmentation_rules["connectives"]) > 3,
+          len(segmentation_rules["connectives"]))
+    check("标点集非空", bool(segmentation_rules["punctuation"]))
+    check("行首禁则在数据里", bool(segmentation_rules.get("no_line_start")))
+    check("标签归类有同期声/现场声",
+          bool(profile["manuscript"]["tags"]["sync"])
+          and bool(profile["manuscript"]["tags"]["live"]),
+          profile["manuscript"].get("tags"))
+    check("职务词表非空", len(profile["manuscript"]["titles"]) > 5,
+          profile["manuscript"].get("titles"))
+    check("代码用的是同一份数据",
+          segmentation.MAX_CHARS == int(segmentation_rules["cue"]["max_chars"]),
+          (segmentation.MAX_CHARS, segmentation_rules["cue"]["max_chars"]))
+
+    import json
+    import shutil
+    import tempfile
+    folder = tempfile.mkdtemp(prefix="titlefx-rules-")
+    try:
+        with open(os.path.join(folder, "zh-Hans.json"), "w", encoding="utf-8") as handle:
+            json.dump({"segmentation": {"cue": {"max_chars": 12}}}, handle)
+        rules.refresh()
+        overridden = rules.load_language("zh-Hans", extra_dirs=(folder,))
+        check("用户覆盖生效", int(overridden["segmentation"]["cue"]["max_chars"]) == 12,
+              overridden["segmentation"]["cue"])
+        check("未覆盖的键保留",
+              int(overridden["segmentation"]["cue"]["min_tail"]) == 6,
+              overridden["segmentation"]["cue"])
+    finally:
+        rules.refresh()
+        shutil.rmtree(folder, ignore_errors=True)
+
+    english = rules.load_language("en")
+    check("英文配置按词断", english.get("mode") == "words", english.get("mode"))
+    segmentation.apply_profile(english)
+    pieces = segmentation.split_cue(
+        "This is a rather long sentence that must be split into parts", 6, 2)
+    check("英文每片不超词数",
+          all(len(piece.split()) <= 6 for piece in pieces) and len(pieces) == 2, pieces)
+    check("英文不拆单词", all(" " not in piece.split()[0] for piece in pieces), pieces)
+    manuscript.apply_profile(english)
+    check("英文标签规则生效", "SYNC" in manuscript.SYNC_WORDS, manuscript.SYNC_WORDS)
+
+    docmod.apply_language("zh-Hans")
+    check("切回中文生效", segmentation.MODE == "chars" and "同期声" in manuscript.SYNC_WORDS,
+          (segmentation.MODE, manuscript.SYNC_WORDS[:2]))
+
+
+def test_protocol():
+    print("控制协议")
+    import base64
+    import json
+    import socket
+    import tempfile
+    import threading
+
+    from titlefx_timing.kino import Kino, KinoError
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    path = tempfile.mktemp(suffix=".sock")
+    ready = threading.Event()
+    seen = []
+
+    def serve():
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(1)
+        ready.set()
+        conn, _ = server.accept()
+        handle = conn.makefile("rwb")
+        while True:
+            line = handle.readline()
+            if not line:
+                break
+            message = json.loads(line.decode("utf-8"))
+            seen.append(message)
+            command = message.get("command")
+            if message.get("op") == "hello":
+                reply = {"op": "hello", "protocol": 1, "app": "Kinoklip",
+                         "version": "test", "name": "示例工程"}
+            elif command == "version":
+                reply = {"op": "result", "id": message["id"], "ok": True,
+                         "data": {"name": "Kinoklip", "version": "9.9"}}
+            elif command == "session.info":
+                reply = {"op": "result", "id": message["id"], "ok": True,
+                         "data": {"mode": "live", "name": "示例工程"}}
+            elif command == "project.info":
+                reply = {"op": "result", "id": message["id"], "ok": True,
+                         "data": {"fps": 25.0, "name": "示例工程"}}
+            elif command == "frame.view":
+                reply = {"op": "result", "id": message["id"], "ok": True,
+                         "data": {"frame": message["arguments"].get("at"), "width": 640},
+                         "image": base64.b64encode(png).decode("ascii")}
+            else:
+                reply = {"op": "result", "id": message["id"], "ok": False,
+                         "errorCode": "unknown_clip", "error": "没有这个剪辑"}
+            handle.write((json.dumps(reply) + "\n").encode("utf-8"))
+            handle.flush()
+        conn.close()
+        server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    ready.wait(2.0)
+    kino = Kino(path)
+    ok, message = kino.connect()
+    check("握手", ok and "示例工程" in message, message)
+    check("protocol 字段", kino.hello.get("protocol") == 1, kino.hello)
+    check("版本号", kino.version().get("version") == "9.9", kino.version())
+    check("会话模式", kino.session_info().get("mode") == "live", kino.session_info())
+    info = kino.project_info()
+    check("读工程信息", info.get("fps") == 25.0, info)
+    data, image = kino.frame(10, 320)
+    check("取帧带回图片", image == png and data.get("frame") == 10,
+          (data, len(image or b"")))
+    try:
+        kino.call("clip.delete", clip=["1"])
+        check("错误要抛异常", False, "没有抛")
+    except KinoError as error:
+        check("错误要抛异常", error.code == "unknown_clip", error.code)
+    kino.close()
+    check("请求是行式 JSON", all(isinstance(item, dict) for item in seen) and len(seen) >= 6,
+          len(seen))
+    if os.path.exists(path):
+        os.unlink(path)
+
+
+def main():
+    print("titlefx 打轴台自检（不需要 Kinoklip）")
+    test_time()
+    test_doc()
+    test_publish_clips()
+    test_publish_blocks()
+    test_plate()
+    test_plate_repair()
+    test_style_follow()
+    test_nameplate()
+    test_nameplate_override()
+    test_rebuild_after_delete()
+    test_keys_inside_clip()
+    test_clip_model()
+    test_clip_bind()
+    test_static_clip()
+    test_clip_copies()
+    test_line_start_rules()
+    test_plate_media()
+    test_clip_media_bind()
+    test_canvas()
+    test_clip_effects()
+    test_generator_plate()
+    test_composition_plate()
+    test_main_menu()
+    test_template_library()
+    test_style_override()
+    test_template()
+    test_animation()
+    test_plate_animation()
+    test_follow_style()
+    test_mode_switch()
+    test_dialog()
+    test_publish_options()
+    test_lanes()
+    test_occupancy()
+    test_timeline_read()
+    test_timeline_mix()
+    test_checkup()
+    test_snap()
+    test_segmentation()
+    test_manuscript()
+    test_clean_publish()
+    test_resplit()
+    test_tidy()
+    test_retired()
+    test_rules()
+    test_protocol()
+    print("")
+    if FAILED:
+        print("%d 项未通过：%s" % (len(FAILED), ", ".join(FAILED)))
+        return 1
+    print("全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "弹一下",
+  "in_frames": 10,
+  "in_interp": "easeOut",
+  "in_shift_y": 0,
+  "in_scale": -12,
+  "out_frames": 4,
+  "out_interp": "easeIn"
+}

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "横向滑入",
+  "in_frames": 8,
+  "in_interp": "easeOut",
+  "in_shift_x": 0.08,
+  "out_frames": 4,
+  "out_interp": "easeIn"
+}

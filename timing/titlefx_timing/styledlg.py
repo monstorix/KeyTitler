@@ -1,0 +1,1427 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""「字幕样式」对话框：双栏模板编辑器。
+
+左边是**输出剪辑**列表（字幕 / 人名条，来自模板的 `clips`），右边是选中剪辑的
+绑定信息、组位置、动效、**图层列表**（可增删/排序）与当前图层的字段——字段由
+`data/fields.json` 描述，所以加属性只改 JSON。
+
+结构改动（增删剪辑/图层、改顺序）会把整份模板落成 `{"template": …}`；
+只改值仍旧写稀疏覆盖，换样式文件时还能跟随。
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPen)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
+                               QColorDialog, QComboBox, QDialog, QDialogButtonBox,
+                               QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
+                               QGridLayout,
+                               QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QListWidget, QMenu, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+                               QStackedWidget, QStyle, QTableWidget, QTableWidgetItem, QToolButton,
+                               QVBoxLayout, QWidget)
+
+from . import doc as docmod
+from . import template as tplmod
+from .canvas import CanvasEditor
+
+
+def _icon(name: str, fallback):
+    """优先用桌面主题图标（不造图标），缺了回退到 Qt 标准图标。"""
+    icon = QIcon.fromTheme(name)
+    if icon.isNull():
+        icon = QApplication.style().standardIcon(fallback)
+    return icon
+
+
+class Section(QWidget):
+    """可折叠分区：标题一行，点箭头收起/展开正文。"""
+
+    def __init__(self, title: str, parent=None, expanded: bool = True):
+        super().__init__(parent)
+        self.toggle = QToolButton(self)
+        self.toggle.setText(title)
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(expanded)
+        self.toggle.setAutoRaise(True)
+        self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.toggle.toggled.connect(self._apply)
+        self.body = QWidget(self)
+        self.body_layout = QVBoxLayout(self.body)
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(4)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(2)
+        outer.addWidget(self.toggle)
+        outer.addWidget(self.body)
+        self.body.setVisible(expanded)
+
+    def _apply(self, expanded: bool) -> None:
+        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.body.setVisible(expanded)
+
+    def add_widget(self, widget) -> None:
+        self.body_layout.addWidget(widget)
+
+
+class ColorButton(QPushButton):
+    """一小块颜色按钮：点开取色器。"""
+
+    changed = Signal()
+
+    def __init__(self, color: str, parent=None):
+        super().__init__(parent)
+        self._color = QColor(color) if QColor(color).isValid() else QColor(Qt.white)
+        self.setFixedWidth(64)
+        self.clicked.connect(self._pick)
+        self._paint()
+
+    def _paint(self) -> None:
+        self.setText(self._color.name())
+        text = "#000000" if self._color.lightness() > 140 else "#ffffff"
+        self.setStyleSheet("background:%s;color:%s;" % (self._color.name(), text))
+
+    def _pick(self) -> None:
+        picked = QColorDialog.getColor(self._color, self, "选择颜色")
+        if picked.isValid():
+            self._color = picked
+            self._paint()
+            self.changed.emit()
+
+    def value(self) -> str:
+        return self._color.name()
+
+
+GENERATOR_TYPES = (("不使用", ""), ("纯色", "solid_color"),
+                   ("线性渐变", "linear_gradient"), ("径向渐变", "radial_gradient"),
+                   ("四色渐变", "four_color_gradient"))
+
+
+def _parse_settings(text: str) -> list:
+    return [piece.strip() for piece in (text or "").split(";") if piece.strip()]
+
+
+def _parse_keys(text: str) -> list:
+    """“param@帧=值;…” → [{"param", "at", "value"}]。"""
+    keys = []
+    for piece in _parse_settings(text):
+        if "@" not in piece or "=" not in piece:
+            continue
+        param, rest = piece.split("@", 1)
+        at, value = rest.split("=", 1)
+        try:
+            offset = int(at)
+        except ValueError:
+            continue
+        keys.append({"param": param.strip(), "at": offset, "value": value.strip()})
+    return keys
+
+
+class GeneratorForm(QWidget):
+    """程序化底板：类型 + 颜色 + 几何参数 + 关键帧（不用素材）。"""
+
+    changed = Signal()
+
+    def __init__(self, clip: dict, parent=None):
+        super().__init__(parent)
+        self.clip = clip
+        generator = clip.get("generator") or {}
+        form = QFormLayout(self)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.type_box = QComboBox(self)
+        for label, value in GENERATOR_TYPES:
+            self.type_box.addItem(label, value)
+        index = self.type_box.findData(str(generator.get("type") or ""))
+        self.type_box.setCurrentIndex(max(0, index))
+        form.addRow("类型", self.type_box)
+
+        values = {}
+        for piece in generator.get("set") or []:
+            if "=" in piece:
+                key, value = piece.split("=", 1)
+                values[key.strip()] = value.strip()
+        managed = {"color1", "color2", "color3", "color4", "angle", "length", "radius"}
+        self._extra = [piece for piece in generator.get("set") or []
+                       if piece.split("=", 1)[0].strip() not in managed]
+        self.colors = []
+        self._color_rows = []
+        for number in range(1, 5):
+            button = ColorButton(values.get("color%d" % number) or "#10131a", self)
+            button.changed.connect(self._apply)
+            form.addRow("颜色 %d" % number, button)
+            self.colors.append(button)
+            self._color_rows.append(form.rowCount() - 1)
+            form.setRowVisible(form.rowCount() - 1, False)
+
+        self.angle = QDoubleSpinBox(self)
+        self.angle.setRange(-360, 360)
+        self.angle.setDecimals(1)
+        self.angle.setSuffix("°")
+        self.angle.setValue(float(values.get("angle") or 0))
+        form.addRow("角度", self.angle)
+        self.length = QSpinBox(self)
+        self.length.setRange(1, 4000)
+        self.length.setValue(int(float(values.get("length") or 1200)))
+        form.addRow("长度", self.length)
+        self.radius = QSpinBox(self)
+        self.radius.setRange(1, 4000)
+        self.radius.setValue(int(float(values.get("radius") or 900)))
+        form.addRow("半径", self.radius)
+        self._rows = {"angle": form.rowCount() - 3, "length": form.rowCount() - 2,
+                      "radius": form.rowCount() - 1}
+
+        self.keys = QTableWidget(0, 3, self)
+        self.keys.setHorizontalHeaderLabels(["参数", "帧", "值"])
+        self.keys.setMaximumHeight(88)
+        for key in generator.get("keys") or []:
+            row = self.keys.rowCount()
+            self.keys.insertRow(row)
+            self.keys.setItem(row, 0, QTableWidgetItem(str(key.get("param") or "")))
+            self.keys.setItem(row, 1, QTableWidgetItem(str(key.get("at") or 0)))
+            self.keys.setItem(row, 2, QTableWidgetItem(str(key.get("value") or "")))
+        form.addRow("关键帧", self.keys)
+        key_row = QHBoxLayout()
+        add = QPushButton(_icon("list-add", QStyle.SP_FileDialogNewFolder), "", self)
+        add.setToolTip("加一条关键帧")
+        add.clicked.connect(self._add_key)
+        remove = QPushButton(_icon("edit-delete", QStyle.SP_TrashIcon), "", self)
+        remove.setToolTip("删掉选中行")
+        remove.clicked.connect(self._remove_key)
+        key_row.addStretch(1)
+        key_row.addWidget(add)
+        key_row.addWidget(remove)
+        form.addRow("", key_row)
+
+        self.type_box.currentIndexChanged.connect(self._refresh)
+        for widget in (self.angle, self.length, self.radius):
+            widget.valueChanged.connect(self._apply)
+        self.keys.itemChanged.connect(lambda *_: self._apply())
+        self._refresh()
+
+    def _refresh(self) -> None:
+        kind = str(self.type_box.currentData() or "")
+        form = self.layout()
+        colors = {"solid_color": 1, "linear_gradient": 2, "radial_gradient": 2,
+                  "four_color_gradient": 4}.get(kind, 0)
+        for position, row in enumerate(self._color_rows):
+            form.setRowVisible(row, position < colors)
+        for key, visible in (("angle", kind == "linear_gradient"),
+                             ("length", kind == "linear_gradient"),
+                             ("radius", kind == "radial_gradient")):
+            form.setRowVisible(self._rows[key], visible)
+        self._apply()
+
+    def _add_key(self) -> None:
+        row = self.keys.rowCount()
+        self.keys.insertRow(row)
+        self.keys.setItem(row, 0, QTableWidgetItem("angle"))
+        self.keys.setItem(row, 1, QTableWidgetItem("0"))
+        self.keys.setItem(row, 2, QTableWidgetItem("0"))
+
+    def _remove_key(self) -> None:
+        row = self.keys.currentRow()
+        if row >= 0:
+            self.keys.removeRow(row)
+        self._apply()
+
+    def _apply(self, *_args) -> None:
+        kind = str(self.type_box.currentData() or "")
+        if not kind:
+            self.clip["generator"] = {}
+            self.changed.emit()
+            return
+        settings = ["color%d=%s" % (number + 1, button.value())
+                    for number, button in enumerate(self.colors)
+                    if number < {"solid_color": 1, "linear_gradient": 2,
+                                 "radial_gradient": 2, "four_color_gradient": 4}.get(kind, 0)]
+        if kind == "linear_gradient":
+            settings.append("angle=%g" % self.angle.value())
+            settings.append("length=%d" % self.length.value())
+        elif kind == "radial_gradient":
+            settings.append("radius=%d" % self.radius.value())
+        settings.extend(self._extra)
+        keys = []
+        for row in range(self.keys.rowCount()):
+            param = self.keys.item(row, 0)
+            at = self.keys.item(row, 1)
+            value = self.keys.item(row, 2)
+            if param is None or not param.text().strip():
+                continue
+            try:
+                offset = int(float(at.text() if at else 0))
+            except ValueError:
+                offset = 0
+            keys.append({"param": param.text().strip(), "at": offset,
+                         "value": (value.text() if value else "").strip()})
+        self.clip["generator"] = {"type": kind, "set": settings, "keys": keys}
+        self.changed.emit()
+
+
+class EffectsForm(QWidget):
+    """剪辑特效链：一行一个 特效 id / 参数 / 关键帧。"""
+
+    changed = Signal()
+
+    def __init__(self, clip: dict, parent=None):
+        super().__init__(parent)
+        self.clip = clip
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.table = QTableWidget(0, 3, self)
+        self.table.setHorizontalHeaderLabels(["特效 id", "参数（k=v;…）", "关键帧（param@帧=值;…）"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setMaximumHeight(110)
+        for effect in clip.get("effects") or []:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            self.table.setItem(row, 0, QTableWidgetItem(str(effect.get("type") or "")))
+            self.table.setItem(row, 1, QTableWidgetItem("; ".join(effect.get("set") or [])))
+            keys = ["%s@%s=%s" % (key.get("param"), key.get("at"), key.get("value"))
+                    for key in effect.get("keys") or []]
+            self.table.setItem(row, 2, QTableWidgetItem("; ".join(keys)))
+        outer.addWidget(self.table)
+        row = QHBoxLayout()
+        add = QPushButton(_icon("list-add", QStyle.SP_FileDialogNewFolder), "", self)
+        add.setToolTip("加一条特效")
+        add.clicked.connect(self._add)
+        remove = QPushButton(_icon("edit-delete", QStyle.SP_TrashIcon), "", self)
+        remove.setToolTip("删掉选中行")
+        remove.clicked.connect(self._remove)
+        row.addStretch(1)
+        row.addWidget(add)
+        row.addWidget(remove)
+        outer.addLayout(row)
+        self.table.itemChanged.connect(lambda *_: self._apply())
+
+    def _add(self) -> None:
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        self.table.setItem(row, 0, QTableWidgetItem("plugin:dev.kinoklip.titlefx/glow"))
+        self.table.setItem(row, 1, QTableWidgetItem("radius=20"))
+        self.table.setItem(row, 2, QTableWidgetItem(""))
+
+    def _remove(self) -> None:
+        row = self.table.currentRow()
+        if row >= 0:
+            self.table.removeRow(row)
+        self._apply()
+
+    def _apply(self, *_args) -> None:
+        effects = []
+        for row in range(self.table.rowCount()):
+            kind = self.table.item(row, 0)
+            kind_text = kind.text().strip() if kind else ""
+            if not kind_text:
+                continue
+            settings = _parse_settings(self.table.item(row, 1).text()
+                                       if self.table.item(row, 1) else "")
+            keys = _parse_keys(self.table.item(row, 2).text()
+                               if self.table.item(row, 2) else "")
+            effects.append({"type": kind_text, "set": settings, "keys": keys})
+        self.clip["effects"] = effects
+        self.changed.emit()
+
+
+class PreviewCanvas(QWidget):
+    """样式预览：按“画布比例”画一个 16:9 帧、安全框、底板与两行示例文字。"""
+
+    LINES = ("这是一条字幕示例", "看看位置对不对")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(203)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setFixedWidth(360)
+        self.setToolTip("预览按 1920×1080 画布比例缩小；虚线是 90% 安全框；"
+                        "位置 Y 从画面底部量（与 Kinoklip 一致）")
+        self._state: dict = {}
+        self._layers: list = []
+        self._selected = -1
+        self._lines = self.LINES
+
+    def sizeHint(self):
+        return QSize(360, 203)
+
+    def set_state(self, state: dict, lines=None) -> None:
+        self.set_layers([state or {}], -1, lines)
+
+    def set_layers(self, layers: list, selected: int = -1, lines=None) -> None:
+        """多层合成预览：layers 按底→顶顺序；selected 对应的层画蓝色高亮框。"""
+        self._layers = [layer or {} for layer in (layers or [])]
+        self._state = self._layers[0] if self._layers else {}
+        self._selected = selected
+        self._lines = tuple(lines) if lines else self.LINES
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor("#12141a"))
+        margin = 8.0
+        avail_w = max(40.0, self.width() - margin * 2)
+        avail_h = max(30.0, self.height() - margin * 2)
+        width = min(avail_w, avail_h * 16 / 9)
+        height = width * 9 / 16
+        if height > avail_h:
+            height = avail_h
+            width = height * 16 / 9
+        frame = QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
+        painter.fillRect(frame, QColor("#000000"))
+        painter.setPen(QPen(QColor("#3a3f4a"), 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(frame)
+        painter.setPen(QPen(QColor(255, 255, 255, 45), 1, Qt.DashLine))
+        painter.drawRect(frame.adjusted(width * 0.05, height * 0.05,
+                                        -width * 0.05, -height * 0.05))
+
+        scale = width / 1920.0
+        layers = self._layers or [self._state or {}]
+        for index, state in enumerate(layers):
+            self._paint_layer(painter, frame, width, height, scale, state,
+                              index == self._selected)
+
+    def _paint_layer(self, painter, frame, width: float, height: float, scale: float,
+                     state: dict, highlight: bool) -> None:
+        plate = state.get("plate") or {}
+        plate_rect = None
+        if plate.get("enabled", True):
+            plate_w = float(plate.get("w") or 1200) * scale
+            plate_h = float(plate.get("h") or 170) * scale
+            centre_x = frame.x() + float(plate.get("x", 0.5)) * width
+            centre_y = frame.y() + (1.0 - float(plate.get("y", 0.86))) * height
+            radius = float(plate.get("radius") or 0) * scale
+            plate_rect = QRectF(centre_x - plate_w / 2, centre_y - plate_h / 2,
+                                plate_w, plate_h)
+            fill = QColor(plate.get("fill") or "#10131a")
+            alpha = max(0.0, min(1.0, float(plate.get("fillOpacity")
+                                           if plate.get("fillOpacity") is not None else 55)
+                                 / 100.0))
+            fill.setAlphaF(alpha)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(fill)
+            painter.drawRoundedRect(plate_rect, radius, radius)
+            painter.setBrush(Qt.NoBrush)
+
+        title = state.get("title") or {}
+        size = max(1.0, float(title.get("size") or 52) * scale)
+        font = QFont(str(title.get("font") or "Sans Serif"))
+        font.setPixelSize(max(1, int(round(size))))
+        font.setBold(bool(title.get("bold")))
+        painter.setFont(font)
+        metrics = QFontMetricsF(font)
+        spacing = max(0.5, float(title.get("lineSpacing") or 100) / 100.0)
+        line_height = metrics.height() * spacing
+        align = str(title.get("align") or "center")
+        centre_x = frame.x() + float(title.get("x", 0.5)) * width
+        centre_y = frame.y() + (1.0 - float(title.get("y", 0.08))) * height
+        top = centre_y - line_height * len(self._lines) / 2.0
+        outline = float(title.get("outlineWidth") or 0) * scale
+        widest = max((metrics.horizontalAdvance(line) for line in self._lines), default=0.0)
+        for index, line in enumerate(self._lines):
+            text_width = metrics.horizontalAdvance(line)
+            if align == "left":
+                x = centre_x
+            elif align == "right":
+                x = centre_x - text_width
+            else:
+                x = centre_x - text_width / 2
+            baseline = top + line_height * index + (line_height + metrics.ascent()
+                                                    - metrics.descent()) / 2
+            path = QPainterPath()
+            path.addText(QPointF(x, baseline), font, line)
+            if title.get("shadow"):
+                offset = max(1.0, size * 0.05)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(0, 0, 0, 150))
+                painter.translate(offset, offset)
+                painter.drawPath(path)
+                painter.translate(-offset, -offset)
+            if outline > 0.2:
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(QColor(str(title.get("outlineColor") or "#000000")),
+                                    outline * 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.drawPath(path)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(str(title.get("color") or "#ffffff")))
+            painter.drawPath(path)
+        if highlight:
+            box = plate_rect or QRectF(centre_x - widest / 2, top, max(widest, 1.0),
+                                       max(line_height * len(self._lines), 1.0))
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor("#4aa3ff"), 1.5, Qt.DashLine))
+            painter.drawRect(box.adjusted(-3, -3, 3, 3))
+
+
+# ---------------------------------------------------------------------------
+# 字段表 → 控件
+# ---------------------------------------------------------------------------
+
+def _make_widget(spec: dict, value, parent=None):
+    kind = spec.get("type")
+    if kind == "text":
+        widget = QLineEdit(parent)
+        widget.setText(str(value or ""))
+        return widget
+    if kind == "int":
+        widget = QSpinBox(parent)
+        widget.setRange(int(spec.get("min", -100000)), int(spec.get("max", 100000)))
+        widget.setValue(int(value or 0))
+        return widget
+    if kind == "float":
+        widget = QDoubleSpinBox(parent)
+        widget.setRange(float(spec.get("min", -100.0)), float(spec.get("max", 100.0)))
+        widget.setDecimals(int(spec.get("decimals", 2)))
+        widget.setSingleStep(float(spec.get("step", 0.1)))
+        widget.setValue(float(value or 0))
+        return widget
+    if kind == "color":
+        return ColorButton(str(value or "#ffffff"), parent)
+    if kind == "font":
+        widget = QFontComboBox(parent)
+        if value:
+            widget.setCurrentFont(QFont(str(value)))
+        return widget
+    if kind == "bool":
+        widget = QCheckBox(parent)
+        widget.setChecked(bool(value))
+        return widget
+    if kind == "combo":
+        widget = QComboBox(parent)
+        for label, option in spec.get("options") or []:
+            widget.addItem(label, option)
+        widget.setCurrentIndex(max(0, widget.findData(value)))
+        return widget
+    if kind == "animation":
+        widget = QComboBox(parent)
+        widget.addItem("无（硬切）", "")
+        for name in docmod.animation_names():
+            widget.addItem(name, name)
+        widget.setCurrentIndex(max(0, widget.findData(value or "")))
+        return widget
+    raise ValueError("未知字段类型：%s" % kind)
+
+
+def _read_widget(spec: dict, widget):
+    kind = spec.get("type")
+    if kind == "text":
+        return widget.text()
+    if kind in ("int", "float"):
+        return widget.value()
+    if kind == "color":
+        return widget.value()
+    if kind == "font":
+        return widget.currentFont().family()
+    if kind == "bool":
+        return widget.isChecked()
+    if kind in ("combo", "animation"):
+        return widget.currentData() or ""
+    raise ValueError("未知字段类型：%s" % kind)
+
+
+def _connect(spec: dict, widget, slot) -> None:
+    kind = spec.get("type")
+    if kind == "text":
+        widget.textChanged.connect(slot)
+    elif kind in ("int", "float"):
+        widget.valueChanged.connect(slot)
+    elif kind == "color":
+        widget.changed.connect(slot)
+    elif kind == "font":
+        widget.currentFontChanged.connect(slot)
+    elif kind == "bool":
+        widget.toggled.connect(slot)
+    elif kind in ("combo", "animation"):
+        widget.currentIndexChanged.connect(slot)
+
+
+class FieldForm(QGroupBox):
+    """一组字段（来自 JSON）→ 一组控件。"""
+
+    changed = Signal()
+
+    def __init__(self, title: str, fields: list, values: dict, parent=None, columns: int = 0):
+        super().__init__(title, parent)
+        self.fields = list(fields)
+        self.widgets: dict = {}
+        columns = columns or (2 if len(self.fields) > 6 else 1)
+        grid = QGridLayout(self)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        for index, spec in enumerate(self.fields):
+            widget = _make_widget(spec, (values or {}).get(spec["key"], spec.get("default")))
+            row, column = divmod(index, columns)
+            grid.addWidget(QLabel(spec.get("label") or spec["key"]), row, column * 2)
+            grid.addWidget(widget, row, column * 2 + 1)
+            _connect(spec, widget, self.changed)
+            self.widgets[spec["key"]] = widget
+        for column in range(columns):
+            grid.setColumnStretch(column * 2 + 1, 1)
+
+    def values(self) -> dict:
+        return {spec["key"]: _read_widget(spec, self.widgets[spec["key"]])
+                for spec in self.fields}
+
+
+class ClipPage(QWidget):
+    """一个输出剪辑的编辑页：属性 + 图层（可增删/排序）。"""
+
+    changed = Signal()
+    selected = Signal(str)
+
+    def __init__(self, template: dict, clip_id: str, fields: dict, lines=(), parent=None,
+                 clip_fields: list | None = None, share: bool = False, compositions=()):
+        super().__init__(parent)
+        self.fields = fields
+        self.draft = template if share else tplmod.normalize(copy.deepcopy(template))
+        self.clip_id = clip_id
+        self.original_structure = self.structure()
+        self._element_forms: dict = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+
+        clip = self.clip()
+        self.original_name = clip.get("name") or ""
+        bind = str(clip.get("bind") or "cue.text")
+        fixed = bind[6:] if bind.startswith("fixed:") else ""
+
+        top = QWidget(self)
+        top_layout = QVBoxLayout(top)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(4)
+        self.info = QLabel("轨道 %s" % clip.get("track", "auto"))
+        self.info.setToolTip("轨道由发布器按角色选：字幕用字幕轨，其他剪辑用上面一条")
+        top_layout.addWidget(self.info)
+        self.clip_form = FieldForm("剪辑",
+                                   clip_fields if clip_fields is not None
+                                   else (fields.get("clip") or []),
+                                   {"name": clip.get("name") or clip_id,
+                                    "bind": "fixed" if fixed else bind,
+                                    "fixed": fixed,
+                                    "copies": clip.get("copies") or "per_block",
+                                    "media": clip.get("media") or "",
+                                    "composition": clip.get("composition") or ""},
+                                   self, columns=2)
+        self.clip_form.changed.connect(self.changed)
+        top_layout.addWidget(self.clip_form)
+        media_row = QHBoxLayout()
+        media_row.setContentsMargins(0, 0, 0, 0)
+        media_row.addStretch(1)
+        self.browse_button = QPushButton("选择底板素材…")
+        self.browse_button.setIcon(_icon("document-open", QStyle.SP_DirOpenIcon))
+        self.browse_button.setToolTip("带 Alpha 的 MOV / PNG 序列；发布时按块放到字幕下面一条")
+        self.browse_button.clicked.connect(self.browse_media)
+        clear_button = QPushButton("清除")
+        clear_button.setIcon(_icon("edit-clear", QStyle.SP_DialogCloseButton))
+        clear_button.setToolTip("不使用动画底板")
+        clear_button.clicked.connect(lambda: self._set_media(""))
+        media_row.addWidget(self.browse_button)
+        media_row.addWidget(clear_button)
+        top_layout.addLayout(media_row)
+
+        composition_row = QHBoxLayout()
+        composition_row.setContentsMargins(0, 0, 0, 0)
+        composition_row.addWidget(QLabel("节点合成"))
+        self.composition_box = QComboBox()
+        self.composition_box.setEditable(True)
+        self.composition_box.addItem("（不使用）", "")
+        for name in compositions or []:
+            self.composition_box.addItem(str(name), str(name))
+        current = str(clip.get("composition") or "")
+        if current and self.composition_box.findData(current) < 0:
+            self.composition_box.addItem(current, current)
+        index = self.composition_box.findData(current)
+        self.composition_box.setCurrentIndex(max(0, index))
+        self.composition_box.setToolTip("媒体池里的节点合成（id 或名称）；需先在 Kinoklip 合成页建好")
+        self.composition_box.currentTextChanged.connect(self._composition_changed)
+        composition_row.addWidget(self.composition_box, 1)
+        top_layout.addLayout(composition_row)
+        outer.addWidget(top)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget(scroll)
+        scroll.setWidget(body)
+        inner = QVBoxLayout(body)
+        inner.setContentsMargins(2, 2, 2, 2)
+        inner.setSpacing(6)
+
+        self.layout_form = FieldForm("组位置", fields.get("layout") or [],
+                                     self.draft.get("layout") or {}, self, columns=2)
+        self.layout_form.changed.connect(self.changed)
+        self.layout_section = Section("组位置", body)
+        self.layout_section.add_widget(self.layout_form)
+        inner.addWidget(self.layout_section)
+
+        anim_spec = dict(fields.get("animation") or {})
+        anim_spec.setdefault("key", "animation")
+        anim_spec.setdefault("label", "入场")
+        anim_spec.setdefault("type", "animation")
+        self.anim_form = FieldForm("动效", [anim_spec],
+                                   {"animation": self.draft.get("animation") or ""}, self,
+                                   columns=1)
+        self.anim_form.changed.connect(self.changed)
+        self.anim_section = Section("动效", body, expanded=False)
+        self.anim_section.add_widget(self.anim_form)
+        inner.addWidget(self.anim_section)
+
+        self.element_host = QWidget(body)
+        self.element_layout = QVBoxLayout(self.element_host)
+        self.element_layout.setContentsMargins(0, 0, 0, 0)
+        self.element_section = Section("选中元素的属性", body)
+        self.element_section.add_widget(self.element_host)
+        inner.addWidget(self.element_section)
+
+        self.generator_form = GeneratorForm(clip, body)
+        self.generator_form.changed.connect(self.changed)
+        self.generator_section = Section("程序化底板（渐变/纯色）", body,
+                                         expanded=bool(clip.get("generator")))
+        self.generator_section.add_widget(self.generator_form)
+        inner.addWidget(self.generator_section)
+
+        self.effects_form = EffectsForm(clip, body)
+        self.effects_form.changed.connect(self.changed)
+        self.effects_section = Section("特效（plugin / OFX / DCTL）", body,
+                                       expanded=bool(clip.get("effects")))
+        self.effects_section.add_widget(self.effects_form)
+        inner.addWidget(self.effects_section)
+        inner.addStretch(1)
+        outer.addWidget(scroll, 1)
+
+        elements_box = QGroupBox("图层（底 → 顶）", self)
+        elements_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        elements_layout = QVBoxLayout(elements_box)
+        elements_layout.setContentsMargins(6, 4, 6, 4)
+        elements_layout.setSpacing(3)
+        self.list = QListWidget(elements_box)
+        self.list.setMaximumHeight(96)
+        self.list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.list.currentItemChanged.connect(lambda *_: self._show_element())
+        elements_layout.addWidget(self.list)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        for label, icon, fallback, slot, tip in (
+                ("文字", "insert-text", QStyle.SP_FileIcon,
+                 lambda: self.add_element("text"), "新建文本图层"),
+                ("形状", "draw-rectangle", QStyle.SP_FileDialogDetailedView,
+                 lambda: self.add_element("shape"), "新建形状图层"),
+                ("删除", "edit-delete", QStyle.SP_TrashIcon,
+                 self.remove_element, "删除选中图层"),
+                ("上移", "go-up", QStyle.SP_ArrowUp,
+                 lambda: self.move_element(-1), "向上（更靠前）"),
+                ("下移", "go-down", QStyle.SP_ArrowDown,
+                 lambda: self.move_element(1), "向下（更靠后）")):
+            button = QToolButton(elements_box)
+            button.setText(label)
+            button.setIcon(_icon(icon, fallback))
+            button.setToolTip(tip)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.clicked.connect(slot)
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        elements_layout.addLayout(buttons)
+        self.warning = QLabel("")
+        self.warning.setWordWrap(True)
+        self.warning.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.warning.hide()
+        elements_layout.addWidget(self.warning)
+        self.list_box = elements_box
+        outer.addWidget(elements_box)
+
+        self.preview = PreviewCanvas(self)
+        self.preview.set_state({}, lines)
+        self.preview.hide()
+        self.extra_form = None
+        self._rebuild()
+
+    # ---- 数据 ----
+    def clip(self) -> dict:
+        return self._clip_by_id()
+
+    def _clip_by_id(self) -> dict:
+        for clip in self.draft.get("clips") or []:
+            if clip.get("id") == self.clip_id:
+                return clip
+        return (self.draft.get("clips") or [{}])[0]
+
+    def element_ids(self) -> list:
+        return list(self._clip_by_id().get("elements") or [])
+
+    def structure(self) -> tuple:
+        return tuple((clip.get("id"), tuple(clip.get("elements") or []),
+                      clip.get("bind"), clip.get("copies"), clip.get("track"))
+                     for clip in self.draft.get("clips") or [])
+
+    def _element(self, element_id: str) -> dict | None:
+        for element in self.draft.get("elements") or []:
+            if element.get("id") == element_id:
+                return element
+        return None
+
+    # ---- 构建 ----
+    def _rebuild(self, select: str = "") -> None:
+        self.list.blockSignals(True)
+        self.list.clear()
+        for element_id in self.element_ids():
+            element = self._element(element_id) or {}
+            label = "%s  %s" % (element_id, element.get("name") or "")
+            self.list.addItem(label)
+        self.list.blockSignals(False)
+        ids = self.element_ids()
+        if not ids:
+            return
+        index = ids.index(select) if select in ids else 0
+        self.list.setCurrentRow(index)
+        self._show_element()
+        self._refresh_preview()
+
+    def _warn(self, text: str) -> None:
+        self.warning.setText(text)
+        self.warning.setVisible(bool(text))
+
+    def _flush(self) -> None:
+        """把当前图层的表单值写回草稿（切换图层/应用前调一次）。"""
+        for element_id, form in self._element_forms.items():
+            element = self._element(element_id)
+            if element is None:
+                continue
+            for key, value in form.values().items():
+                if key == "enabled" and element.get("kind") != "shape":
+                    continue
+                element[key] = value
+
+    def _show_element(self) -> None:
+        self._flush()
+        while self.element_layout.count():
+            item = self.element_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._element_forms = {}
+        row = self.list.currentRow()
+        ids = self.element_ids()
+        if row < 0 or row >= len(ids):
+            return
+        element = self._element(ids[row]) or {}
+        spec = (self.fields.get("kinds") or {}).get(element.get("kind"), [])
+        if not spec:
+            return
+        form = FieldForm(element.get("name") or element["id"], spec, element, self.element_host)
+        form.changed.connect(self.changed)
+        self.element_layout.addWidget(form)
+        self._element_forms[element["id"]] = form
+        self.selected.emit(element["id"])
+
+    def _composition_changed(self, text: str) -> None:
+        value = self.composition_box.currentData()
+        if not value or value != text:
+            value = text.strip()
+        self.clip()["composition"] = str(value or "")
+        self.changed.emit()
+
+    # ---- 底板素材 ----
+    def browse_media(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "选择动画底板", self.current_media(),
+            "带 Alpha 的视频 (*.mov *.mp4 *.mkv *.webm);;图片 (*.png *.jpg);;所有文件 (*)")
+        if path:
+            self._set_media(path)
+
+    def current_media(self) -> str:
+        widget = self.clip_form.widgets.get("media")
+        return widget.text().strip() if widget is not None else ""
+
+    def _set_media(self, path: str) -> None:
+        widget = self.clip_form.widgets.get("media")
+        if widget is None:
+            return
+        widget.blockSignals(True)
+        widget.setText(path)
+        widget.blockSignals(False)
+        self._sync()
+        self.changed.emit()
+
+    def apply_offset(self, element_id: str, dx: float, dy: float) -> None:
+        element = self._element(element_id)
+        if element is None:
+            return
+        element["dx"] = float(dx)
+        element["dy"] = float(dy)
+        form = self._element_forms.get(element_id)
+        if form is not None:
+            for key, value in (("dx", dx), ("dy", dy)):
+                widget = form.widgets.get(key)
+                if widget is not None:
+                    widget.blockSignals(True)
+                    widget.setValue(value)
+                    widget.blockSignals(False)
+        self.changed.emit()
+
+    def apply_resize(self, element_id: str, w: int, h: int, dx: float, dy: float) -> None:
+        element = self._element(element_id)
+        if element is None:
+            return
+        element.update({"w": int(w), "h": int(h), "dx": float(dx), "dy": float(dy)})
+        form = self._element_forms.get(element_id)
+        if form is not None:
+            for key, value in (("w", w), ("h", h), ("dx", dx), ("dy", dy)):
+                widget = form.widgets.get(key)
+                if widget is not None:
+                    widget.blockSignals(True)
+                    widget.setValue(value)
+                    widget.blockSignals(False)
+        self.changed.emit()
+
+    def set_element_text(self, element_id: str, text: str) -> None:
+        element = self._element(element_id)
+        if element is None:
+            return
+        element["text"] = text
+        form = self._element_forms.get(element_id)
+        if form is not None and "text" in form.widgets:
+            widget = form.widgets["text"]
+            widget.blockSignals(True)
+            widget.setText(text)
+            widget.blockSignals(False)
+        self.changed.emit()
+
+    def add_element_dict(self, element: dict) -> None:
+        self.draft.setdefault("elements", []).append(element)
+        self._clip_by_id().setdefault("elements", []).append(element["id"])
+        self._warn("")
+        self._rebuild(select=element["id"])
+        self.changed.emit()
+
+    def select_by_id(self, element_id: str) -> None:
+        ids = self.element_ids()
+        if element_id in ids:
+            self.list.setCurrentRow(ids.index(element_id))
+
+    def remove_by_id(self, element_id: str) -> None:
+        self.select_by_id(element_id)
+        self.remove_element()
+
+    def state(self) -> dict:
+        """当前剪辑的一层预览数据（供合成预览使用）。"""
+        merged = tplmod.apply_override(self.draft, self._sparse())
+        text, _extras = tplmod.clip_parts(merged, self._clip_by_id(), only_enabled=False)
+        plate = tplmod.find(tplmod.resolve(merged), role="plate")
+        return {"title": text or {}, "plate": plate or {"enabled": False}}
+
+    def _refresh_preview(self) -> None:
+        if self.preview is not None:
+            self.preview.set_state(self.state())
+
+    # ---- 增删/排序 ----
+    def add_element(self, kind: str) -> None:
+        self._flush()
+        self._warn("")
+        used = {element["id"] for element in self.draft.get("elements") or []}
+        index = 1
+        while "el%d" % index in used:
+            index += 1
+        element_id = "el%d" % index
+        base = dict(tplmod.SHAPE_DEFAULTS if kind == "shape" else tplmod.TEXT_DEFAULTS)
+        base.update({"id": element_id, "name": "形状" if kind == "shape" else "文字"})
+        self.draft["elements"].append(base)
+        self._clip_by_id().setdefault("elements", []).append(element_id)
+        self.warning.setText("")
+        self._rebuild(select=element_id)
+        self.changed.emit()
+
+    def remove_element(self) -> None:
+        self._flush()
+        row = self.list.currentRow()
+        ids = self.element_ids()
+        if row < 0 or row >= len(ids):
+            return
+        element_id = ids[row]
+        element = self._element(element_id) or {}
+        texts = [self._element(value) for value in ids]
+        text_count = sum(1 for item in texts if item and item.get("kind") == "text")
+        if element.get("kind") == "text" and text_count <= 1:
+            self._warn("剪辑至少要保留一个文本图层（发布时用它绑定字幕）。")
+            return
+        self.draft["elements"] = [item for item in self.draft.get("elements") or []
+                                  if item.get("id") != element_id]
+        self._clip_by_id()["elements"] = [value for value in ids if value != element_id]
+        self.warning.hide()
+        self._rebuild()
+        self.changed.emit()
+
+    def move_element(self, delta: int) -> None:
+        self._flush()
+        row = self.list.currentRow()
+        ids = self.element_ids()
+        target = row + delta
+        if row < 0 or not (0 <= target < len(ids)):
+            return
+        ids[row], ids[target] = ids[target], ids[row]
+        self._clip_by_id()["elements"] = ids
+        self._rebuild(select=ids[target])
+        self.changed.emit()
+
+    # ---- 结果 ----
+    def _sync(self) -> None:
+        self._flush()
+        self.draft["layout"] = self.layout_form.values()
+        self.draft["animation"] = self.anim_form.values().get("animation", "")
+        values = self.clip_form.values()
+        clip = self._clip_by_id()
+        if values.get("name"):
+            clip["name"] = values["name"]
+        if "bind" in values:
+            bind = values.get("bind") or "cue.text"
+            clip["bind"] = ("fixed:" + values.get("fixed", "")) if bind == "fixed" else bind
+        if values.get("copies"):
+            clip["copies"] = values["copies"]
+        if "media" in values:
+            clip["media"] = values["media"].strip()
+        if "composition" in values:
+            clip["composition"] = values["composition"].strip()
+
+    def _sparse(self) -> dict:
+        self._flush()
+        elements = {}
+        for element_id in self.element_ids():
+            element = self._element(element_id) or {}
+            elements[element_id] = {key: value for key, value in element.items()
+                                    if key not in ("id", "kind", "role", "name", "to")}
+        return {"layout": self.layout_form.values(),
+                "animation": self.anim_form.values().get("animation", ""),
+                "elements": elements}
+
+    def values(self) -> dict:
+        self._sync()
+        if self.structure() != self.original_structure:
+            return {"template": self.draft}
+        sparse = self._sparse()
+        name = self.clip_form.values().get("name", "")
+        if name and name != self.original_name:
+            return {"template": self.draft}
+        return sparse
+
+
+class StyleDialog(QDialog):
+    def __init__(self, document, parent=None, compositions=None):
+        super().__init__(parent)
+        self.setWindowTitle("字幕样式")
+        self.compositions = list(compositions or [])
+        self.setMinimumSize(1180, 720)
+        self.resize(1280, 800)
+        self.document = document
+        self.reset = False
+        self.saved_template = ""
+        self.fields = docmod.load_fields()
+
+        self.style_template = tplmod.apply_override(docmod.load_style(document.style or ""),
+                                                    document.style_override)
+        self.draft = self.style_template
+        self.spec = docmod.nameplate_spec(document.nameplate_override)
+        self.page_for: dict = {}
+        self.sub_page = None
+        self.initial_structure = self._structure()
+
+        outer = QGridLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setHorizontalSpacing(6)
+        outer.setVerticalSpacing(6)
+        body = QWidget(self)
+        body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        outer.addWidget(body, 0, 0)
+        outer.setRowStretch(0, 1)
+        columns = QHBoxLayout(body)
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(8)
+
+        self.clip_box = QComboBox(body)
+        self.clip_box.setMinimumWidth(140)
+        self.clip_box.setToolTip("输出剪辑：每一项会发布成一个剪辑；位置与绑定在画布/属性里定")
+
+        self.stack = QStackedWidget(body)
+
+        right = QWidget(body)
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(4)
+        tool_row = QHBoxLayout()
+        tool_row.setContentsMargins(0, 0, 0, 0)
+        self.tool_buttons = QButtonGroup(self)
+        self.tool_buttons.setExclusive(True)
+        for label, tool, icon_name, fallback, tip in (
+                ("选择", "select", "transform-move", QStyle.SP_ArrowRight, "选择/移动"),
+                ("文字", "text", "insert-text", QStyle.SP_FileIcon, "点击放置文本框"),
+                ("矩形", "rect", "draw-rectangle", QStyle.SP_FileDialogDetailedView,
+                 "拖拽画矩形"),
+                ("圆角", "rounded", "draw-rounded-rectangle", QStyle.SP_FileDialogListView,
+                 "拖拽画圆角矩形"),
+                ("椭圆", "ellipse", "draw-ellipse", QStyle.SP_DialogApplyButton,
+                 "拖拽画椭圆")):
+            button = QPushButton(label)
+            button.setIcon(_icon(icon_name, fallback))
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            button.setChecked(tool == "select")
+            button.clicked.connect(lambda _checked=False, value=tool: self.canvas.set_tool(value))
+            self.tool_buttons.addButton(button)
+            tool_row.addWidget(button)
+        undo_button = QToolButton()
+        undo_button.setIcon(_icon("edit-undo", QStyle.SP_ArrowBack))
+        undo_button.setToolTip("撤销（Ctrl+Z）")
+        undo_button.clicked.connect(lambda: self.canvas.undo())
+        redo_button = QToolButton()
+        redo_button.setIcon(_icon("edit-redo", QStyle.SP_ArrowForward))
+        redo_button.setToolTip("重做（Ctrl+Y）")
+        redo_button.clicked.connect(lambda: self.canvas.redo())
+        tool_row.addWidget(undo_button)
+        tool_row.addWidget(redo_button)
+        self.guides_box = QCheckBox("参考线")
+        self.guides_box.setChecked(True)
+        tool_row.addWidget(self.guides_box)
+        self.align_button = QToolButton()
+        self.align_button.setText("对齐")
+        self.align_button.setPopupMode(QToolButton.InstantPopup)
+        self.align_button.setIcon(_icon("format-justify-center", QStyle.SP_FileDialogListView))
+        align_menu = QMenu(self.align_button)
+        for label, mode, icon_name in (("左对齐", "left", "format-justify-left"),
+                                       ("水平居中", "center_x", "format-justify-center"),
+                                       ("右对齐", "right", "format-justify-right"),
+                                       ("顶对齐", "top", "go-top"),
+                                       ("垂直居中", "middle", "format-justify-center"),
+                                       ("底对齐", "bottom", "go-bottom"),
+                                       ("画面居中", "center", "zoom-fit-best")):
+            action = align_menu.addAction(QIcon.fromTheme(icon_name), label)
+            action.triggered.connect(lambda _checked=False, value=mode:
+                                     self.canvas.align_selected(value))
+        self.align_button.setMenu(align_menu)
+        self.align_button.setToolTip("把选中元素对齐到画面（左中右 / 上中下）")
+        tool_row.addWidget(self.align_button)
+        right_layout.addLayout(tool_row)
+        self.canvas = CanvasEditor(right)
+        self.canvas.setMinimumWidth(460)
+        right_layout.addWidget(self.canvas, 1)
+        columns.addWidget(right, 2)
+
+        np_page = QWidget(self)
+        np_layout = QVBoxLayout(np_page)
+        np_layout.setContentsMargins(0, 0, 0, 0)
+        self.np_enabled = QCheckBox("启用这个人名条剪辑（单独一条轨道）")
+        self.np_enabled.setChecked(bool(document.nameplate))
+        np_layout.addWidget(self.np_enabled)
+        self.np_page = ClipPage(self.spec, "nameplate", self.fields,
+                                ("张三", "某村村民"), np_page,
+                                clip_fields=[{"key": "name", "label": "名称", "type": "text"},
+                                             {"key": "media", "label": "动画底板",
+                                              "type": "text"}],
+                                compositions=self.compositions)
+        np_layout.addWidget(self.np_page, 1)
+        self.np_page.preview.hide()
+        self.stack.addWidget(np_page)
+        self.np_container = np_page
+        self.np_enabled.toggled.connect(self._refresh_shared)
+        self.np_page.changed.connect(self._refresh_shared)
+        self.np_page.selected.connect(self.canvas.set_selected)
+
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addWidget(QLabel("输出"))
+        actions.addWidget(self.clip_box, 1)
+        add_button = QPushButton()
+        add_button.setIcon(_icon("list-add", QStyle.SP_FileDialogNewFolder))
+        add_button.setFixedWidth(26)
+        add_button.setToolTip("新增一个不复制、绑固定文本的剪辑（角标/台标）")
+        add_button.clicked.connect(self.add_static_clip)
+        copy_button = QPushButton()
+        copy_button.setIcon(_icon("edit-copy", QStyle.SP_FileIcon))
+        copy_button.setToolTip("复制当前剪辑（图层也一并复制，互不牵连）")
+        copy_button.clicked.connect(self.duplicate_clip)
+        remove_button = QPushButton()
+        remove_button.setIcon(_icon("edit-delete", QStyle.SP_TrashIcon))
+        remove_button.setToolTip("删除当前剪辑（字幕剪辑必留）")
+        remove_button.clicked.connect(self.remove_clip)
+        actions.addWidget(add_button)
+        actions.addWidget(copy_button)
+        actions.addWidget(remove_button)
+        self.clip_warning = QLabel("")
+        self.clip_warning.setWordWrap(True)
+        self.clip_warning.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.clip_warning.hide()
+        properties = QWidget(body)
+        properties_layout = QVBoxLayout(properties)
+        properties_layout.setContentsMargins(0, 0, 0, 0)
+        properties_layout.setSpacing(4)
+        properties_layout.addLayout(actions)
+        properties_layout.addWidget(self.clip_warning)
+        properties_layout.addWidget(self.stack, 1)
+        columns.insertWidget(0, properties, 2)
+
+        self.clip_box.currentIndexChanged.connect(self._select_clip)
+        self.canvas.selectedChanged.connect(self._canvas_selected)
+        self.canvas.moveRequested.connect(self._canvas_move)
+        self.canvas.resizeRequested.connect(self._canvas_resize)
+        self.canvas.textRequested.connect(self._canvas_text)
+        self.canvas.createRequested.connect(self._canvas_create)
+        self.canvas.deleteRequested.connect(self._canvas_delete)
+        self.guides_box.toggled.connect(self.canvas.set_guides)
+        self._build_list()
+
+        buttons = QDialogButtonBox()
+        self.apply_button = buttons.addButton("应用", QDialogButtonBox.AcceptRole)
+        self.reset_button = buttons.addButton("恢复默认", QDialogButtonBox.ResetRole)
+        self.template_button = buttons.addButton("另存为模板…", QDialogButtonBox.ActionRole)
+        buttons.addButton("取消", QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.template_button.clicked.connect(self._save_template)
+        self.reset_button.clicked.connect(self._reset)
+        outer.addWidget(buttons, 1, 0)
+        self._refresh_shared()
+
+    def resizeEvent(self, event) -> None:
+        """最大化/自由缩放后强制重排一次，避免旧几何遗留造成上下留白。"""
+        super().resizeEvent(event)
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+
+    def _refresh_shared(self, *_args) -> None:
+        """画布是主编辑器：数据一变就重画。"""
+        self.canvas.update()
+
+    def current_page(self):
+        index = self.clip_box.currentIndex()
+        clips = tplmod.clips(self.draft)
+        if 0 <= index < len(clips):
+            return self.page_for.get(clips[index]["id"])
+        return self.np_page
+
+    def _canvas_selected(self, element_id: str) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.select_by_id(element_id)
+
+    def _canvas_move(self, element_id: str, dx: float, dy: float) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.apply_offset(element_id, dx, dy)
+        self.canvas.update()
+
+    def _canvas_resize(self, element_id: str, w: int, h: int, dx: float, dy: float) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.apply_resize(element_id, w, h, dx, dy)
+        self.canvas.update()
+
+    def _canvas_text(self, element_id: str, text: str) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.set_element_text(element_id, text)
+        self.canvas.update()
+
+    def _canvas_create(self, element: dict) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.add_element_dict(element)
+            self.canvas.set_selected(element["id"])
+        self.canvas.update()
+
+    def _canvas_delete(self, element_id: str) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.remove_by_id(element_id)
+        self.canvas.update()
+
+    def _pages_in_order(self) -> list:
+        pages = []
+        for clip in tplmod.clips(self.draft):
+            page = self.page_for.get(clip["id"])
+            if page is not None:
+                pages.append(page)
+        return pages
+
+    def _ensure_page(self, clip: dict) -> ClipPage:
+        page = self.page_for.get(clip["id"])
+        if page is None:
+            page = ClipPage(self.draft, clip["id"], self.fields,
+                            ("这是一条字幕示例", "看看位置对不对"), self, share=True,
+                            compositions=self.compositions)
+            page.preview.hide()
+            page._refresh_preview = self._refresh_shared
+            page.changed.connect(self._refresh_shared)
+            page.selected.connect(self.canvas.set_selected)
+            self.stack.addWidget(page)
+            self.page_for[clip["id"]] = page
+        return page
+
+    def _build_list(self, select: int = 0) -> None:
+        clips = tplmod.clips(self.draft)
+        for clip in clips:
+            self._ensure_page(clip)
+        self.clip_box.blockSignals(True)
+        self.clip_box.clear()
+        for clip in clips:
+            self.clip_box.addItem(clip.get("name") or clip["id"], clip["id"])
+        self.clip_box.addItem("人名条", "nameplate")
+        self.clip_box.blockSignals(False)
+        self.clip_box.setCurrentIndex(max(0, min(select, self.clip_box.count() - 1)))
+        self._select_clip(self.clip_box.currentIndex())
+
+    def _select_clip(self, index: int) -> None:
+        self._warn_clip("")
+        clips = tplmod.clips(self.draft)
+        if 0 <= index < len(clips):
+            page = self._ensure_page(clips[index])
+            self.sub_page = page
+            self.stack.setCurrentWidget(page)
+            self.canvas.set_template(page.draft, page.clip_id)
+        else:
+            self.stack.setCurrentWidget(self.np_container)
+            self.canvas.set_template(self.np_page.draft, "nameplate")
+        self._refresh_shared()
+
+    def _warn_clip(self, text: str) -> None:
+        self.clip_warning.setText(text)
+        self.clip_warning.setVisible(bool(text))
+
+    def add_static_clip(self) -> None:
+        """新增“固定文本”剪辑：不复制、绑 fixed:…、放在字幕轨上面一条。"""
+        clips = tplmod.clips(self.draft)
+        used = {clip["id"] for clip in clips}
+        index = 1
+        while "label%d" % index in used:
+            index += 1
+        clip_id = "label%d" % index
+        used_elements = {element["id"] for element in self.draft.get("elements") or []}
+        element_index = 1
+        while "el%d" % element_index in used_elements:
+            element_index += 1
+        element_id = "el%d" % element_index
+        element = dict(tplmod.TEXT_DEFAULTS, id=element_id, name="固定文本",
+                       role="label", size=28, color="#ffffff")
+        self.draft.setdefault("elements", []).append(element)
+        clips.append({"id": clip_id, "name": "固定文本", "role": "label",
+                      "elements": [element_id], "bind": "fixed:直播中",
+                      "copies": "none", "track": "above"})
+        self.draft["clips"] = clips
+        self._warn_clip("")
+        self._build_list(select=len(clips) - 1)
+
+    def duplicate_clip(self) -> None:
+        """复制当前剪辑：图层也克隆一份（新 id），改副本不影响原件。"""
+        row = self.clip_box.currentIndex()
+        clips = tplmod.clips(self.draft)
+        if not (0 <= row < len(clips)):
+            return
+        source = clips[row]
+        if source.get("role") == "subtitle":
+            self._warn_clip("字幕剪辑不能复制（发布时只认第一个字幕剪辑）。")
+            return
+        used_clips = {clip["id"] for clip in clips}
+        used_elements = {element["id"] for element in self.draft.get("elements") or []}
+        clip_index = 2
+        while "%s-copy%d" % (source["id"], clip_index) in used_clips:
+            clip_index += 1
+        clones = []
+        for element_id in source.get("elements") or []:
+            element = next((item for item in self.draft["elements"]
+                            if item["id"] == element_id), None)
+            if element is None:
+                continue
+            element_index = 1
+            while "el%d" % element_index in used_elements:
+                element_index += 1
+            clone_id = "el%d" % element_index
+            used_elements.add(clone_id)
+            clone = copy.deepcopy(element)
+            clone["id"] = clone_id
+            clone["name"] = "%s 副本" % (element.get("name") or element_id)
+            self.draft["elements"].append(clone)
+            clones.append(clone_id)
+        if not clones:
+            return
+        copy_clip = copy.deepcopy(source)
+        copy_clip["id"] = "%s-copy%d" % (source["id"], clip_index)
+        copy_clip["name"] = "%s 副本" % (source.get("name") or source["id"])
+        copy_clip["elements"] = clones
+        clips.insert(row + 1, copy_clip)
+        self.draft["clips"] = clips
+        self._warn_clip("")
+        self._build_list(select=row + 1)
+
+    def remove_clip(self) -> None:
+        row = self.clip_box.currentIndex()
+        clips = tplmod.clips(self.draft)
+        if not (0 <= row < len(clips)):
+            return
+        clip = clips[row]
+        if clip.get("role") == "subtitle":
+            self._warn_clip("字幕剪辑不能删（发布时靠它绑字幕）。")
+            return
+        shared = {element_id for other in clips if other is not clip
+                  for element_id in other.get("elements") or []}
+        for element_id in clip.get("elements") or []:
+            if element_id in shared:
+                continue
+            self.draft["elements"] = [element for element in self.draft.get("elements") or []
+                                      if element.get("id") != element_id]
+        self.draft["clips"] = [other for other in clips if other is not clip]
+        page = self.page_for.pop(clip["id"], None)
+        if page is not None:
+            self.stack.removeWidget(page)
+            page.deleteLater()
+        self._warn_clip("")
+        self._build_list(select=max(0, row - 1))
+
+    # ---- 结果 ----
+    def _structure(self) -> tuple:
+        return tuple((clip.get("id"), tuple(clip.get("elements") or []),
+                      clip.get("bind"), clip.get("copies"), clip.get("track"))
+                     for clip in tplmod.clips(self.draft))
+
+    def override(self) -> dict:
+        if self.sub_page is not None:
+            self.sub_page._sync()
+        if self._structure() != self.initial_structure:
+            return {"template": self.draft}
+        return self.sub_page.values() if self.sub_page is not None else {}
+
+    def nameplate_override(self) -> dict:
+        return self.np_page.values()
+
+    @property
+    def sub_element(self) -> dict:
+        return tplmod.find(tplmod.resolve(self.style_template), role="subtitle") or {}
+
+    def _reset(self) -> None:
+        self.reset = True
+        self.accept()
+
+    def _save_template(self) -> None:
+        name, ok = QInputDialog.getText(self, "另存为模板", "模板名字：")
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", name).strip("-") or "template"
+        existing = set(docmod.style_ids())
+        candidate = slug
+        index = 2
+        while candidate in existing:
+            candidate = "%s-%d" % (slug, index)
+            index += 1
+        self.sub_page._sync()
+        merged = copy.deepcopy(self.sub_page.draft)
+        merged["id"] = candidate
+        merged["name"] = name
+        merged["template"] = True
+        merged["effects"] = self.sub_page.draft.get("effects") or []
+        docmod.save_template(merged, candidate, name)
+        self.saved_template = candidate
+        self.accept()

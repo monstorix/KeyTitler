@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "id": "en",
+  "name": "English",
+  "mode": "words",
+  "note": "Word-based segmentation: max_chars counts words for this profile.",
+  "segmentation": {
+    "cue": {
+      "max_chars": 6,
+      "min_tail": 2,
+      "slack": 1
+    },
+    "sentence_end": ".!?",
+    "clause_end": ",;:",
+    "opening": "([{\"",
+    "closing": ")]}\"",
+    "connectives": [
+      "but", "and", "because", "so", "however", "although", "then", "next",
+      "meanwhile", "therefore", "instead", "still"
+    ],
+    "punctuation": ".,!?;:'\"()[]{}<>—-…",
+    "half_punctuation": ",.;:!?\"'()[]{}<>",
+    "no_line_start": ""
+  },
+  "manuscript": {
+    "tags": {
+      "sync": ["SYNC", "INTERVIEW"],
+      "live": ["NATS", "AMBIENCE"]
+    },
+    "titles": [
+      "mayor", "manager", "director", "doctor", "professor", "officer",
+      "reporter", "host", "teacher", "engineer", "resident", "spokesman"
+    ],
+    "not_speakers": [
+      "he said", "she said", "they said", "for example", "that is", "in other words"
+    ],
+    "speaker": {
+      "max_len": 40,
+      "plain_min": 2,
+      "plain_max": 3
+    }
+  }
+}

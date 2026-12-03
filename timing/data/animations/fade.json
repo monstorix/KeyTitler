@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "淡入",
+  "in_frames": 6,
+  "in_interp": "easeOut",
+  "in_shift_y": 0,
+  "in_scale": 0,
+  "out_frames": 4,
+  "out_interp": "easeIn"
+}

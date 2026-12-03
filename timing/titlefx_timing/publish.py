@@ -1,0 +1,1161 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""把 cue 文档发布到 Kinoklip。
+
+两种模式：
+
+* `block`（默认，雷特式）：一段话 = **一个 Title 剪辑**，每句是它的一个文本图层，
+  `layerOpacity` 用 hold 关键帧在句边界切换。时间线上只有少量剪辑要拖，内部自己播动画。
+  每块最多 `block_max`（默认 20）句——Title 纹理缓存是 24 个状态，超了会每帧重栅格。
+* `clips`：一句一个 Title 剪辑（兼容模式，便于逐条手改）。
+
+两种模式都只碰文档记录过的 clip id；文档里没有的剪辑永不删除、永不修改。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from . import doc as docmod
+from . import template as tplmod
+from . import segmentation
+from .kino import Kino, KinoError
+
+
+@dataclass
+class Report:
+    mode: str = ""
+    steps: int = 0
+    added: int = 0
+    updated: int = 0
+    deleted: int = 0
+    blocks: int = 0
+    nameplates: int = 0
+    statics: int = 0
+    plates: int = 0
+    skipped: int = 0
+    errors: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+
+    def summary(self) -> str:
+        parts = ["%s 模式：%d 个命令" % (self.mode, self.steps)]
+        if self.added:
+            parts.append("新增 %d" % self.added)
+        if self.updated:
+            parts.append("更新 %d" % self.updated)
+        if self.deleted:
+            parts.append("删除 %d" % self.deleted)
+        if self.blocks:
+            parts.append("%d 个块" % self.blocks)
+        if self.nameplates:
+            parts.append("%d 条人名条" % self.nameplates)
+        if self.statics:
+            parts.append("%d 个固定文本" % self.statics)
+        if self.plates:
+            parts.append("%d 条动画底板" % self.plates)
+        if self.skipped:
+            parts.append("跳过 %d" % self.skipped)
+        return "，".join(parts)
+
+
+class _Session:
+    """一次发布：统一的命令计数、错误收集与轨道准备。"""
+
+    def __init__(self, kino: Kino, document: docmod.Document):
+        self.kino = kino
+        self.doc = document
+        self.report = Report(mode=document.mode)
+        self.styles: dict = {}
+        self.progress = None      # (块序号, 块总数) → None，由界面注入进度
+        self.rebuild = False     # True = 不用增量，全部按样式重建（改完样式后用）
+        self.force = False       # True = 换了模式：把上一次的剪辑整批删掉重 来
+        self._media_pool = None  # media.list 缓存（节点合成底板用）
+
+    # ---- 基础设施 ----
+    def call(self, command: str, **arguments) -> dict:
+        self.report.steps += 1
+        return self.kino.call(command, **arguments)
+
+    # ---- 上屏文本 ----
+    def shown(self, cue, clip: dict | None = None, element: dict | None = None) -> str:
+        """真正发到 Kinoklip 的文本：元素级 `bind` > 剪辑级 `bind` > cue.text。
+
+        支持 `cue.text` / `cue.speaker` / `cue.speaker.name` / `cue.speaker.title` /
+        `fixed:…`，这样人名条该一行还是两行由数据决定，不由代码写死。
+        """
+        bind = (element or {}).get("bind") or (clip or {}).get("bind") or "cue.text"
+        return self.text_for_bind(bind, cue.speaker, cue)
+
+    def text_for_bind(self, bind: str, speaker: str = "", cue=None) -> str:
+        """按绑定取文本；speaker 用于人名条（没有 cue 的场合）。"""
+        bind = bind or "cue.text"
+        if bind == "cue.speaker":
+            return speaker.strip() or (cue.text if cue else "")
+        if bind in ("cue.speaker.name", "cue.speaker.title"):
+            parts = speaker.split()
+            if len(parts) >= 2:
+                return parts[-1] if bind.endswith(".name") else " ".join(parts[:-1])
+            return speaker.strip() or (cue.text if cue else "")
+        if bind.startswith("fixed:"):
+            return bind[6:]
+        if cue is None:
+            return ""
+        if self.doc.clean_punctuation:
+            return segmentation.strip_punctuation(cue.text)
+        return cue.text
+    
+    def mark(self, cue, style=None, clip: dict | None = None) -> None:
+        """记住这次上屏的内容（含去标点后的文本、样式/特效指纹），供增量比对 。"""
+        data = cue.snapshot()
+        data["shown"] = self.shown(cue, clip)
+        if style is not None:
+            data["style_hash"] = docmod.style_hash(style)
+            data["effects_hash"] = docmod.style_hash(style.get("effects") or [])
+        cue.pub = data
+
+    # ---- 图层 ----
+    def add_cue_layer(self, clip_id: int, cue, start: int, block_start: int,
+                      duration: int, style: dict | None = None,
+                      text: dict | None = None, clip: dict | None = None) -> int:
+        """一句 = 基础层的副本 + 文本 + 显隐（及可选动画）关键帧。"""
+        layer = self.call("title.layer_add", clip=clip_id, duplicate=0,
+                          text=self.shown(cue, clip))
+        layer_id = int(layer.get("layer") or 0)
+        if layer_id <= 0:
+            raise KinoError("publish", "title.layer_add 没有返回图层 id")
+        # 副本会连“隐藏”一起继承（基础层是藏着的），必须显式打开。
+        self.call("title.layer_set", clip=clip_id, layer=layer_id, visible=True)
+        self.apply_cue_keys(clip_id, layer_id, cue, start, block_start, duration, style, text)
+        return layer_id
+
+    def apply_cue_keys(self, clip_id: int, layer_id: int, cue, start: int,
+                       block_start: int, duration: int, style: dict | None = None,
+                       text: dict | None = None) -> None:
+        """关键帧：句间硬切（hold）；模板带了 `animation` 就加淡入/上滑/缩放。"""
+        hold = "hold"
+        anim = docmod.load_animation((style or {}).get("animation"))
+        title = text or {}
+        in_frames = max(0, int(anim.get("in_frames") or 0))
+        out_frames = max(0, int(anim.get("out_frames") or 0))
+        in_interp = str(anim.get("in_interp") or "easeOut")
+        out_interp = str(anim.get("out_interp") or "easeIn")
+        cue_start = int(start + cue.start)
+        cue_end = int(start + cue.end)
+        block_at = int(start + block_start)
+        local_start = cue.start - block_start
+        local_end = cue.end - block_start
+
+        def key(param: str, at: int, value, interp: str) -> None:
+            self.call("keyframe.set", clip=clip_id, layer=layer_id, param=param,
+                      at=int(at), value=docmod.value_text(value), interp=interp)
+
+        if local_start > 0:
+            key("layerOpacity", block_at, 0, hold)
+
+        begin = max(block_at, cue_start - in_frames)
+        if in_frames > 0 and begin < cue_start:
+            key("layerOpacity", begin, 0, in_interp)
+            if anim.get("in_shift_y") and title.get("y") is not None:
+                base = float(title["y"])
+                key("textPosY", begin, base + float(anim["in_shift_y"]), in_interp)
+                key("textPosY", cue_start, base, hold)
+            if anim.get("in_shift_x") and title.get("x") is not None:
+                base = float(title["x"])
+                key("textPosX", begin, base + float(anim["in_shift_x"]), in_interp)
+                key("textPosX", cue_start, base, hold)
+            if anim.get("in_scale") and title.get("size") is not None:
+                base = float(title["size"])
+                key("size", begin, base + float(anim["in_scale"]), in_interp)
+                key("size", cue_start, base, hold)
+        key("layerOpacity", cue_start, 100, hold)
+
+        if local_end < duration:
+            if out_frames > 0:
+                fade_from = max(cue_start, cue_end - out_frames)
+                key("layerOpacity", fade_from, 100, out_interp)
+                key("layerOpacity", cue_end, 0, hold)
+            else:
+                key("layerOpacity", cue_end, 0, hold)
+
+    def track_above(self, offset: int = 0) -> str:
+        """字幕轨上面第 offset 条视频轨（不够就新建），给人名条/多个固定文本分轨。"""
+        base = self.nameplate_track()
+        if not base or not base.startswith("V") or not base[1:].isdigit():
+            return ""
+        number = int(base[1:]) + max(0, int(offset))
+        existing = self.kino.video_tracks()
+        while len(existing) < number:
+            self.call("track.add", type="video")
+            existing = self.kino.video_tracks()
+        name = "V%d" % number
+        return name if name in existing else ""
+
+    def ensure_media(self, path: str) -> tuple:
+        """素材已在媒体池就复用，否则导入；返回 (media id, 时长帧)。"""
+        for item in self.call("media.list").get("media") or []:
+            if str(item.get("path") or "") == path:
+                return str(item.get("id") or ""), self._media_frames(item)
+        result = self.call("media.import", file=[path])
+        items = result.get("imported") or []
+        if not items:
+            return "", 0
+        return str(items[0].get("id") or ""), self._media_frames(items[0])
+
+    def _media_frames(self, item: dict) -> int:
+        micro = int(item.get("durationUs") or 0)
+        fps = max(1e-6, float(self.doc.fps))
+        return int(round(micro * fps / 1000000.0))
+
+    def place_media(self, path: str, track: str, start: int, duration: int) -> int:
+        """把一条带 Alpha 的素材放到轨道上（底板）；返回剪辑 id。"""
+        media_id, frames = self.ensure_media(path)
+        if not media_id:
+            self.report.notes.append("动画底板：素材导入失败（%s）" % path)
+            return 0
+        use = min(duration, frames) if frames > 0 else duration
+        if use < duration:
+            self.report.notes.append("动画底板：素材比剪辑短，已截断 %d/%d 帧"
+                                     % (use, duration))
+        try:
+            result = self.call("clip.add", media=media_id, track=track, at=int(start),
+                               **{"source-in": 0, "source-out": int(max(1, use))})
+        except KinoError as error:
+            self.report.notes.append("动画底板：%s" % error.message)
+            return 0
+        return int((result.get("clip") or {}).get("id") or 0)
+
+    def clip_media(self, clip: dict) -> str:
+        """剪辑自己的底板素材（每个输出各自设计，没有全局默认）。"""
+        return str((clip or {}).get("media") or "").strip()
+
+    def clip_plate(self, clip: dict) -> dict:
+        """剪辑的底板来源：生成器 > 节点合成 > 带 Alpha 的媒体文件。"""
+        generator = (clip or {}).get("generator") or {}
+        if isinstance(generator, dict) and str(generator.get("type") or "").strip():
+            return {"kind": "generator", "type": str(generator["type"]).strip(),
+                    "set": list(generator.get("set") or []),
+                    "keys": list(generator.get("keys") or [])}
+        composition = str((clip or {}).get("composition") or "").strip()
+        if composition:
+            return {"kind": "composition", "value": composition}
+        path = self.clip_media(clip)
+        if path:
+            return {"kind": "media", "path": path}
+        return {}
+
+    def find_composition(self, value: str) -> dict | None:
+        """按 id 或名称找媒体池里的 composition（每轮发布只查一次）。"""
+        if self._media_pool is None:
+            self._media_pool = list(self.call("media.list").get("media") or [])
+        for item in self._media_pool:
+            if str(item.get("kind")) != "composition":
+                continue
+            if value in (str(item.get("id") or ""), str(item.get("name") or "")):
+                return item
+        return None
+
+    def place_plate(self, plate: dict, track: str, start: int, duration: int) -> int:
+        """底板：生成器 / 节点合成 / 媒体剪辑，放在给定轨道上。"""
+        if not plate:
+            return 0
+        if plate.get("kind") == "composition":
+            item = self.find_composition(str(plate.get("value") or ""))
+            if item is None:
+                self.report.notes.append("节点合成底板：媒体池里没有「%s」（需在宿主合成页建好）"
+                                         % plate.get("value"))
+                return 0
+            length = self._media_frames(item)
+            use = min(duration, length) if length > 0 else duration
+            if use < duration:
+                self.report.notes.append("节点合成底板：合成比块短，已截断 %d/%d 帧"
+                                         % (use, duration))
+            try:
+                result = self.call("clip.add", media=str(item.get("id") or ""),
+                                   track=track, at=int(start),
+                                   **{"source-in": 0, "source-out": int(max(1, use))})
+            except KinoError as error:
+                self.report.notes.append("节点合成底板：%s" % error.message)
+                return 0
+            return int((result.get("clip") or {}).get("id") or 0)
+        if plate.get("kind") != "generator":
+            return self.place_media(plate.get("path") or "", track, start, duration)
+        try:
+            result = self.call("generator.add", generator=plate["type"], track=track,
+                               at=int(start), duration=int(max(1, duration)),
+                               set=list(plate.get("set") or []))
+        except KinoError as error:
+            self.report.notes.append("程序化底板：%s" % error.message)
+            return 0
+        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        if clip_id <= 0:
+            return 0
+        for key in plate.get("keys") or []:
+            param = str(key.get("param") or "").strip()
+            if not param:
+                continue
+            arguments = {"clip": clip_id, "param": param,
+                         "at": int(start) + int(key.get("at") or 0),
+                         "value": str(key.get("value", ""))}
+            if key.get("interp"):
+                arguments["interp"] = key["interp"]
+            try:
+                self.call("keyframe.set", **arguments)
+            except KinoError as error:
+                self.report.notes.append("程序化底板关键帧：%s" % error.message)
+        return clip_id
+
+    def migrate_for_plate(self) -> str:
+        """给动画底板腾一条轨：字幕整体上移一条，返回腾出来的轨名。"""
+        document = self.doc
+        tracks = self.tracks()
+        base = tracks[0]
+        if not (base.startswith("V") and base[1:].isdigit()):
+            return ""
+        number = int(base[1:])
+        self.call("track.add", type="video")
+        existing = self.kino.video_tracks()
+        new_track = "V%d" % (number + 1)
+        if new_track not in existing or new_track in tracks:
+            return ""
+        starts = {int(clip.get("id") or 0): int(clip.get("start") or 0)
+                  for clip in self.kino.clip_list(base)}
+        for clip_id in sorted({cue.clip for cue in document.cues if cue.clip}):
+            if clip_id not in starts:
+                continue
+            self.call("clip.move", clip=clip_id, **{"to": starts[clip_id], "track": new_track})
+        document.tracks = [new_track]
+        self.report.notes.append("动画底板：字幕已上移到 %s，%s 腾给底板" % (new_track, base))
+        return base
+
+    def plate_spans(self) -> list:
+        """字幕底板要盖住的区间：按块。"""
+        document = self.doc
+        timed = sorted([cue for cue in document.cues if cue.duration() > 0],
+                       key=lambda cue: cue.start)
+        if not timed:
+            return []
+        spans = []
+        for group in _blocks(timed, document.block_max):
+            first = min(cue.start for cue in group)
+            last = max(cue.end for cue in group)
+            spans.append((int(document.anchor + first), int(last - first)))
+        return spans
+
+    def apply_plate_keys(self, clip_id: int, plate_id: int, plate: dict, anim_name: str,
+                         start: int, block_start: int, duration: int) -> None:
+        """新闻式固定的条：尺寸不随句子变，只在**整块**的首尾出入场。"""
+        anim = docmod.load_animation(anim_name or plate.get("animation"))
+        if not anim or plate_id <= 0:
+            return
+        hold = "hold"
+        in_frames = max(0, int(anim.get("in_frames") or 0))
+        out_frames = max(0, int(anim.get("out_frames") or 0))
+        in_interp = str(anim.get("in_interp") or "easeOut")
+        out_interp = str(anim.get("out_interp") or "easeIn")
+        block_at = int(start + block_start)
+        block_end = int(start + block_start + duration)
+
+        def key(param: str, at: int, value, interp: str) -> None:
+            self.call("keyframe.set", clip=clip_id, layer=plate_id, param=param,
+                      at=int(at), value=docmod.value_text(value), interp=interp)
+
+        if in_frames > 0:
+            # 合法帧是 [block_at, block_end-1]；入场比块还长时就到最后一帧
+            finish = min(block_end - 1, block_at + in_frames)
+            if finish > block_at:
+                key("layerOpacity", block_at, 0, in_interp)
+                if anim.get("in_shift_y"):
+                    base = float(plate.get("y") or 0.86)
+                    key("textPosY", block_at, base + float(anim["in_shift_y"]), in_interp)
+                    key("textPosY", finish, base, hold)
+                if anim.get("in_shift_x"):
+                    base = float(plate.get("x") or 0.5)
+                    key("textPosX", block_at, base + float(anim["in_shift_x"]), in_interp)
+                    key("textPosX", finish, base, hold)
+                key("layerOpacity", finish, 100, hold)
+        if out_frames > 0:
+            last = block_end - 1
+            fade_from = max(block_at, last - out_frames)
+            if fade_from < last:
+                key("layerOpacity", fade_from, 100, out_interp)
+                key("layerOpacity", last, 0, hold)
+
+    # ---- 人名条 ----
+    def nameplate_track(self) -> str:
+        """人名条放在**字幕轨上面一条**；没有就新建（不能落到画面轨上）。"""
+        existing = self.kino.video_tracks()
+        if self.doc.nameplate_track:
+            return self.doc.nameplate_track if self.doc.nameplate_track in existing else ""
+        numbers = [int(name[1:]) for name in self.doc.tracks
+                   if name.startswith("V") and name[1:].isdigit()]
+        base = max(numbers) if numbers else len(existing)
+        name = "V%d" % (base + 1)
+        if name not in existing:
+            self.call("track.add", type="video")
+            existing = self.kino.video_tracks()
+        return name if name in existing else ""
+
+    def apply_intro_outro(self, clip_id: int, layer_id: int, anim: dict, origin: int,
+                          duration: int, base_x=None, base_y=None, base_size=None) -> None:
+        """一个剪辑的首尾动画（人名条用；块的逐层动画由 apply_cue_keys 负责）。"""
+        if not anim:
+            return
+        hold = "hold"
+        in_frames = max(0, int(anim.get("in_frames") or 0))
+        out_frames = max(0, int(anim.get("out_frames") or 0))
+        in_interp = str(anim.get("in_interp") or "easeOut")
+        out_interp = str(anim.get("out_interp") or "easeIn")
+
+        def key(param: str, offset: int, value, interp: str) -> None:
+            self.call("keyframe.set", clip=clip_id, layer=layer_id, param=param,
+                      at=int(origin + offset), value=docmod.value_text(value), interp=interp)
+
+        if 0 < in_frames < duration:
+            key("layerOpacity", 0, 0, in_interp)
+            if anim.get("in_shift_x") and base_x is not None:
+                key("textPosX", 0, float(base_x) + float(anim["in_shift_x"]), in_interp)
+                key("textPosX", in_frames, base_x, hold)
+            if anim.get("in_shift_y") and base_y is not None:
+                key("textPosY", 0, float(base_y) + float(anim["in_shift_y"]), in_interp)
+                key("textPosY", in_frames, base_y, hold)
+            if anim.get("in_scale") and base_size is not None:
+                key("size", 0, float(base_size) + float(anim["in_scale"]), in_interp)
+                key("size", in_frames, base_size, hold)
+            key("layerOpacity", in_frames, 100, hold)
+        else:
+            key("layerOpacity", 0, 100, hold)
+        if 0 < out_frames < duration:
+            last = duration - 1
+            key("layerOpacity", max(0, last - out_frames), 100, out_interp)
+            key("layerOpacity", last, 0, hold)
+
+    def ensure_plate_bottom(self, clip_id: int, plate_id: int) -> None:
+        """底板必须在最底层：先查层序，需要才移动（已是最底时 layer_move 会报错）。
+
+        命令名要小心：`title.layer_move` 的参数是 **`by`**（正数上移），不是 `delta`。
+        """
+        if plate_id <= 0:
+            return
+        layers = self.call("title.layer_list", clip=clip_id).get("layers") or []
+        index = next((position for position, item in enumerate(layers)
+                      if int(item.get("layer") or 0) == plate_id), -1)
+        if index > 0:
+            self.call("title.layer_move", clip=clip_id, layer=plate_id, by=-index)
+
+    def validate_published(self) -> int:
+        """宿主里被删掉的剪辑：句子退回“未发布”，本次发布重建。
+
+        用户在时间线里删了字幕条，文档里还留着 clip id；不先校对就会对着不存在的
+        剪辑发命令（no clip），或者干脆被当成已发布跳过。
+        """
+        existing = set()
+        for track in self.kino.video_tracks():
+            for item in self.kino.clip_list(track):
+                existing.add(int(item.get("id") or 0))
+        lost = 0
+        for cue in self.doc.cues:
+            if cue.clip and int(cue.clip) not in existing:
+                cue.clip = 0
+                cue.layer = 0
+                cue.block = 0
+                cue.pub = None
+                lost += 1
+        self.doc.nameplate_clips = [value for value in self.doc.nameplate_clips
+                                    if int(value) in existing]
+        return lost
+
+    def block_layer_state(self, clip_id: int, plate: dict | None) -> tuple:
+        """(基础层还在?, 底板层序需要修?, 现有图层 id 集合)——一次 layer_list 拿齐。"""
+        layers = self.call("title.layer_list", clip=clip_id).get("layers") or []
+        ids = {int(item.get("layer") or 0) for item in layers}
+        has_base = 0 in ids
+        kinds = [item.get("kind") for item in layers]
+        plate_fix = False
+        if plate is not None:
+            if "shape" not in kinds:
+                plate_fix = True
+            else:
+                plate_fix = kinds.index("shape") > 0
+        return has_base, plate_fix, ids
+
+    def refresh_block(self, clip_id: int, group: list, style: dict, start: int,
+                      apply_style: bool = False, clip: dict | None = None) -> None:
+        """保留剪辑与基础层，只把文本副本重做。
+
+        副本的样式是创建那一刻从基础层复制的，所以样式变了必须重做一次副本，
+        但**不能删剪辑**——删了就回到文档时间，也把基础层的改动丢了。
+
+        @p apply_style 为 True（台子/文件为准）时先把新样式写到基础层；
+        为 False（宿主为准）时基础层不动，副本直接按它复制。
+        """
+        layers = self.call("title.layer_list", clip=clip_id).get("layers") or []
+        for item in layers:
+            layer_id = int(item.get("layer") or 0)
+            if layer_id != 0 and item.get("kind") == "text":
+                self.call("title.layer_remove", clip=clip_id, layer=layer_id)
+        text, extras, plate = self.parts(style)
+        shapes = [int(item.get("layer") or 0) for item in layers if item.get("kind") == "shape"]
+        plate_id = shapes[0] if shapes else 0
+        if plate is not None and not shapes:
+            plate_layer = self.call("title.layer_add", clip=clip_id, kind="shape",
+                                    shape=plate.get("shape", "rect"),
+                                    set=tplmod.shape_params(plate))
+            plate_id = int(plate_layer.get("layer") or 0)
+        elif apply_style and plate is not None and plate_id:
+            self.call("title.layer_set", clip=clip_id, layer=plate_id,
+                      set=tplmod.shape_params(plate))
+        if apply_style and text is not None:
+            # 以台子为准：新样式写到基础层，副本（已删）随后重新复制
+            self.call("title.set", clip=clip_id, set=tplmod.text_params(text))
+        block_start = group[0].start
+        duration = max(1, max(cue.end for cue in group) - block_start)
+        for cue in group:
+            layer_id = self.add_cue_layer(clip_id, cue, start, block_start, duration, style,
+                                          text, clip)
+            cue.clip = clip_id
+            cue.layer = layer_id
+            self.report.updated += 1
+            self.mark(cue, style)
+        # 副本插在基础层上方，会把底板顶到最上层；把底板压回最底
+        if plate_id:
+            self.ensure_plate_bottom(clip_id, plate_id)
+            self.apply_plate_keys(clip_id, plate_id, plate or {}, style.get("animation"),
+                                  start, block_start, duration)
+
+    def style_changed(self, cue) -> bool:
+        """样式文件内容改过（同一个 id、值变了也算）、或上次发布没记指纹。"""
+        digest = docmod.style_hash(self.style(cue.style))
+        return (cue.pub or {}).get("style_hash") != digest
+
+    def style(self, style_id: str) -> dict:
+        key = style_id or self.doc.style
+        if key not in self.styles:
+            # 模板 + 文档级覆盖（布局/元素/动画）
+            self.styles[key] = tplmod.apply_override(docmod.load_style(key),
+                                                    self.doc.style_override)
+        return self.styles[key]
+
+    def parts(self, template: dict, role: str = "subtitle",
+              clip: dict | None = None) -> tuple:
+        """按剪辑取图层：(文本元素, 其他元素, 底板元素)——位置已解析成绝对值。"""
+        template = tplmod.normalize(template)
+        clip = clip or (tplmod.clip_by_role(template, role)
+                        or (tplmod.clips(template) or [None])[0])
+        if clip is None:
+            return None, [], None
+        text, extras = tplmod.clip_parts(template, clip)
+        plate = next((item for item in extras if item.get("role") == "plate"), None)
+        return text, extras, plate
+
+    def tracks(self) -> list:
+        existing = self.kino.video_tracks()
+        lanes = max(1, int(self.doc.lanes))
+        if self.doc.mode == "block":
+            lanes = 1
+        if self.doc.tracks:
+            missing = [name for name in self.doc.tracks if name not in existing]
+            if missing:
+                raise KinoError("unknown_track",
+                                "轨道不存在：%s（现有：%s）"
+                                % (", ".join(missing), ", ".join(existing) or "无"))
+            names = list(self.doc.tracks)
+            # 逐条模式车道不够时，在**上面**加轨，绝不回到画面轨
+            while len(names) < lanes:
+                self.call("track.add", type="video")
+                existing = self.kino.video_tracks()
+                names.append("V%d" % len(existing))
+            return names
+        while len(existing) < lanes:
+            self.call("track.add", type="video")
+            existing = self.kino.video_tracks()
+        result = ["V%d" % (len(existing) - lanes + 1 + i) for i in range(lanes)]
+        if not self.doc.tracks and len(result) == 1:
+            # 记住字幕轨：否则以后加一条人名条轨，块会跟着“最上层”漂移
+            self.doc.tracks = list(result)
+        return result
+
+    def delete_clip(self, clip_id: int) -> None:
+        if clip_id <= 0:
+            return
+        try:
+            self.call("clip.delete", clip=[str(clip_id)])
+            self.report.deleted += 1
+        except KinoError as error:
+            if error.code != "unknown_clip":
+                raise
+
+    def check_occupancy(self, ranges_by_track: dict) -> None:
+        """目标范围里不能有别人的剪辑（不然 title.add 会把它盖掉）。"""
+        own = {cue.clip for cue in self.doc.cues if cue.clip}
+        for track, ranges in ranges_by_track.items():
+            for clip in self.kino.clip_list(track):
+                clip_id = int(clip.get("id") or 0)
+                if clip_id in own:
+                    continue
+                start = int(clip.get("start") or 0)
+                end = start + int(clip.get("duration") or 0)
+                for first, last in ranges:
+                    if first < end and start < last:
+                        raise KinoError(
+                            "track_busy",
+                            "%s 的 %d-%d 帧上已经有别的剪辑（id %d）：换个轨道，或先把它移开"
+                            % (track, start, end, clip_id))
+
+    # ---- 样式与动效 ----
+    def reset_representation(self) -> None:
+        """模式变了：把上一次的剪辑（块或逐条）整批删掉，句子回到未发布。"""
+        for clip_id in sorted({cue.clip for cue in self.doc.cues if cue.clip}):
+            self.delete_clip(clip_id)
+        for cue in self.doc.cues:
+            cue.clip = 0
+            cue.layer = 0
+            cue.block = 0
+            cue.pub = None
+        self.clear_markers()
+
+    def clear_retired(self) -> None:
+        """整理/重断时合并掉的旧剪辑：发布时先删，别在时间线上留孤儿。"""
+        for clip_id in sorted(set(self.doc.retired)):
+            self.delete_clip(clip_id)
+        self.doc.retired = []
+
+    def clear_markers(self) -> None:
+        """自己的块标记先删再建：否则反复发布会堆出一串。"""
+        if not self.doc.markers:
+            return
+        try:
+            markers = self.call("marker.list").get("markers") or []
+        except KinoError:
+            return
+        for item in markers:
+            if (item.get("name") or "").startswith("字幕块"):
+                self.call("marker.delete", at=int(item.get("frame") or 0))
+
+    def marker(self, at: int, name: str) -> None:
+        """块首标记：让句边界在时间线上也看得见（可在工具栏关掉）。"""
+        if not self.doc.markers:
+            return
+        self.call("marker.add", at=int(at), name=name)
+
+    def move_clip(self, cue, old: dict) -> None:
+        """就地改时间：移动 + 改尾，保留剪辑上已有的手改（特效、图层、关键帧）。"""
+        anchor = self.doc.anchor
+        if cue.start != old.get("start"):
+            self.call("clip.move", clip=cue.clip, to=int(anchor + cue.start), unlinked=True)
+        old_length = int(old.get("end") or 0) - int(old.get("start") or 0)
+        delta = cue.duration() - old_length
+        if delta:
+            self.call("clip.trim", clip=cue.clip, edge="tail", delta=int(delta), unlinked=True)
+
+    def apply_effects(self, clip_id: int, style: dict) -> None:
+        for effect in style.get("effects") or []:
+            arguments = {"clip": clip_id, "type": effect.get("type")}
+            params = effect.get("params") or {}
+            if params:
+                arguments["set"] = ["%s=%s" % (key, docmod.value_text(value))
+                                    for key, value in params.items()]
+            self.call("effect.add", **arguments)
+
+    def clip_effects(self, clip_id: int, clip: dict, start: int) -> None:
+        """剪辑自己的特效链 + 参数关键帧（`at` 是相对剪辑头的偏移）。"""
+        for spec in (clip or {}).get("effects") or []:
+            kind = str(spec.get("type") or "").strip()
+            if not kind:
+                continue
+            result = self.call("effect.add", clip=clip_id, type=kind,
+                               set=list(spec.get("set") or []))
+            instance = int(((result.get("effect") or {}).get("id")) or 0)
+            if instance <= 0:
+                continue
+            for key in spec.get("keys") or []:
+                param = str(key.get("param") or "").strip()
+                if not param:
+                    continue
+                arguments = {"clip": clip_id, "effect": instance, "param": param,
+                             "at": int(start) + int(key.get("at") or 0),
+                             "value": str(key.get("value", ""))}
+                if key.get("interp"):
+                    arguments["interp"] = key["interp"]
+                try:
+                    self.call("keyframe.set", **arguments)
+                except KinoError as error:
+                    self.report.notes.append("特效关键帧：%s" % error.message)
+
+
+# ---------------------------------------------------------------------------
+# 一句一个剪辑
+# ---------------------------------------------------------------------------
+
+
+def _lanes(cues: list, count: int) -> list:
+    ends = [None] * count
+    out = []
+    for cue in cues:
+        chosen = 0
+        for index in range(count):
+            if ends[index] is None or cue.start >= ends[index]:
+                chosen = index
+                break
+        else:
+            chosen = min(range(count), key=lambda i: ends[i] if ends[i] is not None else -1)
+        ends[chosen] = cue.end
+        out.append(chosen)
+    return out
+
+
+def publish_clips(session: _Session, clip: dict | None = None) -> None:
+    document = session.doc
+    tracks = session.tracks()
+    todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
+    session.report.skipped = len(document.cues) - len(todo)
+    lanes = _lanes(todo, len(tracks))
+
+    ranges = {}
+    for cue, lane in zip(todo, lanes):
+        ranges.setdefault(tracks[lane], []).append(
+            (document.anchor + cue.start, document.anchor + cue.end))
+    session.clear_retired()
+    session.check_occupancy(ranges)
+    if session.rebuild:
+        session.report.notes.append("逐条模式：每句一个剪辑，样式直接改剪辑就行，重建发布不需要")
+
+    for cue, lane in zip(todo, lanes):
+        if (cue.is_published() and not session.rebuild
+                and not session.style_changed(cue)):
+            session.report.skipped += 1
+            continue
+        style = session.style(cue.style)
+        local_clip = clip or tplmod.clip_by_role(tplmod.normalize(style))
+        old = cue.pub or {}
+        if session.rebuild and cue.clip and cue.block == 0:
+            # 逐条模式一句一个剪辑，样式就在剪辑上，没有“副本”可重建
+            session.report.skipped += 1
+            continue
+        if cue.clip and old and cue.block == 0 and not session.rebuild:
+            shown = session.shown(cue, local_clip)
+            same_time = old.get("start") == cue.start and old.get("end") == cue.end
+            same_look = (old.get("style") == cue.style and old.get("motion") == cue.motion
+                         and not session.style_changed(cue))
+            same_shown = old.get("shown") == shown
+            if same_look and same_time and not same_shown:
+                # 只改字（或改了去标点开关）：一条 title.set，手改的特效/关键帧都留着
+                session.call("title.set", clip=cue.clip, text=shown)
+                session.report.updated += 1
+                session.mark(cue, style, local_clip)
+                continue
+            if same_look and same_shown and not same_time:
+                # 只改了时间：移动 + 改尾，不重建
+                session.move_clip(cue, old)
+                session.report.updated += 1
+                session.mark(cue, style, local_clip)
+                continue
+            if same_look and same_time:
+                # 只动了标点（去标点后上屏内容没变）：不必改剪辑
+                session.mark(cue, style, local_clip)
+                continue
+        if cue.clip:
+            session.delete_clip(cue.clip)
+            session.report.updated += 1
+        else:
+            session.report.added += 1
+        start = document.anchor + cue.start
+        text_element, _extras, _plate = session.parts(style, clip=local_clip)
+        result = session.call("title.add", preset=document.preset, track=tracks[lane],
+                              at=int(start), duration=int(cue.duration()),
+                              text=session.shown(cue, local_clip),
+                              set=tplmod.text_params(text_element))
+        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        if clip_id <= 0:
+            raise KinoError("publish", "title.add 没有返回剪辑 id")
+        session.apply_intro_outro(clip_id, 0, docmod.load_animation(style.get("animation")),
+                                  start, int(cue.duration()),
+                                  base_x=text_element.get("x"),
+                                  base_y=text_element.get("y"),
+                                  base_size=text_element.get("size"))
+        session.apply_effects(clip_id, style)
+        session.clip_effects(clip_id, local_clip or {}, start)
+        cue.clip = clip_id
+        cue.layer = 0
+        cue.block = 0
+        session.mark(cue, style, local_clip)
+
+
+# ---------------------------------------------------------------------------
+# 一段话一个剪辑（块模式）
+# ---------------------------------------------------------------------------
+
+
+def _blocks(cues: list, size: int) -> list:
+    ordered = sorted(cues, key=lambda cue: (cue.start, cue.end))
+    size = max(1, min(int(size or 20), 20))
+    return [ordered[index:index + size] for index in range(0, len(ordered), size)]
+
+
+def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
+    document = session.doc
+    tracks = session.tracks()
+    track = tracks[0]
+    todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
+    session.report.skipped = len(document.cues) - len(todo)
+    if not todo:
+        return
+
+    start = document.anchor
+    groups = _blocks(todo, document.block_max)
+    session.clear_retired()
+    session.check_occupancy({track: [(start + group[0].start,
+                                      start + max(cue.end for cue in group))
+                                    for group in groups]})
+    ids = {session.style(group[0].style).get("id") for group in groups}
+    if len(ids) > 1:
+        session.report.notes.append("块内样式栈以每块第一句为准（特效是剪辑级的）")
+    if len(groups) > 1:
+        session.report.notes.append("分 %d 块（每块最多 %d 句）" % (len(groups), len(groups[0])))
+    session.clear_markers()
+
+    # 一个块能不能就地改文本：结构没变、且这个剪辑只被这几句用。
+    by_clip = {}
+    for cue in document.cues:
+        if cue.clip:
+            by_clip.setdefault(cue.clip, []).append(cue)
+    plan = []
+    for index, group in enumerate(groups, start=1):
+        clip = group[0].clip
+        members = by_clip.get(clip, []) if clip else []
+        style = session.style(group[0].style)
+        text, extras, plate = session.parts(style, clip=clip_spec)
+        digest = docmod.style_hash(style)
+        effects = docmod.style_hash(style.get("effects") or [])
+        # 结构没变 = 位置/样式 id/动效都与上次一致（文本不算：可就地改）。
+        # 基础层/某句副本被删、底板不在最底：都不能直接走增量
+        has_base, plate_fix, layer_ids = ((True, False, set()) if clip <= 0
+                                          else session.block_layer_state(clip, plate))
+        layers_ok = all(int(cue.layer) in layer_ids for cue in group)
+        structure_same = (has_base
+                          and len(members) == len(group)
+                          and {id(cue) for cue in members} == {id(cue) for cue in group}
+                          and all(cue.clip == clip and cue.layer > 0 and cue.block > 0
+                                  and cue.pub
+                                  and cue.pub.get("start") == cue.start
+                                  and cue.pub.get("end") == cue.end
+                                  and cue.pub.get("style") == cue.style
+                                  and cue.pub.get("motion") == cue.motion
+                                  for cue in group))
+        style_same = all((cue.pub or {}).get("style_hash") == digest for cue in group)
+        effects_same = all((cue.pub or {}).get("effects_hash") == effects for cue in group)
+        # 底板启用却不在最底（或根本没建）：旧版本踩过这个坑，自动修一次
+        patchable = bool(clip > 0 and structure_same and layers_ok and style_same
+                         and not session.rebuild and not plate_fix)
+        # 原地刷新：结构没变、只是样式变了（或要求按宿主重做）；特效变了走整块重建
+        refresh = bool(clip > 0 and members and structure_same and not patchable
+                       and effects_same)
+        plan.append((index, group, clip, patchable, refresh))
+
+    # 要重建的块：先删它们共用的剪辑，再把记录清掉。
+    doomed = {}
+    for _index, group, clip, patchable, refresh in plan:
+        if patchable or refresh or clip <= 0:
+            continue
+        doomed.setdefault(clip, []).extend(group)
+    for clip, cues in doomed.items():
+        session.delete_clip(clip)
+        for cue in cues:
+            cue.clip = 0
+            cue.layer = 0
+            cue.block = 0
+            cue.pub = None
+
+    for index, group, clip, patchable, refresh in plan:
+        if session.progress is not None:
+            session.progress(index, len(plan))
+        style = session.style(group[0].style)
+        if patchable:
+            for cue in group:
+                shown = session.shown(cue, clip_spec)
+                if (cue.pub or {}).get("shown") != shown:
+                    session.call("title.layer_set", clip=clip, layer=cue.layer, text=shown)
+                    session.report.updated += 1
+                cue.block = index
+                session.mark(cue, style, clip_spec)
+            continue
+
+        if refresh:
+            # 原地刷新：剪辑与基础层保留；以台子/文件为准时先把样式写到基础层
+            session.refresh_block(clip, group, style, start, apply_style=not session.rebuild,
+                                  clip=clip_spec)
+            for cue in group:
+                cue.block = index
+            continue
+
+        block_start = group[0].start
+        block_end = max(cue.end for cue in group)
+        duration = max(1, block_end - block_start)
+
+        # 空文本 → 基础层依然拿到剪辑名（时间线上看得见是哪一块），随后被隐藏。
+        result = session.call("title.add", preset=document.preset, track=track,
+                              at=int(start + block_start), duration=int(duration),
+                              text="字幕块 %d" % index,
+                              set=tplmod.text_params(text))
+        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        if clip_id <= 0:
+            raise KinoError("publish", "title.add 没有返回剪辑 id")
+        session.report.blocks += 1
+        session.report.added += len(group)
+        session.marker(start + block_start, "字幕块 %d" % index)
+
+        # 基础层只当画布兼“唯一款式源”：隐藏它，所有句子都是它的副本。
+        session.call("title.layer_set", clip=clip_id, layer=0, visible=False)
+        # 特效是剪辑级的，所以一块共用第一句的样式栈（块内句子不能各自带特效）。
+        session.apply_effects(clip_id, style)
+        session.clip_effects(clip_id, clip_spec or {}, int(start + block_start))
+
+        # 底板与其他元素：按模板顺序加层（底板最后再压回最底）
+        plate_id = 0
+        for element in extras:
+            if element.get("kind") == "shape":
+                layer = session.call("title.layer_add", clip=clip_id, kind="shape",
+                                     shape=element.get("shape", "rect"),
+                                     set=tplmod.shape_params(element))
+            else:
+                layer = session.call("title.layer_add", clip=clip_id, kind="text",
+                                     text=element.get("text", ""), duplicate=0,
+                                     set=tplmod.text_params(element))
+                session.call("title.layer_set", clip=clip_id,
+                             layer=int(layer.get("layer") or 0), visible=True)
+            if element is plate:
+                plate_id = int(layer.get("layer") or 0)
+
+        for cue in group:
+            # 一句 = 基础层的副本 + 文本 + 显隐关键帧
+            layer_id = session.add_cue_layer(clip_id, cue, start, block_start, duration,
+                                             style, text, clip_spec)
+            cue.clip = clip_id
+            cue.layer = layer_id
+            cue.block = index
+            session.mark(cue, style, clip_spec)
+
+        # 副本会把底板顶到最上层；把底板压回最底（并重打底板的出入场）
+        if plate_id:
+            session.ensure_plate_bottom(clip_id, plate_id)
+            session.apply_plate_keys(clip_id, plate_id, plate or {}, style.get("animation"),
+                                     start, block_start, duration)
+
+
+# ---------------------------------------------------------------------------
+
+
+def _representation_mismatch(document) -> bool:
+    """已发布的形态与当前模式不符（比如块发布的还在，却切到了逐条）。"""
+    if document.mode == "block":
+        return any(cue.clip and cue.block == 0 for cue in document.cues)
+    return any(cue.block > 0 for cue in document.cues)
+
+
+def _nameplate_groups(document, merge_gap: int) -> list:
+    """把同一人的连续句子并成一条：返回 [{speaker, start, end}]。"""
+    groups: list = []
+    for cue in sorted(document.cues, key=lambda item: item.start):
+        if cue.kind not in ("sync", "live") or not cue.speaker.strip() or cue.duration() <= 0:
+            continue
+        if groups and groups[-1]["speaker"] == cue.speaker \
+                and cue.start - groups[-1]["end"] <= merge_gap:
+            groups[-1]["end"] = cue.end
+            continue
+        groups.append({"speaker": cue.speaker, "start": cue.start, "end": cue.end})
+    return groups
+
+
+def publish_nameplates(session: _Session) -> None:
+    """同期声/现场声的姓名条：第二条视频轨上的独立 Title，同人连续句合并。"""
+    document = session.doc
+    for clip_id in document.nameplate_clips:
+        session.delete_clip(int(clip_id))
+    document.nameplate_clips = []
+    if not document.nameplate:
+        return
+    spec = docmod.nameplate_spec(document.nameplate_override)
+    clip = tplmod.clip_by_role(spec, "nameplate") or {}
+    text_element, extras, plate = session.parts(spec, "nameplate")
+    anim = docmod.load_animation(spec.get("animation"))
+    groups = _nameplate_groups(document, int(spec.get("merge_gap_frames") or 50))
+    if not groups:
+        session.report.notes.append("人名条：没有带说话人的同期声/现场声，跳过")
+        return
+    plate_source = session.clip_plate(clip)
+    if plate_source:
+        plate_track = session.track_above(0)
+        track = session.track_above(1)
+    else:
+        plate_track = ""
+        track = session.nameplate_track()
+    if not track:
+        session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
+        return
+    bind = (text_element or {}).get("bind") or clip.get("bind") or "cue.speaker"
+    lead = int(spec.get("lead_frames") or 0)
+    lag = int(spec.get("lag_frames") or 0)
+    for group in groups:
+        origin = max(0, int(document.anchor) + group["start"] - lead)
+        duration = max(1, group["end"] - group["start"] + lead + lag)
+        text = session.text_for_bind(bind, group["speaker"])
+        result = session.call("title.add", preset=document.preset, track=track,
+                              at=int(origin), duration=int(duration), text=text,
+                              set=tplmod.text_params(text_element))
+        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        if clip_id <= 0:
+            continue
+        document.nameplate_clips.append(clip_id)
+        session.report.nameplates += 1
+        # 额外文本层（比如职务单独一层）：各自按自己的 bind 取字，不硬性换行
+        for element in extras:
+            if element.get("kind") != "text":
+                continue
+            text = session.text_for_bind(element.get("bind") or bind, group["speaker"])
+            if not text:
+                continue
+            layer = session.call("title.layer_add", clip=clip_id, kind="text",
+                                 text=text, duplicate=0,
+                                 set=tplmod.text_params(element))
+            session.call("title.layer_set", clip=clip_id,
+                         layer=int(layer.get("layer") or 0), visible=True)
+        if plate_track:
+            media_clip = session.place_plate(plate_source, plate_track, origin, duration)
+            if media_clip:
+                document.plate_clips.append(media_clip)
+        # 基础层就是文字：直接给它首尾动画
+        session.apply_intro_outro(clip_id, 0, anim, origin, duration,
+                                  base_x=text_element.get("x"),
+                                  base_y=text_element.get("y"),
+                                  base_size=text_element.get("size"))
+        session.clip_effects(clip_id, clip, origin)
+        if plate is not None:
+            layer = session.call("title.layer_add", clip=clip_id, kind="shape",
+                                 shape=plate.get("shape", "rect"),
+                                 set=tplmod.shape_params(plate))
+            plate_id = int(layer.get("layer") or 0)
+            session.ensure_plate_bottom(clip_id, plate_id)
+            session.apply_intro_outro(clip_id, plate_id, anim, origin, duration,
+                                      base_x=plate.get("x"), base_y=plate.get("y"))
+
+
+def publish_statics(session: _Session, template: dict) -> None:
+    """不复制、绑固定文本的剪辑（角标/台标）：整段一条，放字幕轨上面一条。"""
+    document = session.doc
+    for clip_id in document.static_clips:
+        session.delete_clip(int(clip_id))
+    document.static_clips = []
+    timed = [cue for cue in document.cues if cue.duration() > 0]
+    if not timed:
+        return
+    clips = [clip for clip in tplmod.clips(tplmod.normalize(template))
+             if clip.get("copies") == "none"
+             and str(clip.get("bind") or "").startswith("fixed:")]
+    if not clips:
+        return
+    track = session.track_above(0)
+    if not track:
+        session.report.notes.append("固定文本：需要第二条视频轨，暂不生成")
+        return
+    first = min(cue.start for cue in timed)
+    last = max(cue.end for cue in timed)
+    for index, clip in enumerate(clips):
+        text_element, extras, plate = session.parts(template, clip=clip)
+        if text_element is None:
+            continue
+        plate_source = session.clip_plate(clip)
+        if plate_source:
+            plate_track = session.track_above(2 * index)
+            track_for_clip = session.track_above(2 * index + 1) or track
+        else:
+            plate_track = ""
+            track_for_clip = session.track_above(index) or track
+        start = int(document.anchor + first)
+        duration = max(1, last - first)
+        result = session.call("title.add", preset=document.preset, track=track_for_clip,
+                              at=start, duration=duration,
+                              text=str(clip.get("bind"))[6:],
+                              set=tplmod.text_params(text_element))
+        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        if clip_id <= 0:
+            continue
+        document.static_clips.append(clip_id)
+        session.report.statics += 1
+        if plate_track and plate_source:
+            media_clip = session.place_plate(plate_source, plate_track, start, duration)
+            if media_clip:
+                document.plate_clips.append(media_clip)
+        plate_id = 0
+        for element in extras:
+            if element.get("kind") == "shape":
+                layer = session.call("title.layer_add", clip=clip_id, kind="shape",
+                                     shape=element.get("shape", "rect"),
+                                     set=tplmod.shape_params(element))
+                plate_id = int(layer.get("layer") or 0)
+        if plate_id:
+            session.ensure_plate_bottom(clip_id, plate_id)
+        session.apply_effects(clip_id, template)
+        session.clip_effects(clip_id, clip, start)
+
+
+def publish_plate_media(session: _Session, template: dict) -> None:
+    """字幕剪辑的动画底板：按块放到腾出来的那条轨上。"""
+    document = session.doc
+    clip = tplmod.clip_by_role(tplmod.normalize(template), "subtitle") or {}
+    plate = session.clip_plate(clip)
+    track = document.plate_track or ""
+    if not plate or not track:
+        return
+    for start, duration in session.plate_spans():
+        clip_id = session.place_plate(plate, track, start, duration)
+        if clip_id:
+            document.plate_clips.append(clip_id)
+            session.report.plates += 1
+
+
+def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
+            progress=None, rebuild: bool = False, force: bool = False) -> Report:
+    docmod.apply_language(document.language or "zh-Hans")
+    document.mode = mode or document.mode or "block"
+    session = _Session(kino, document)
+    session.progress = progress
+    session.rebuild = rebuild
+    session.force = force or _representation_mismatch(document)
+    if session.force:
+        session.reset_representation()
+    lost = session.validate_published()
+    if lost:
+        session.report.notes.append("%d 句对应的剪辑已在宿主里删除，本次重建" % lost)
+        if rebuild:
+            session.report.notes.append("被删的剪辑只能按样式文件重建（没有基础层可参照）")
+    try:
+        first_style = session.style(document.cues[0].style) if document.cues else {}
+        clip_spec = tplmod.clip_by_role(tplmod.normalize(first_style), "subtitle")
+        # 剪辑的 copies 是唯一真源；顶部模式只是它的快捷方式
+        copies = (clip_spec or {}).get("copies")
+        if copies in ("per_block", "per_cue"):
+            document.mode = "clips" if copies == "per_cue" else "block"
+        # 底板剪辑先清掉；字幕有底板而还没分轨时，先腾轨再发字幕（顺序很重要）
+        for clip_id in document.plate_clips:
+            session.delete_clip(int(clip_id))
+        document.plate_clips = []
+        if clip_spec and session.clip_plate(clip_spec) and not document.plate_track:
+            freed = session.migrate_for_plate()
+            if freed:
+                document.plate_track = freed
+        if document.mode == "block":
+            publish_blocks(session, clip_spec)
+        else:
+            publish_clips(session, clip_spec)
+        publish_nameplates(session)
+        publish_statics(session, first_style)
+        publish_plate_media(session, first_style)
+    except KinoError as error:
+        session.report.errors.append(error.message)
+        session.report.notes.append("发布中止在：%s" % error.code)
+        raise
+    if document.save_after:
+        try:
+            kino.call("project.save")
+            session.report.notes.append("已让 Kinoklip 保存工程")
+        except KinoError as error:
+            session.report.notes.append("工程没存上：%s" % error.message)
+    return session.report

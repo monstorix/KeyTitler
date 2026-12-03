@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""把 dev.kinoklip.titlefx/ 打成一个可安装的 .kkplugin（就是 zip）。
+
+    python3 pack.py
+
+输出：dist/dev.kinoklip.titlefx.kkplugin
+跳过 __pycache__ 与 .pyc；文件按路径排序写，便于 diff 与复现。
+"""
+
+import os
+import sys
+import zipfile
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(ROOT, "dev.kinoklip.titlefx")
+APP = os.path.join(ROOT, "timing")
+DIST = os.path.join(ROOT, "dist")
+OUT = os.path.join(DIST, "dev.kinoklip.titlefx.kkplugin")
+APP_OUT = os.path.join(DIST, "titlefx-timing.zip")
+
+
+def collect(root):
+    files = []
+    for base, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".git"))
+        for name in names:
+            if name.endswith(".pyc") or name.startswith("."):
+                continue
+            files.append(os.path.relpath(os.path.join(base, name), ROOT))
+    return sorted(files)
+
+
+def main():
+    if not os.path.isfile(os.path.join(SRC, "plugin.json")):
+        print("找不到 %s/plugin.json" % SRC)
+        return 1
+    files = collect(SRC)
+    os.makedirs(DIST, exist_ok=True)
+    with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as archive:
+        for rel in files:
+            archive.write(os.path.join(ROOT, rel), rel)
+    print("插件 %d 个文件 → %s（%.1f KiB）" % (len(files), OUT, os.path.getsize(OUT) / 1024.0))
+    for rel in files:
+        print("  " + rel)
+
+    if os.path.isdir(APP):
+        app_files = collect(APP)
+        with zipfile.ZipFile(APP_OUT, "w", zipfile.ZIP_DEFLATED) as archive:
+            for rel in app_files:
+                archive.write(os.path.join(ROOT, rel), rel)
+        print("\n打轴台 %d 个文件 → %s（%.1f KiB）"
+              % (len(app_files), APP_OUT, os.path.getsize(APP_OUT) / 1024.0))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

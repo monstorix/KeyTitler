@@ -1,0 +1,51 @@
+{
+  "id": "broadcast",
+  "version": 2,
+  "name": "播控",
+  "description": "白字黑边 + 轻微投影，贴底居中。新闻、访谈、口播。",
+  "layout": { "x": 0.5, "y": 0.08 },
+  "elements": [
+    {
+      "id": "sub",
+      "kind": "text",
+      "role": "subtitle",
+      "name": "字幕文字",
+      "to": "group",
+      "size": 52,
+      "color": "#ffffff",
+      "outlineColor": "#000000",
+      "outlineWidth": 3,
+      "shadow": true,
+      "bgEnabled": false,
+      "bgColor": "#000000",
+      "bgOpacity": 60,
+      "tracking": 0,
+      "lineSpacing": 100,
+      "align": "center",
+      "anchor": "center"
+    },
+    {
+      "id": "plate",
+      "kind": "shape",
+      "role": "plate",
+      "name": "底板",
+      "to": "sub",
+      "dy": -0.005,
+      "enabled": false,
+      "shape": "rect",
+      "w": 1600,
+      "h": 170,
+      "radius": 0,
+      "fill": "#000000",
+      "fillOpacity": 45,
+      "outlineWidth": 0
+    }
+  ],
+  "clips": [
+    { "id": "subtitle", "name": "字幕", "role": "subtitle",
+      "elements": ["sub", "plate"],
+      "bind": "cue.text", "copies": "per_block", "track": "auto" }
+  ],
+  "animation": "",
+  "effects": []
+}

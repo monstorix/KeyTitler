@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "note": "对话框控件表：加字段/加元素类型只改这里，不动 UI 代码。",
+  "clip": [
+    { "key": "name", "label": "名称", "type": "text" },
+    { "key": "bind", "label": "绑定", "type": "combo",
+      "options": [["字幕文本", "cue.text"], ["说话人", "cue.speaker"], ["固定文本", "fixed"]] },
+    { "key": "fixed", "label": "固定文本", "type": "text" },
+    { "key": "copies", "label": "复制", "type": "combo",
+      "options": [["整块一条（块模式）", "per_block"], ["每句一条（逐条）", "per_cue"]] },
+    { "key": "media", "label": "动画底板", "type": "text" }
+  ],
+  "layout": [
+    { "key": "x", "label": "组位置 X", "type": "float", "min": -1, "max": 2, "step": 0.005, "decimals": 3 },
+    { "key": "y", "label": "组位置 Y", "type": "float", "min": -1, "max": 2, "step": 0.005, "decimals": 3 }
+  ],
+  "kinds": {
+    "text": [
+      { "key": "font", "label": "字体", "type": "font" },
+      { "key": "size", "label": "字号", "type": "int", "min": 8, "max": 300 },
+      { "key": "color", "label": "颜色", "type": "color" },
+      { "key": "bold", "label": "粗体", "type": "bool" },
+      { "key": "italic", "label": "斜体", "type": "bool" },
+      { "key": "outlineColor", "label": "描边色", "type": "color" },
+      { "key": "outlineWidth", "label": "描边宽", "type": "float", "min": 0, "max": 50, "step": 0.5 },
+      { "key": "shadow", "label": "投影", "type": "bool" },
+      { "key": "align", "label": "对齐", "type": "combo",
+        "options": [["左", "left"], ["中", "center"], ["右", "right"]] },
+      { "key": "lineSpacing", "label": "行距 %", "type": "int", "min": 50, "max": 300 },
+      { "key": "tracking", "label": "字距 %", "type": "int", "min": -50, "max": 200 }
+    ],
+    "shape": [
+      { "key": "enabled", "label": "显示", "type": "bool" },
+      { "key": "shape", "label": "形状", "type": "combo",
+        "options": [["矩形", "rect"], ["圆角", "rounded"], ["椭圆", "ellipse"]] },
+      { "key": "w", "label": "宽", "type": "int", "min": 1, "max": 20000 },
+      { "key": "h", "label": "高", "type": "int", "min": 1, "max": 20000 },
+      { "key": "radius", "label": "圆角", "type": "int", "min": 0, "max": 1000 },
+      { "key": "dx", "label": "相对 X", "type": "float", "min": -1, "max": 1, "step": 0.005, "decimals": 3 },
+      { "key": "dy", "label": "相对 Y", "type": "float", "min": -1, "max": 1, "step": 0.005, "decimals": 3 },
+      { "key": "fill", "label": "填充", "type": "color" },
+      { "key": "fillOpacity", "label": "填充度 %", "type": "int", "min": 0, "max": 100 },
+      { "key": "outlineWidth", "label": "描边宽", "type": "float", "min": 0, "max": 50, "step": 0.5 }
+    ]
+  },
+  "extras": {
+    "nameplate": [
+      { "key": "lead_frames", "label": "提前帧", "type": "int", "min": 0, "max": 500 },
+      { "key": "lag_frames", "label": "延后帧", "type": "int", "min": 0, "max": 500 },
+      { "key": "merge_gap_frames", "label": "合并间隔", "type": "int", "min": 0, "max": 5000 }
+    ]
+  },
+  "animation": { "label": "入场", "type": "animation" }
+}

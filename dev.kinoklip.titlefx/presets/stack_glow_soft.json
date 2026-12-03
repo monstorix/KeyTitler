@@ -1,0 +1,6 @@
+{
+  "commands": [
+    { "command": "effect.add", "args": { "clip": "$clip", "type": "gaussian_blur", "set": ["radius=2"] } },
+    { "command": "effect.add", "args": { "clip": "$clip", "type": "plugin:dev.kinoklip.titlefx/glow", "set": ["radius=22", "amount=70", "falloff=60"] } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "commands": [
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "opacity", "at": "$start", "value": "0" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "opacity", "at": "$start+12", "value": "100", "interp": "easeOut" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "posY", "at": "$start", "value": "-40" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "posY", "at": "$start+12", "value": "0", "interp": "easeOut" } }
+  ]
+}

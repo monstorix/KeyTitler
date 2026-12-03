@@ -1,0 +1,60 @@
+{
+  "id": "variety",
+  "version": 2,
+  "name": "综艺",
+  "description": "大字、粗描边、渐变填充 + 外发光。综艺、短视频、花字。",
+  "layout": { "x": 0.5, "y": 0.11 },
+  "elements": [
+    {
+      "id": "sub",
+      "kind": "text",
+      "role": "subtitle",
+      "name": "字幕文字",
+      "to": "group",
+      "size": 58,
+      "color": "#fff2a8",
+      "outlineColor": "#20103a",
+      "outlineWidth": 5,
+      "shadow": true,
+      "bgEnabled": false,
+      "bgColor": "#2b0b52",
+      "bgOpacity": 55,
+      "tracking": 0,
+      "lineSpacing": 100,
+      "align": "center",
+      "anchor": "center"
+    },
+    {
+      "id": "plate",
+      "kind": "shape",
+      "role": "plate",
+      "name": "底板",
+      "to": "sub",
+      "dy": -0.005,
+      "enabled": false,
+      "shape": "rounded",
+      "w": 1240,
+      "h": 190,
+      "radius": 28,
+      "fill": "#10131a",
+      "fillOpacity": 58,
+      "outlineWidth": 0
+    }
+  ],
+  "clips": [
+    { "id": "subtitle", "name": "字幕", "role": "subtitle",
+      "elements": ["sub", "plate"],
+      "bind": "cue.text", "copies": "per_block", "track": "auto" }
+  ],
+  "animation": "",
+  "effects": [
+    {
+      "type": "plugin:dev.kinoklip.titlefx/gradient_fill",
+      "params": { "color1": "#ffe066", "color2": "#ff7ab6", "angle": 0, "amount": 55 }
+    },
+    {
+      "type": "plugin:dev.kinoklip.titlefx/glow",
+      "params": { "radius": 20, "amount": 50, "falloff": 60 }
+    }
+  ]
+}
