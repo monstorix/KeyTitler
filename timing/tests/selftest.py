@@ -641,6 +641,16 @@ def test_dialog():
           [dialog.clip_box.itemText(index) for index in range(dialog.clip_box.count())])
     page = dialog.sub_page
     check("右栏列出图层", page.element_ids() == ["sub", "plate"], page.element_ids())
+    check("剪辑页有轨道字段",
+          {"track", "plate_track"} <= set(page.clip_form.widgets),
+          list(page.clip_form.widgets))
+
+    page.clip_form.widgets["track"].setText("V3")
+    track_full = dialog.override()
+    check("轨道写进模板",
+          isinstance(track_full.get("template"), dict)
+          and track_full["template"]["clips"][0]["track"] == "V3", track_full)
+    page.clip_form.widgets["track"].setText("auto")
 
     page._element_forms["sub"].widgets["size"].setValue(99)
     values = dialog.override()
@@ -700,10 +710,24 @@ def test_dialog():
 
     dialog.add_static_clip()
     check("新增剪辑出现在列表", dialog.clip_box.count() == 3, dialog.clip_box.count())
+    static_page = dialog.page_for.get("label1")
+    if static_page is not None:
+        static_page.clip_form.widgets["track"].setText("V4")
+    dialog.clip_box.setCurrentIndex(0)
+    dialog.sub_page.layout_form.widgets["y"].setValue(0.2)
     full = dialog.override()
     check("新增剪辑进全量模板",
           isinstance(full.get("template"), dict)
           and len(full["template"]["clips"]) == 2, list(full))
+    check("非当前剪辑页的轨道也写回",
+          isinstance(full.get("template"), dict)
+          and any(clip.get("id") == "label1" and clip.get("track") == "V4"
+                  for clip in full["template"]["clips"]), full.get("template"))
+    check("别页不覆盖全局 layout",
+          isinstance(full.get("template"), dict)
+          and abs(full["template"]["layout"]["y"] - 0.2) < 1e-6,
+          full.get("template", {}).get("layout"))
+    dialog.sub_page.layout_form.widgets["y"].setValue(0.08)
     dialog.clip_box.setCurrentIndex(0)
     dialog.remove_clip()
     check("字幕剪辑不能删",
@@ -875,6 +899,112 @@ def test_nameplate():
     report = publish.publish(FakeKino(), missing, "block")
     check("指定轨不存在时给提示",
           any("轨道不存在" in note for note in report.notes), report.notes)
+
+
+def test_track_selection():
+    print("轨道选择")
+    original_style = docmod.load_style
+    original_np = docmod.nameplate_spec
+    try:
+        # 字幕块：指定轨优先于自动最上层
+        style = make_style(size=40, y=0.1)
+        style["clips"][0]["track"] = "V2"
+        docmod.load_style = lambda style_id: style
+        kino = FakeKino(tracks=("V1", "V2", "V3"))
+        publish.publish(kino, make_doc("block", 2), "block")
+        adds = kino.named("title.add")
+        check("字幕块用指定轨", bool(adds) and all(item["track"] == "V2" for item in adds), adds)
+
+        # 逐条：从指定轨起往上分车道
+        per_cue = make_style(size=40, y=0.1, copies="per_cue")
+        per_cue["clips"][0]["track"] = "V2"
+        docmod.load_style = lambda style_id: per_cue
+        overlapping = docmod.Document(fps=25.0, mode="clips", style="variety")
+        overlapping.insert(0, 25, 60, "一", style="variety")
+        overlapping.insert(1, 40, 70, "二", style="variety")
+        kino = FakeKino(tracks=("V1", "V2"))
+        publish.publish(kino, overlapping, "clips")
+        lanes = [item["track"] for item in kino.named("title.add")]
+        check("逐条从指定轨起分车道", set(lanes) == {"V2", "V3"}, lanes)
+
+        # 缺轨：发布前拒绝，且不删旧剪辑
+        bad = make_style(size=40, y=0.1)
+        bad["clips"][0]["track"] = "V9"
+        docmod.load_style = lambda style_id: bad
+        kino = FakeKino(tracks=("V1", "V2"))
+        try:
+            publish.publish(kino, make_doc("block", 1), "block")
+            check("缺轨要拒绝", False, "没有报错")
+        except KinoError as error:
+            check("缺轨要拒绝", error.code == "unknown_track", str(error))
+        check("缺轨不删旧剪辑", not kino.deleted, kino.deleted)
+
+        # 人名条：指定轨
+        spec = template.normalize(docmod.nameplate_spec())
+        spec["clips"][0]["track"] = "V4"
+        docmod.nameplate_spec = lambda override=None: spec
+        sub_v2 = make_style(size=40, y=0.1)
+        sub_v2["clips"][0]["track"] = "V2"
+        docmod.load_style = lambda style_id: sub_v2
+        document = docmod.Document(fps=25.0, mode="block", style="variety")
+        document.insert(0, 25, 60, "一", style="variety")
+        document.cues[0].kind, document.cues[0].speaker = "sync", "张三"
+        document.nameplate = True
+        kino = FakeKino(tracks=("V1", "V2", "V3", "V4"))
+        publish.publish(kino, document, "block")
+        np_adds = [item for item in kino.named("title.add") if item["track"] == "V4"]
+        check("人名条用指定轨", len(np_adds) == 1, kino.named("title.add"))
+
+        # 底板共享：人名条文字 V3、底板 V2，字幕在 V1
+        shared = template.normalize(docmod.nameplate_spec())
+        shared["clips"][0].update({"track": "V3", "plate_track": "V2",
+                                   "media": "/tmp/np.mov"})
+        docmod.nameplate_spec = lambda override=None: shared
+        sub_v1 = make_style(size=40, y=0.1)
+        sub_v1["clips"][0]["track"] = "V1"
+        docmod.load_style = lambda style_id: sub_v1
+        document = docmod.Document(fps=25.0, mode="block", style="variety")
+        document.insert(0, 25, 60, "一", style="variety")
+        document.cues[0].kind, document.cues[0].speaker = "sync", "张三"
+        document.nameplate = True
+        kino = FakeKino(tracks=("V1", "V2", "V3"))
+        kino.media_frames = 100
+        publish.publish(kino, document, "block")
+        check("底板共享指定轨", [item[0] for item in kino.media_clips] == ["V2"],
+              kino.media_clips)
+        check("底板共享不新建轨", not kino.named("track.add"), kino.named("track.add"))
+
+        # 字幕锁轨、底板留 auto：不擅自腾轨，但要给出提示
+        pool = [{"id": "c1", "name": "LowerThird", "kind": "composition",
+                 "durationUs": 85 * 40000}]
+        locked = make_style(size=40, y=0.1)
+        locked["clips"][0].update({"track": "V3", "composition": "LowerThird"})
+        docmod.load_style = lambda style_id: locked
+        kino = FakeKino(tracks=("V1", "V2", "V3"), media=pool)
+        report = publish.publish(kino, make_doc("block", 2), "block")
+        check("锁轨不自动腾轨",
+              not kino.named("track.add") and not kino.media_clips,
+              (kino.named("track.add"), kino.media_clips))
+        check("锁轨提示底板轨",
+              any("底板轨" in note for note in report.notes), report.notes)
+
+        # 字幕：显式底板轨（不自动腾轨）
+        plate_style = make_style(size=40, y=0.1)
+        plate_style["clips"][0].update({"track": "V3", "plate_track": "V2",
+                                        "composition": "LowerThird"})
+        docmod.load_style = lambda style_id: plate_style
+        kino = FakeKino(tracks=("V1", "V2", "V3"), media=pool)
+        publish.publish(kino, make_doc("block", 2), "block")
+        check("字幕显式底板轨", [item[0] for item in kino.media_clips] == ["V2"],
+              kino.media_clips)
+        check("字幕显式底板不腾轨", not kino.named("track.add"), kino.named("track.add"))
+    finally:
+        docmod.load_style = original_style
+        docmod.nameplate_spec = original_np
+
+    fields = docmod.load_fields()
+    keys = {item["key"] for item in fields.get("clip") or []}
+    check("剪辑字段有轨道/底板轨", {"track", "plate_track"} <= keys, keys)
 
 
 def test_rebuild_after_delete():
@@ -2418,6 +2548,7 @@ def main():
     test_plate_repair()
     test_style_follow()
     test_nameplate()
+    test_track_selection()
     test_nameplate_override()
     test_rebuild_after_delete()
     test_keys_inside_clip()

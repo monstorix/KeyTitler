@@ -55,6 +55,7 @@ SHAPE_DEFAULTS = {
 CLIP_DEFAULTS = {
     "id": "subtitle", "name": "字幕", "role": "subtitle",
     "bind": "cue.text", "copies": "per_block", "track": "auto",
+    "plate_track": "auto",
     # 剪辑自己的特效链：{"type": "ofx:…"/"dctl"/"plugin:…", "set": ["k=v"],
     # "keys": [{"param": "radius", "at": 0, "value": "20", "interp": "linear"}]}
     # `at` 相对剪辑头部（帧）。

@@ -555,6 +555,11 @@ class FieldForm(QGroupBox):
         grid.setVerticalSpacing(4)
         for index, spec in enumerate(self.fields):
             widget = _make_widget(spec, (values or {}).get(spec["key"], spec.get("default")))
+            if spec.get("tooltip"):
+                widget.setToolTip(spec["tooltip"])
+            if spec.get("type") == "text" and spec.get("placeholder") \
+                    and hasattr(widget, "setPlaceholderText"):
+                widget.setPlaceholderText(spec["placeholder"])
             row, column = divmod(index, columns)
             grid.addWidget(QLabel(spec.get("label") or spec["key"]), row, column * 2)
             grid.addWidget(widget, row, column * 2 + 1)
@@ -596,8 +601,8 @@ class ClipPage(QWidget):
         top_layout = QVBoxLayout(top)
         top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(4)
-        self.info = QLabel("轨道 %s" % clip.get("track", "auto"))
-        self.info.setToolTip("轨道由发布器按角色选：字幕用字幕轨，其他剪辑用上面一条")
+        self.info = QLabel("轨道：auto / above 按角色；V3 指定（需已存在）")
+        self.info.setToolTip("底板轨只在有动画/合成底板时生效；填同一条轨可让多个剪辑共享")
         top_layout.addWidget(self.info)
         self.clip_form = FieldForm("剪辑",
                                    clip_fields if clip_fields is not None
@@ -606,6 +611,8 @@ class ClipPage(QWidget):
                                     "bind": "fixed" if fixed else bind,
                                     "fixed": fixed,
                                     "copies": clip.get("copies") or "per_block",
+                                    "track": clip.get("track") or "auto",
+                                    "plate_track": clip.get("plate_track") or "auto",
                                     "media": clip.get("media") or "",
                                     "composition": clip.get("composition") or ""},
                                    self, columns=2)
@@ -757,7 +764,8 @@ class ClipPage(QWidget):
 
     def structure(self) -> tuple:
         return tuple((clip.get("id"), tuple(clip.get("elements") or []),
-                      clip.get("bind"), clip.get("copies"), clip.get("track"))
+                      clip.get("bind"), clip.get("copies"), clip.get("track"),
+                      clip.get("plate_track"))
                      for clip in self.draft.get("clips") or [])
 
     def _element(self, element_id: str) -> dict | None:
@@ -970,10 +978,11 @@ class ClipPage(QWidget):
         self.changed.emit()
 
     # ---- 结果 ----
-    def _sync(self) -> None:
+    def _sync(self, global_fields: bool = True) -> None:
         self._flush()
-        self.draft["layout"] = self.layout_form.values()
-        self.draft["animation"] = self.anim_form.values().get("animation", "")
+        if global_fields:
+            self.draft["layout"] = self.layout_form.values()
+            self.draft["animation"] = self.anim_form.values().get("animation", "")
         values = self.clip_form.values()
         clip = self._clip_by_id()
         if values.get("name"):
@@ -983,6 +992,10 @@ class ClipPage(QWidget):
             clip["bind"] = ("fixed:" + values.get("fixed", "")) if bind == "fixed" else bind
         if values.get("copies"):
             clip["copies"] = values["copies"]
+        if "track" in values:
+            clip["track"] = (values.get("track") or "auto").strip() or "auto"
+        if "plate_track" in values:
+            clip["plate_track"] = (values.get("plate_track") or "auto").strip() or "auto"
         if "media" in values:
             clip["media"] = values["media"].strip()
         if "composition" in values:
@@ -1119,6 +1132,12 @@ class StyleDialog(QDialog):
         self.np_page = ClipPage(self.spec, "nameplate", self.fields,
                                 ("张三", "某村村民"), np_page,
                                 clip_fields=[{"key": "name", "label": "名称", "type": "text"},
+                                             {"key": "track", "label": "轨道", "type": "text",
+                                              "placeholder": "auto / above / V3",
+                                              "tooltip": "auto=字幕轨上面一条；above=同 auto（兼容旧模板）；V3=指定轨（需已存在）"},
+                                             {"key": "plate_track", "label": "底板轨",
+                                              "type": "text", "placeholder": "auto / V2",
+                                              "tooltip": "仅在有动画/合成底板时生效；填同一条轨可共享"},
                                              {"key": "media", "label": "动画底板",
                                               "type": "text"}],
                                 compositions=self.compositions)
@@ -1383,10 +1402,15 @@ class StyleDialog(QDialog):
     # ---- 结果 ----
     def _structure(self) -> tuple:
         return tuple((clip.get("id"), tuple(clip.get("elements") or []),
-                      clip.get("bind"), clip.get("copies"), clip.get("track"))
+                      clip.get("bind"), clip.get("copies"), clip.get("track"),
+                      clip.get("plate_track"))
                      for clip in tplmod.clips(self.draft))
 
     def override(self) -> dict:
+        # 每个剪辑页都写回共享 draft：轨道/名称之类只改了非当前页时也要生效。
+        # 非当前页只写自己的剪辑字段与图层，不拿旧表单覆盖全局 layout/animation。
+        for page in self.page_for.values():
+            page._sync(global_fields=False)
         if self.sub_page is not None:
             self.sub_page._sync()
         if self._structure() != self.initial_structure:

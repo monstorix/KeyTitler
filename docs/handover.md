@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **459** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **475** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   459 项无界面自检（FakeKino）
+  tests/selftest.py                   475 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -59,8 +59,10 @@ docs/ 与 README.md                    仓库根文档
   - `generator.add generator=<id>`（不是 `type`）；`effect.add` 返回 `{"effect": {...}}`，
     实例 id 用于 `effect.set/keyframe.set effect=`；
   - `clip.add media= track= at= source-in= source-out=`；composition 的媒体 id 也能放。
-- **轨道**：字幕 `tracks()` 取最上面；人名条/固定文本用 `track_above(k)`；底板必须在下一条，
-  首次自动腾轨（`migrate_for_plate`，把字幕整体上移并记住 `doc.plate_track`）。
+- **轨道**：`clip.track` 生效：`auto` / `above` 按角色（字幕取最上面，人名条/固定文本用
+  `track_above(k)`），`V3` 指定已存在的轨；`clip.plate_track` 指定/共享底板轨，`auto` 时
+  字幕首次自动腾轨（`migrate_for_plate`，记住 `doc.plate_track`）。显式轨缺失会在发布前拒绝，
+  不会被删完旧剪辑才发现。
 - 特效/节点能力边界见 `docs/kk-effects.md`（上游 dev `cd73050` 复核：仍无 `comp.*`）。
 
 ## 4. 发布流程（`publish.py`）
@@ -165,7 +167,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/language
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 459 项，全绿才提交
+python3 -B tests/selftest.py           # 475 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -225,11 +227,11 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | 导语在类型列显示为"正文" | 只有 kind，没有 content | `Cue.content` + 表格/下拉/过滤同源 |
 | 批量脚本生成的字幕没有字号/位置/动效 | 样式已升 v2（`elements/clips/animation`），脚本仍读 v1 的 `title/motion` | `titlefx_lib` 按 v2 解析 `layout+elements+clips`、`animation` 与底板层；ASS 导出同源 |
 | 仓库里出现 `dotenv.bak`（含 API token） | `.gitignore` 只挡 `.env` 与 `dotenv` | 加 `dotenv.*` / `*.bak`；已 amend 该提交并从历史移除、force-push；token 需轮换 |
+| 模板里填了轨道却不生效 | `clip.track` 只是显示，发布器按角色硬选 | A3：`track`/`plate_track` 在发布前解析并校验；缺轨直接拒绝，底板可共享一条轨 |
 
 ## 14. 待办 / Backlog
 
 - **D：串联单入口**（`GET /v1/rundowns/{id}`；v1.2 无列表端点、当前无数据，暂缓）。
-- 轨道选择（`clip.track`）与"共享一条底板轨"的合并策略。
 - 非字幕剪辑的 `copies: per_cue`（多条第三条轨）。
 - 画布多选、旋转柄、更多吸附目标。
 - "仅导语 0 句"的显式提示；过滤状态在列表版本列标注。
@@ -240,7 +242,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 459 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 475 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

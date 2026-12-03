@@ -52,29 +52,35 @@ V1  画面素材
 1. **用户自己在 Kinoklip 加一条轨**，台子里指定“底板轨”= V2（推荐，零风险）；
 2. 台子提供“为底板腾轨”按钮（迁移字幕剪辑到 V3），只在用户点它时执行。
 
-## 3. 推荐实现（P1，已完成）
+## 3. 落地方式（已实现）
 
-文档级设置（不是模板级，因为素材是项目资产）：
+底板是**剪辑级**属性（`clip.media` / `clip.generator` / `clip.composition`），轨道也写在剪辑上：
 
 ```json
 {
-  "plate_media": "/path/to/lower-third.mov",
-  "plate_track": "V2",
-  "plate_mode": "per_block"      // per_block（每块一条）| whole（整段一条）
+  "id": "subtitle",
+  "media": "/path/to/lower-third.mov",
+  "track": "V3",
+  "plate_track": "V2"
 }
 ```
+
+- `track`：文字放哪条轨——`auto` / `above` 按角色，`V3` 指定已存在的轨；
+- `plate_track`：底板轨——`auto` 时字幕首次发布自动腾轨（`migrate_for_plate`，记住
+  `doc.plate_track`），人名条/固定文本按对分轨；填 `V2` 可让多个剪辑共享一条底板轨；
+- 字幕轨被锁定（`track: "V3"`）时，`plate_track` 必须显式给；留 `auto` 会提示“需要指定底板轨”，
+  不擅自腾轨。
 
 发布流程：
 
 1. `media.list` 查同路径素材，有就复用，没有就 `media.import`；
 2. 先删上一轮的 `doc.plate_clips`；
-3. `per_block`：每块 `clip.add media=… track=plate_track at=块起点 source-out=min(块长, 素材长)`；
-   `whole`：一条，覆盖第一句到最后一句；
+3. 每块 `clip.add media=… track=<plate_track> at=块起点 source-out=min(块长, 素材长)`；
 4. 素材比块短 → 状态栏提示“底板素材比块短，已截断/需要重做素材”；
-5. 轨道不存在或被占用 → `track_busy` 提示换轨（沿用现有占用检查）。
+5. 显式轨不存在 → 发布前拒绝；自动轨冲突 → `track_busy` 提示换轨。
 
-UI：**「字幕 → 动画底板…」** 对话框（路径 + 轨道下拉 + 模式），而不是塞进模板编辑器——
-模板描述“长什么样”，素材路径属于“这份工程用什么资产”。
+UI：底板路径、`track`、`plate_track` 都在模板编辑器的剪辑属性里（模板描述“长什么样”，
+素材路径属于“这份工程用什么资产”）。
 
 ## 4. 验收
 

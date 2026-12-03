@@ -189,6 +189,90 @@ class _Session:
         name = "V%d" % number
         return name if name in existing else ""
 
+    # ---- 轨道选择（模板 clip.track / clip.plate_track） ----
+
+    def track_names(self) -> list:
+        return list(self.kino.video_tracks())
+
+    def explicit_track(self, clip: dict | None, key: str = "track") -> str:
+        """空 / auto / role / none / above → ""（按角色自动）；其余返回具体轨名。"""
+        value = str((clip or {}).get(key) or "").strip()
+        return "" if value.lower() in ("", "auto", "role", "none", "above") else value
+
+    def require_track(self, name: str, role: str = "") -> str:
+        names = self.track_names()
+        if name not in names:
+            raise KinoError("unknown_track", "%s 指定的轨道 %s 不存在（现有：%s）"
+                            % (role or "剪辑", name, ", ".join(names) or "无"))
+        return name
+
+    def resolve_clip_track(self, clip: dict | None, default, role: str = "") -> str:
+        """把 clip.track 解析成实际轨名：auto/above 按角色，V3 指定。"""
+        value = str((clip or {}).get("track") or "").strip()
+        if value.lower() in ("", "auto", "role", "none", "above"):
+            return default() if callable(default) else default
+        return self.require_track(value, role)
+
+    def resolve_plate_track(self, clip: dict | None, default, text_track: str = "",
+                            role: str = "") -> str:
+        """把 clip.plate_track 解析成实际轨名；和文字同轨会导致盖字，直接拒绝。"""
+        value = str((clip or {}).get("plate_track") or "").strip()
+        if value.lower() in ("", "auto", "role", "none"):
+            name = default() if callable(default) else default
+        elif value.lower() == "above":
+            self.report.notes.append("%s：底板轨不能用 above，已按自动处理" % role)
+            name = default() if callable(default) else default
+        else:
+            name = self.require_track(value, role + "底板")
+        if name and text_track and name == text_track:
+            self.report.notes.append("%s：底板轨不能与文字轨相同（%s），本次不加底板"
+                                     % (role, name))
+            return ""
+        return name
+
+    def lane_tracks(self, base: str, count: int) -> list:
+        """逐条模式：从 base 往上准备 count 条车道；缺号补不上就退回单轨。"""
+        count = max(1, int(count))
+        if count == 1:
+            return [base]
+        if not (base.startswith("V") and base[1:].isdigit()):
+            self.report.notes.append("逐条模式：轨道 %s 不是 V 编号，重叠句只能共用一条轨" % base)
+            return [base]
+        number = int(base[1:])
+        names = ["V%d" % (number + index) for index in range(count)]
+        existing = set(self.track_names())
+        missing = [name for name in names if name not in existing]
+        if missing:
+            numbers = sorted(int(name[1:]) for name in existing
+                             if name.startswith("V") and name[1:].isdigit())
+            next_number = (numbers[-1] + 1) if numbers else 1
+            while missing and next_number == int(missing[0][1:]):
+                self.call("track.add", type="video")
+                existing.add("V%d" % next_number)
+                missing.pop(0)
+                next_number += 1
+        missing = [name for name in names if name not in existing]
+        if missing:
+            self.report.notes.append("逐条模式：缺少车道轨 %s，已退回单轨 %s"
+                                     % (", ".join(missing), base))
+            return [base]
+        return names
+
+    def validate_track_refs(self, template: dict) -> None:
+        """发布前先校验模板里写死的轨道，避免删完旧剪辑才发现缺轨。"""
+        names = set(self.track_names())
+        missing = []
+        for clip in tplmod.clips(tplmod.normalize(template)):
+            for key in ("track", "plate_track"):
+                value = str(clip.get(key) or "").strip()
+                if value.lower() in ("", "auto", "role", "none", "above"):
+                    continue
+                if value not in names:
+                    missing.append("%s.%s=%s" % (clip.get("id"), key, value))
+        if missing:
+            raise KinoError("unknown_track", "模板指定的轨道不存在：%s（现有：%s）"
+                            % (", ".join(missing), ", ".join(sorted(names)) or "无"))
+
     def ensure_media(self, path: str) -> tuple:
         """素材已在媒体池就复用，否则导入；返回 (media id, 时长帧)。"""
         for item in self.call("media.list").get("media") or []:
@@ -705,6 +789,8 @@ def _lanes(cues: list, count: int) -> list:
 def publish_clips(session: _Session, clip: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
+    base = session.resolve_clip_track(clip, lambda: tracks[0], "字幕")
+    tracks = session.lane_tracks(base, len(tracks))
     todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
     session.report.skipped = len(document.cues) - len(todo)
     lanes = _lanes(todo, len(tracks))
@@ -793,7 +879,7 @@ def _blocks(cues: list, size: int) -> list:
 def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
-    track = tracks[0]
+    track = session.resolve_clip_track(clip_spec, lambda: tracks[0], "字幕")
     todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
     session.report.skipped = len(document.cues) - len(todo)
     if not todo:
@@ -981,15 +1067,24 @@ def publish_nameplates(session: _Session) -> None:
         session.report.notes.append("人名条：没有带说话人的同期声/现场声，跳过")
         return
     plate_source = session.clip_plate(clip)
-    if plate_source:
-        plate_track = session.track_above(0)
-        track = session.track_above(1)
-    else:
-        plate_track = ""
-        track = session.nameplate_track()
+    pinned = bool(session.explicit_track(clip, "track"))
+    text_default = (lambda: session.track_above(1)) if plate_source \
+        else (lambda: session.nameplate_track())
+    track = session.resolve_clip_track(clip, text_default, "人名条")
     if not track:
         session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
         return
+    if plate_source:
+        if pinned:
+            # 文字轨被锁定时不擅自猜底板轨：同轨会盖字，往下拿可能压到字幕/画面。
+            plate_track = session.resolve_plate_track(clip, lambda: "", track, "人名条")
+            if not plate_track and not session.explicit_track(clip, "plate_track"):
+                session.report.notes.append("人名条：文字轨已锁定，底板需要指定「底板轨」")
+        else:
+            plate_track = session.resolve_plate_track(
+                clip, lambda: session.track_above(0), track, "人名条")
+    else:
+        plate_track = ""
     bind = (text_element or {}).get("bind") or clip.get("bind") or "cue.speaker"
     lead = int(spec.get("lead_frames") or 0)
     lag = int(spec.get("lag_frames") or 0)
@@ -1062,12 +1157,23 @@ def publish_statics(session: _Session, template: dict) -> None:
         if text_element is None:
             continue
         plate_source = session.clip_plate(clip)
+        pinned = bool(session.explicit_track(clip, "track"))
         if plate_source:
-            plate_track = session.track_above(2 * index)
-            track_for_clip = session.track_above(2 * index + 1) or track
+            text_default = lambda: session.track_above(2 * index + 1) or track
+        else:
+            text_default = lambda: session.track_above(index) or track
+        track_for_clip = session.resolve_clip_track(clip, text_default, "固定文本")
+        if plate_source:
+            if pinned:
+                plate_track = session.resolve_plate_track(clip, lambda: "", track_for_clip,
+                                                          "固定文本")
+                if not plate_track and not session.explicit_track(clip, "plate_track"):
+                    session.report.notes.append("固定文本：文字轨已锁定，底板需要指定「底板轨」")
+            else:
+                plate_track = session.resolve_plate_track(
+                    clip, lambda: session.track_above(2 * index), track_for_clip, "固定文本")
         else:
             plate_track = ""
-            track_for_clip = session.track_above(index) or track
         start = int(document.anchor + first)
         duration = max(1, last - first)
         result = session.call("title.add", preset=document.preset, track=track_for_clip,
@@ -1097,12 +1203,22 @@ def publish_statics(session: _Session, template: dict) -> None:
 
 
 def publish_plate_media(session: _Session, template: dict) -> None:
-    """字幕剪辑的动画底板：按块放到腾出来的那条轨上。"""
+    """字幕剪辑的动画底板：按块放到指定/腾出来的那条轨上。"""
     document = session.doc
     clip = tplmod.clip_by_role(tplmod.normalize(template), "subtitle") or {}
     plate = session.clip_plate(clip)
-    track = document.plate_track or ""
-    if not plate or not track:
+    if not plate:
+        return
+    pinned = session.explicit_track(clip, "track")
+    track = session.resolve_plate_track(clip, lambda: document.plate_track or "",
+                                        pinned, "字幕底板")
+    if not track:
+        if pinned and not session.explicit_track(clip, "plate_track"):
+            session.report.notes.append("字幕底板：字幕轨已锁定，底板需要指定「底板轨」")
+        return
+    text_tracks = {pinned} if pinned else set(document.tracks)
+    if track in text_tracks:
+        session.report.notes.append("字幕底板：底板轨不能与文字轨相同（%s）" % track)
         return
     for start, duration in session.plate_spans():
         clip_id = session.place_plate(plate, track, start, duration)
@@ -1118,6 +1234,15 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     session = _Session(kino, document)
     session.progress = progress
     session.rebuild = rebuild
+    # 轨道引用先校验（含会发布的 cue 样式与人名条）：缺轨时一条命令都不发，别删完旧剪辑才发现。
+    style_ids = {cue.style or document.style for cue in document.cues
+                 if cue.duration() > 0 and cue.text.strip()} or {document.style}
+    for style_id in style_ids:
+        session.validate_track_refs(session.style(style_id))
+    has_speaker = any(cue.kind in ("sync", "live") and cue.speaker.strip()
+                      and cue.duration() > 0 for cue in document.cues)
+    if document.nameplate and has_speaker:
+        session.validate_track_refs(docmod.nameplate_spec(document.nameplate_override))
     session.force = force or _representation_mismatch(document)
     if session.force:
         session.reset_representation()
@@ -1137,10 +1262,17 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         for clip_id in document.plate_clips:
             session.delete_clip(int(clip_id))
         document.plate_clips = []
-        if clip_spec and session.clip_plate(clip_spec) and not document.plate_track:
-            freed = session.migrate_for_plate()
-            if freed:
-                document.plate_track = freed
+        pinned = session.explicit_track(clip_spec, "track")
+        explicit_plate = session.explicit_track(clip_spec, "plate_track")
+        if (clip_spec and session.clip_plate(clip_spec)
+                and not document.plate_track and not explicit_plate):
+            if pinned:
+                session.report.notes.append(
+                    "字幕轨道已锁定 %s：底板需要指定「底板轨」，本次不自动腾轨" % pinned)
+            else:
+                freed = session.migrate_for_plate()
+                if freed:
+                    document.plate_track = freed
         if document.mode == "block":
             publish_blocks(session, clip_spec)
         else:

@@ -363,7 +363,7 @@ dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
   "clips": [
     { "id": "subtitle", "name": "字幕", "role": "subtitle",
       "elements": ["sub", "plate"],
-      "bind": "cue.text", "copies": "per_block", "track": "auto" }
+      "bind": "cue.text", "copies": "per_block", "track": "auto", "plate_track": "auto" }
   ],
   "animation": "fade", "effects": []
 }
@@ -371,7 +371,10 @@ dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
 
 - 每个**元素**就是 Kinoklip 的一个图层，字段是扁平的（直接对应命令参数）；
 - **剪辑（clips）**描述“要发布几个东西”：`bind`（文本从哪来）、`copies`（每句/整块/同人合并）、
-  `track`（轨道）、`when`（什么条件下生成），`elements` 是它的图层（顺序=底→顶）；
+  `track`（轨道）、`plate_track`（底板轨）、`when`（什么条件下生成），`elements` 是它的图层（顺序=底→顶）；
+- **轨道**：`track` 取 `auto` / `above`（都按角色）或具体轨名 `V3`（必须已存在）；`plate_track`
+  只在剪辑有动画/合成底板时生效，填 `V2` 可让多个剪辑共用一条底板轨。显式轨缺失会在发布前拒绝，
+  不会删完旧剪辑才失败；字幕轨被锁定时，底板若留 `auto` 会提示“需要指定底板轨”，不擅自腾轨。
 - `to` 可写 `frame` / `group` / 另一个元素 id，`dx/dy` 是相对偏移；
   **发布前解析成绝对坐标**，所以底板跟着字幕走——改位置只需改 `layout` 一个值；
 - 元素数组顺序 = 图层从底到顶；`role: "plate"` 的层会自动压到最底；
@@ -420,7 +423,8 @@ dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
 
 发布菜单里勾选 **同期声人名条**，下次发布会给带说话人的句子生成姓名条：
 
-- **位置**：放在**字幕轨上面一条**（没有就自动新建 `V3`…）；字幕轨首次发布会记下来，以后不会漂到画面轨；
+- **位置**：默认放在**字幕轨上面一条**（没有就自动新建 `V3`…）；字幕轨首次发布会记下来，以后不会漂到画面轨；
+  也可在「字幕样式 → 人名条」的「轨道」填 `V4` 指定，或填 `above` 保持自动；需要共享底板时在「底板轨」填 `V2`；
 - **内容**：`cue.speaker` 原样上屏（如“某村村民 李四”），**代码不再强制换行**；
   想让姓名/职务分行，就在模板里加两个文本图层，分别绑定 `cue.speaker.name` 与
   `cue.speaker.title`（元素级 `bind`），位置自己摆；
