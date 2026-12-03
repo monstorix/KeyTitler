@@ -22,7 +22,18 @@ _DEFAULTS = {
     "titles": [],
     "not_speakers": [],
     "speaker": {"max_len": 15, "plain_min": 2, "plain_max": 4},
+    # 内容类型：role 优先、kind 次之；cue 决定上屏归类（vo/sync/live）
+    "content_types": [],
 }
+
+DEFAULT_CONTENT_TYPES = (
+    {"id": "lead", "label": "导语", "cue": "vo", "roles": ["lead"]},
+    {"id": "vo", "label": "正文", "cue": "vo", "roles": ["body", ""],
+     "kinds": ["normal"]},
+    {"id": "sync", "label": "同期声", "cue": "sync", "kinds": ["sync"]},
+    {"id": "live", "label": "现场声", "cue": "live", "kinds": ["scene"]},
+)
+CONTENT_TYPES = tuple(DEFAULT_CONTENT_TYPES)
 
 # 模块级：由 apply_profile() 按语言重绑。
 SYNC_WORDS = ()
@@ -37,7 +48,7 @@ _PLAIN_MAX = 4
 def apply_profile(profile: dict) -> dict:
     """按语言配置重绑标签/职务词/说话人长度（缺的键用内置默认）。"""
     global SYNC_WORDS, LIVE_WORDS, TITLE_WORDS, _NOT_SPEAKER
-    global _MAX_LEN, _PLAIN_MIN, _PLAIN_MAX, _TAG, _COLONS
+    global _MAX_LEN, _PLAIN_MIN, _PLAIN_MAX, _TAG, _COLONS, CONTENT_TYPES
     data = rules.merge(_DEFAULTS, (profile or {}).get("manuscript") or {})
     tags = data.get("tags") or {}
     speaker = data.get("speaker") or {}
@@ -52,7 +63,27 @@ def apply_profile(profile: dict) -> dict:
     closing = re.escape(str(data.get("tag_close") or "】"))
     _TAG = re.compile("%s([^%s]{0,4096})%s" % (opening, closing, closing))
     _COLONS = str(data.get("colons") or "：:")
+    custom = data.get("content_types") or []
+    CONTENT_TYPES = tuple(custom) if custom else tuple(DEFAULT_CONTENT_TYPES)
     return data
+
+
+def content_types() -> list:
+    """当前语言的内容类型（导语/正文/同期声/现场声，可扩展）。"""
+    return [dict(item) for item in CONTENT_TYPES]
+
+
+def content_type(role: str, kind: str) -> dict:
+    """按 role 优先、kind 次之判断内容类型；都不匹配时用第一个类型。"""
+    role = str(role or "")
+    kind = str(kind or "")
+    for item in CONTENT_TYPES:
+        if role and role in (item.get("roles") or []):
+            return item
+    for item in CONTENT_TYPES:
+        if kind and kind in (item.get("kinds") or []):
+            return item
+    return CONTENT_TYPES[0] if CONTENT_TYPES else {"id": "vo", "label": "正文", "cue": "vo"}
 
 
 def set_language(language: str) -> dict:

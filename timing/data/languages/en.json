@@ -38,6 +38,13 @@
       "max_len": 40,
       "plain_min": 2,
       "plain_max": 3
-    }
+    },
+    "content_types": [
+      { "id": "lead", "label": "Lead", "cue": "vo", "roles": ["lead"] },
+      { "id": "vo", "label": "Body", "cue": "vo", "roles": ["body", ""],
+        "kinds": ["normal"] },
+      { "id": "sync", "label": "Sync", "cue": "sync", "kinds": ["sync"] },
+      { "id": "live", "label": "Scene", "cue": "live", "kinds": ["scene"] }
+    ]
   }
 }

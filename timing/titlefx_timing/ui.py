@@ -1134,9 +1134,8 @@ class MainWindow(QMainWindow):
             if int(dialog.meta.get("id") or 0) != int(self.document.api.get("id") or 0):
                 self.statusBar().showMessage("增量更新只能用于当前文档的同一篇稿件")
                 return
-            if dialog.selected_kinds() != ["vo", "sync", "live"] or dialog.lead_only():
-                self.statusBar().showMessage("增量更新需勾选全部内容类型（正文/同期声/现场声）"
-                                             "且不选“仅导语”")
+            if dialog.selected_contents() != dialog.all_content_ids():
+                self.statusBar().showMessage("增量更新需勾选全部内容类型（导语/正文/同期声/现场声）")
                 return
             if published:
                 self.statusBar().showMessage("文档已发布：增量更新前请先取消发布")

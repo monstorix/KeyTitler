@@ -154,12 +154,14 @@ class Client:
         return self._request("/v1/docs/%s" % doc_id)
 
 
-def pieces(paragraphs, title: str = "", lead_only: bool = False) -> list:
-    """段落 → 规范化片段：跳过署名/纯标签行/重复标题，剥掉段首标签，映射 kind。
+def pieces(paragraphs, title: str = "", contents=None) -> list:
+    """段落 → 规范化片段：跳过署名/纯标签行/重复标题，剥掉段首标签。
 
-    @p lead_only 只保留导语段（role=lead）。
+    内容类型由 `manuscript.content_types()` 规则决定（导语/正文/同期声/现场声…），
+    @p contents 给出要的 id 集合，None = 全部。
     """
     out = []
+    wanted = None if contents is None else set(contents)
     wanted_title = (title or "").strip()
     if wanted_title.startswith("【") and "】" in wanted_title:
         wanted_title = wanted_title[wanted_title.index("】") + 1:].strip()
@@ -168,37 +170,32 @@ def pieces(paragraphs, title: str = "", lead_only: bool = False) -> list:
         role = str(paragraph.get("role") or "")
         if role == "signature":
             continue
-        if lead_only and role != "lead":
-            continue
         text = str(paragraph.get("text") or "").strip()
         marker = str(paragraph.get("marker") or "")
         if marker and text.startswith(marker):
             text = text[len(marker):].strip()
         elif text.startswith("【") and "】" in text:
-            # API 没给 marker 时也剥一段段首标签（如【新媒用稿】）
             text = text[text.index("】") + 1:].strip()
         if not text or (text.startswith("【") and text.endswith("】")):
             continue
         if wanted_title and seen < 3 and text == wanted_title:
             continue
         seen += 1
-        kind = {"sync": "sync", "scene": "live"}.get(str(paragraph.get("kind") or ""), "vo")
-        out.append({"kind": kind, "text": text, "index": paragraph.get("index")})
+        spec = manuscript.content_type(role, str(paragraph.get("kind") or ""))
+        if wanted is not None and spec.get("id") not in wanted:
+            continue
+        out.append({"content": str(spec.get("id") or "vo"),
+                    "kind": str(spec.get("cue") or "vo"),
+                    "text": text, "index": paragraph.get("index")})
     return out
 
 
-def to_cues(paragraphs, max_chars: int | None = None, title: str = "", kinds=None,
-            lead_only: bool = False) -> list:
-    """段落 → 待打轴 cue：正文/同期声/现场声分别按本地规则断句与拆说话人。
-
-    @p kinds 给出需要的类型（"vo"/"sync"/"live"），None = 全部。
-    """
+def to_cues(paragraphs, max_chars: int | None = None, title: str = "",
+            contents=None) -> list:
+    """段落 → 待打轴 cue：按内容类型断句与拆说话人。"""
     limit = int(max_chars or segmentation.MAX_CHARS)
-    wanted = None if kinds is None else set(kinds)
     cues = []
-    for piece in pieces(paragraphs, title, lead_only):
-        if wanted is not None and piece["kind"] not in wanted:
-            continue
+    for piece in pieces(paragraphs, title, contents):
         if piece["kind"] == "vo":
             for part in segmentation.split_cue(piece["text"], limit):
                 cues.append({"kind": "vo", "speaker": "", "text": part,

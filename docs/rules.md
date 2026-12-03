@@ -38,10 +38,22 @@ timing/data/languages/en.json          内置：英文示例（按词断）
     "not_speakers": ["他说", "也就是说"],      // 看着像冒号前缀但不是人
     "speaker": { "max_len": 15, "plain_min": 2, "plain_max": 4 },
     "tag_open": "【", "tag_close": "】",       // 标签括号（可换成 [SYNC] 之类）
-    "colons": "：:"
+    "colons": "：:",
+    "content_types": [                          // 内容类型（参与导入过滤）
+      { "id": "lead", "label": "导语", "cue": "vo", "roles": ["lead"] },
+      { "id": "vo",   "label": "正文", "cue": "vo", "roles": ["body", ""],
+        "kinds": ["normal"] },
+      { "id": "sync", "label": "同期声", "cue": "sync", "kinds": ["sync"] },
+      { "id": "live", "label": "现场声", "cue": "live", "kinds": ["scene"] }
+    ]
   }
 }
 ```
+
+- `content_types`：**role 优先、kind 次之**；`cue` 决定上屏归类（vo/sync/live），
+  `label` 就是拉稿对话框里显示的那个勾选项。新增一种标签（如“评论”）只需在这里加一
+条，
+  对话框、预览计数、过滤与增量守卫全部自动跟随。
 
 - `mode: chars`：按字切，`max_chars` 是每句字数；
 - `mode: words`：按空格切词，`max_chars` 是每句词数（英语默认 6）；

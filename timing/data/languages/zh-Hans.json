@@ -41,6 +41,13 @@
       "max_len": 15,
       "plain_min": 2,
       "plain_max": 4
-    }
+    },
+    "content_types": [
+      { "id": "lead", "label": "导语", "cue": "vo", "roles": ["lead"] },
+      { "id": "vo", "label": "正文", "cue": "vo", "roles": ["body", ""],
+        "kinds": ["normal"] },
+      { "id": "sync", "label": "同期声", "cue": "sync", "kinds": ["sync"] },
+      { "id": "live", "label": "现场声", "cue": "live", "kinds": ["scene"] }
+    ]
   }
 }

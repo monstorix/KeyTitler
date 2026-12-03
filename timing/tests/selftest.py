@@ -2055,6 +2055,8 @@ def test_api():
                      "kind": "scene", "role": "scene", "marker": "【现场声】"},
                     {"index": 4, "text": "记者/张三", "kind": "normal",
                      "role": "signature", "marker": ""},
+                    {"index": 5, "text": "县里还部署了其他冬季重点工作",
+                     "kind": "normal", "role": "body", "marker": ""},
                 ]}})
             return 200, json.dumps({"ok": True, "data": {"items": [item],
                                                        "meta": {"page": 1, "pages": 2}}})
@@ -2072,10 +2074,15 @@ def test_api():
               and len(only_sync) < len(cues), (len(only_sync), len(cues)))
         only_vo = api_mod.to_cues(content.get("paragraphs"), 12, "", ["vo"])
         check("按类型只拉正文",
-              bool(only_vo) and all(cue["kind"] == "vo" for cue in only_vo), only_vo)
-        lead = api_mod.to_cues(content.get("paragraphs"), 12, "", None, True)
+              bool(only_vo) and all(cue["kind"] == "vo" for cue in only_vo)
+              and {cue["index"] for cue in only_vo} == {5}, only_vo)
+        lead = api_mod.to_cues(content.get("paragraphs"), 12, "", ["lead"])
         check("仅导语只取 lead 段",
               bool(lead) and {cue["index"] for cue in lead} == {1}, lead)
+        check("内容类型来自规则",
+              [item["id"] for item in manuscript.content_types()]
+              == ["lead", "vo", "sync", "live"],
+              manuscript.content_types())
         kinds = sorted({cue["kind"] for cue in cues})
         check("三种段落都认", kinds == ["live", "sync", "vo"], kinds)
         check("署名不上屏", all("张三" not in cue["text"] for cue in cues),
@@ -2219,13 +2226,16 @@ def test_manuscript_dialog():
           same._top.item(0, 3).text())
     check("同篇默认选增量更新",
           same.mode_box.currentData() == "update", same.mode_box.currentData())
-    same.kind_boxes[0][1].setChecked(False)
+    same.content_boxes[1][1].setChecked(False)
     check("过滤类型后不能增量",
           not same.mode_box.model().item(2).isEnabled(), "update")
-    check("过滤后只剩同期声",
-          all(cue["kind"] == "sync" for cue in same.cues),
+    for index in (0, 1, 3):
+        same.content_boxes[index][1].setChecked(False)
+    check("只留同期声",
+          bool(same.cues) and all(cue["kind"] == "sync" for cue in same.cues),
           [cue["kind"] for cue in same.cues])
-    same.kind_boxes[0][1].setChecked(True)
+    for _kind, box in same.content_boxes:
+        box.setChecked(True)
     check("恢复全部类型后可增量",
           same.mode_box.model().item(2).isEnabled(), "update")
 
@@ -2234,12 +2244,10 @@ def test_manuscript_dialog():
     settings.CONFIG = os.path.join(os.path.dirname(original_config), "_test_ui.json")
     try:
         remember = ManuscriptDialog(None, FakeClient(), None, 12)
-        remember.kind_boxes[1][1].setChecked(False)
+        remember.content_boxes[1][1].setChecked(False)
         saved = settings.load()
-        check("勾选被记住", saved.get("kinds") == ["vo", "live"], saved)
-        remember.lead_box.setChecked(True)
-        saved = settings.load()
-        check("仅导语被记住", saved.get("lead_only") is True, saved)
+        check("勾选被记住",
+              saved.get("contents") == ["lead", "sync", "live"], saved)
         remember.close()
     finally:
         settings.CONFIG = original_config

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QD
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from . import api, settings
+from . import api, manuscript, settings
 
 STATUS = (("已通过", 1), ("未审", 0), ("未通过", 2), ("全部", ""))
 
@@ -62,20 +62,18 @@ class ManuscriptDialog(QDialog):
         kinds_row = QHBoxLayout()
         kinds_row.addWidget(QLabel("导入内容"))
         saved = settings.load()
-        wanted = saved.get("kinds") or ["vo", "sync", "live"]
-        self.kind_boxes = []
-        for label, kind in (("正文", "vo"), ("同期声", "sync"), ("现场声", "live")):
-            box = QCheckBox(label, self)
-            box.setChecked(kind in wanted)
-            box.setToolTip("只导入勾选的类型；取消勾选后不生成对应的 cue")
+        wanted = saved.get("contents")
+        if wanted is None:
+            # 旧配置（kinds/lead_only）不做映射：默认全选，避免导语被意外排除
+            wanted = [str(spec.get("id")) for spec in manuscript.content_types()]
+        self.content_boxes = []
+        for spec in manuscript.content_types():
+            box = QCheckBox(str(spec.get("label") or spec.get("id")), self)
+            box.setChecked(str(spec.get("id")) in wanted)
+            box.setToolTip("只导入勾选的内容类型；取消勾选后不生成对应的 cue")
             box.toggled.connect(lambda *_: self._filters_changed())
             kinds_row.addWidget(box)
-            self.kind_boxes.append((kind, box))
-        self.lead_box = QCheckBox("仅导语", self)
-        self.lead_box.setChecked(bool(saved.get("lead_only", False)))
-        self.lead_box.setToolTip("只导入导语段（role=lead）；选中时不能增量更新")
-        self.lead_box.toggled.connect(lambda *_: self._filters_changed())
-        kinds_row.addWidget(self.lead_box)
+            self.content_boxes.append((str(spec.get("id")), box))
         kinds_row.addStretch(1)
         outer.addLayout(kinds_row)
         outer.addWidget(top, 2)
@@ -174,35 +172,33 @@ class ManuscriptDialog(QDialog):
         self.paragraph_texts = api.paragraph_map(paragraphs)
         same_doc = int(item.get("id") or 0) == int(self.doc_api.get("id") or -1)
         self._rebuild_cues()
-        if same_doc and not self.has_published and self.all_kinds_selected():
+        if same_doc and not self.has_published and self.all_contents_selected():
             self.mode_box.setCurrentIndex(2)
 
-    def selected_kinds(self) -> list:
-        return [kind for kind, box in self.kind_boxes if box.isChecked()]
+    def selected_contents(self) -> list:
+        return [kind for kind, box in self.content_boxes if box.isChecked()]
 
-    def lead_only(self) -> bool:
-        return self.lead_box.isChecked()
+    def all_content_ids(self) -> list:
+        return [kind for kind, _box in self.content_boxes]
 
-    def all_kinds_selected(self) -> bool:
-        return all(box.isChecked() for _kind, box in self.kind_boxes)
+    def all_contents_selected(self) -> bool:
+        return all(box.isChecked() for _kind, box in self.content_boxes)
 
     def _filters_changed(self) -> None:
-        settings.save({"kinds": self.selected_kinds(), "lead_only": self.lead_only()})
+        settings.save({"contents": self.selected_contents()})
         self._rebuild_cues()
 
     def _rebuild_cues(self) -> None:
         """按当前勾选的类型重建 cue（不重新请求正文）。"""
         paragraphs = self.content.get("paragraphs") or []
         title = self.content.get("title") or ""
-        kinds = self.selected_kinds()
-        self.cues = (api.to_cues(paragraphs, self.max_chars, title, kinds,
-                                 self.lead_only())
-                     if kinds else [])
+        contents = self.selected_contents()
+        self.cues = (api.to_cues(paragraphs, self.max_chars, title, contents)
+                     if contents else [])
         update_item = self.mode_box.model().item(2)
         same_doc = int(self.meta.get("id") or 0) == int(self.doc_api.get("id") or -1)
         if update_item is not None and not self.has_published:
-            update_item.setEnabled(same_doc and self.all_kinds_selected()
-                                   and not self.lead_only())
+            update_item.setEnabled(same_doc and self.all_contents_selected())
         self._update_preview()
 
     def _update_preview(self) -> None:
@@ -210,20 +206,26 @@ class ManuscriptDialog(QDialog):
         if not paragraphs:
             self.preview.setPlainText("")
             return
-        kinds = {"sync": 0, "scene": 0, "signature": 0}
+        kinds = {"signature": 0}
+        for spec in manuscript.content_types():
+            kinds[str(spec.get("id"))] = 0
         for paragraph in paragraphs:
-            kind = str(paragraph.get("kind") or "")
-            if str(paragraph.get("role") or "") == "signature":
+            role = str(paragraph.get("role") or "")
+            if role == "signature":
                 kinds["signature"] += 1
-            elif kind in kinds:
-                kinds[kind] += 1
-        chosen = "、".join(label for (kind, _box), label
-                          in zip(self.kind_boxes, ("正文", "同期声", "现场声"))
-                          if kind in self.selected_kinds()) or "无"
-        lines = ["段落 %d ｜ 生成 %d 句 ｜ 同期声 %d ｜ 现场声 %d ｜ 署名 %d（不导入）"
-                 % (len(paragraphs), len(self.cues), kinds["sync"], kinds["scene"],
-                    kinds["signature"]),
-                 "导入内容：%s%s" % (chosen, "（仅导语）" if self.lead_only() else ""), ""]
+                continue
+            spec = manuscript.content_type(role, str(paragraph.get("kind") or ""))
+            key = str(spec.get("id") or "vo")
+            kinds[key] = kinds.get(key, 0) + 1
+        summary = " ｜ ".join("%s %d" % (spec.get("label") or spec.get("id"),
+                                          kinds.get(str(spec.get("id")), 0))
+                               for spec in manuscript.content_types())
+        labels = [str(spec.get("label") or spec.get("id")) for spec in manuscript.content_types()
+                  if str(spec.get("id")) in self.selected_contents()]
+        chosen = "、".join(labels) or "无"
+        lines = ["段落 %d ｜ 生成 %d 句 ｜ %s ｜ 署名 %d（不导入）"
+                 % (len(paragraphs), len(self.cues), summary, kinds["signature"]),
+                 "导入内容：%s" % chosen, ""]
         if self.same_as_current:
             lines.insert(0, "这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。"
                          % (self.meta.get("ver") or "?"))
