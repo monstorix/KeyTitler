@@ -198,6 +198,22 @@ def to_cues(paragraphs, max_chars: int | None = None, title: str = "") -> list:
     return cues
 
 
+def paragraph_map(paragraphs) -> dict:
+    """段落 → {index: 原文}，用于增量比对。"""
+    return {str(piece.get("index")): str(piece.get("text") or "")
+            for piece in paragraphs or [] if piece.get("index") is not None}
+
+
+def diff_paragraphs(old: dict, new: dict) -> tuple:
+    """返回 (新增, 改动, 删除) 的 index 列表（都是字符串）。"""
+    old = old or {}
+    new = new or {}
+    added = [key for key in new if key not in old]
+    removed = [key for key in old if key not in new]
+    changed = [key for key in new if key in old and new[key] != old[key]]
+    return added, changed, removed
+
+
 def same_version(current: dict, meta: dict) -> bool:
     """同一篇且 etag/ver 未变（`current` 是 doc.api）。"""
     if not current or not meta:

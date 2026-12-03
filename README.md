@@ -54,7 +54,7 @@ cd timing && python3 -m titlefx_timing
 
 表格里打字、空格播放、**回车步进**（一句一键）打完轴，按一次「发布」：一段话生成**一个** Title 剪辑
 （每句是它的一个文本图层），时间点直接落在你打的那一帧上。依赖 PySide6 + numpy + FFmpeg。
-声音不从源文件来：点「取粗剪声音…」时，台子按时间线把音频段拼成一条临时音轨（不改工程）。
+声音不从源文件来：点「获取时间轴声音…」时，台子按时间线把音频段拼成一条临时音轨（不改工程）。
 详见 [`timing/README.md`](timing/README.md)，规格在 [`docs/timing-app-spec.md`](docs/timing-app-spec.md)。
 
 ## 装成桌面应用（给最终用户）
@@ -92,7 +92,7 @@ cd titlefx
 
 1. Kinoklip：打开粗剪工程，Preferences > System > **Local Control** 打开，窗口留着别关。
 2. 终端：`cd titlefx/timing && python3 -m titlefx_timing`。
-3. 点「**取粗剪声音…**」（不打开源文件：对白已经在粗剪里）→ 空格播放 → 每句边界按回车 → 「发布到 Kinoklip」。
+3. 点「**获取时间轴声音…**」（不打开源文件：对白已经在粗剪里）→ 空格播放 → 每句边界按回车 → 「发布到 Kinoklip」。
 
 过：工具栏「已连接 · Kinoklip 版本 · 工程 · fps」；状态栏报「N 段音频 / M 秒」；面板上方出现**静帧预览**；
 时间线出现「字幕块 1」，句句落在你打点的那一帧上（不用再拖）。

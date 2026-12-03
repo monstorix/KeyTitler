@@ -73,9 +73,12 @@ class ManuscriptDialog(QDialog):
         self.mode_box = QComboBox(self)
         self.mode_box.addItem("追加到末尾", "append")
         self.mode_box.addItem("替换现有稿件", "replace")
+        self.mode_box.addItem("增量更新（同一篇）", "update")
         if has_published:
             self.mode_box.setItemText(1, "替换现有稿件（需先取消发布）")
             self.mode_box.model().item(1).setEnabled(False)
+            self.mode_box.model().item(2).setEnabled(False)
+        self.mode_box.model().item(2).setEnabled(False)
         self.mode_box.setToolTip("替换会清空当前 cue 列表；已发布的文档不能直接替换")
         bottom.addWidget(self.mode_box)
         bottom.addStretch(1)
@@ -147,6 +150,13 @@ class ManuscriptDialog(QDialog):
             busy(False)
         paragraphs = self.content.get("paragraphs") or []
         self.same_as_current = api.same_version(self.doc_api, self.meta)
+        self.paragraph_texts = api.paragraph_map(paragraphs)
+        same_doc = int(item.get("id") or 0) == int(self.doc_api.get("id") or -1)
+        update_item = self.mode_box.model().item(2)
+        if update_item is not None and not self.has_published:
+            update_item.setEnabled(same_doc)
+        if same_doc and not self.has_published:
+            self.mode_box.setCurrentIndex(2)
         kinds = {"sync": 0, "scene": 0, "signature": 0}
         for paragraph in paragraphs:
             kind = str(paragraph.get("kind") or "")

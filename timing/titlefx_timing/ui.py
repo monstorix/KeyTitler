@@ -59,7 +59,7 @@ class Waveform(QWidget):
         self.playhead_s = 0.0
         self.cursor_s = 0.0
         self.document = None
-        self.message = "波形未载入：先「取粗剪声音…」或「打开文件…」"
+        self.message = "波形未载入：先「获取时间轴声音…」或「打开文件…」"
         self.starts: list = []      # 语音段起点（秒），在波形上画成细虚线
         self.setMinimumHeight(140)
         self.setMinimumWidth(200)
@@ -198,7 +198,7 @@ class MainWindow(QMainWindow):
         bar.setIconSize(QSize(16, 16))
         bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(bar)
-        self.act_timeline = QAction("取粗剪声音…", self)
+        self.act_timeline = QAction("获取时间轴声音…", self)
         self.act_timeline.setToolTip("从打开着的 Kinoklip 工程取时间线音频：对白/同期声已经在粗剪里剪好了")
         self.act_timeline.triggered.connect(self.take_timeline)
         self.act_media = QAction("打开文件…", self)
@@ -255,6 +255,9 @@ class MainWindow(QMainWindow):
         self.act_rebuild.triggered.connect(lambda: self.do_publish(True))
         self.act_reconnect = QAction("重新连接", self)
         self.act_reconnect.triggered.connect(lambda: self._connect(quiet=False))
+        self.act_fetch_doc = QAction("拉取稿件…", self)
+        self.act_fetch_doc.setToolTip("从稿件系统拉取已审稿件；同一篇可增量更新（保留已打的时间）")
+        self.act_fetch_doc.triggered.connect(self.fetch_manuscript)
         self.addAction(self.act_undo)
         self.addAction(self.act_redo)
         icons = {
@@ -274,10 +277,12 @@ class MainWindow(QMainWindow):
             self.act_tidy: ("edit-clear", "view-sort-ascending"),
             self.act_rebuild: ("view-refresh", "edit-redo"),
             self.act_reconnect: ("network-transmit-receive", "network-connect"),
+            self.act_fetch_doc: ("document-open", "cloud-download"),
         }
         for action, names in icons.items():
             action.setIcon(themed_icon(*names))
         bar.addAction(self.act_timeline)
+        bar.addAction(self.act_fetch_doc)
         bar.addSeparator()
         bar.addWidget(QLabel(" 模式 "))
         self.mode_box = QComboBox()
@@ -358,7 +363,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_timeline)
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
-        file_menu.addAction("从稿件系统拉取…", self.fetch_manuscript)
+        file_menu.addAction(self.act_fetch_doc)
         file_menu.addAction("对账当前稿件", lambda: self.check_manuscript(False))
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
@@ -596,7 +601,7 @@ class MainWindow(QMainWindow):
             split.setCollapsible(index, False)
         split.setSizes([238, 640, 400])
         self.setCentralWidget(split)
-        self.statusBar().showMessage("先「取粗剪声音」（需 Local Control）或「打开文件」；发布需要 Kinoklip", 8000)
+        self.statusBar().showMessage("先「获取时间轴声音」（需 Local Control）或「打开文件」；发布需要 Kinoklip", 8000)
 
     def _install_keys(self) -> None:
         QApplication.instance().installEventFilter(self)
@@ -676,7 +681,7 @@ class MainWindow(QMainWindow):
         self.wave.set_starts(checkup.speech_starts(samples, media.RATE) if len(samples) else [])
         self.wave.set_document(self.document)
         self.frame_count = 0
-        self.preview.set_message("预览取自时间线：先在 Kinoklip 打开粗剪并「取粗剪声音」")
+        self.preview.set_message("预览取自时间线：先在 Kinoklip 打开粗剪并「获取时间轴声音」")
         self.statusBar().showMessage("媒体：%s（%.1f 秒）" % (os.path.basename(path), duration))
 
     # ------------------------------------------------------------------ 粗剪
@@ -778,7 +783,7 @@ class MainWindow(QMainWindow):
             self.preview.set_message("预览需要连接 Kinoklip（Local Control）")
             return
         if self.document.source != "timeline" or self.frame_count <= 0:
-            self.preview.set_message("预览取自时间线：先「取粗剪声音」")
+            self.preview.set_message("预览取自时间线：先「获取时间轴声音」")
             return
         frame = max(0, min(self._now_frames(), self.frame_count - 1))
         self.previewer.request(self.kino, frame, 640)
@@ -1125,6 +1130,15 @@ class MainWindow(QMainWindow):
                                   dict(self.document.api))
         if dialog.exec() != QDialog.Accepted:
             return
+        if dialog.mode == "update":
+            if int(dialog.meta.get("id") or 0) != int(self.document.api.get("id") or 0):
+                self.statusBar().showMessage("增量更新只能用于当前文档的同一篇稿件")
+                return
+            if published:
+                self.statusBar().showMessage("文档已发布：增量更新前请先取消发布")
+                return
+            self._apply_incremental(dialog)
+            return
         if dialog.same_as_current and dialog.mode == "append":
             self.statusBar().showMessage(
                 "这篇与当前文档一致（ver %s），未重复导入；需要重导请选“替换”"
@@ -1146,6 +1160,7 @@ class MainWindow(QMainWindow):
         meta = dict(dialog.meta)
         meta["fetched_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         meta["index_map"] = index_map
+        meta["paragraphs"] = dict(dialog.paragraph_texts)
         self.document.api = meta
         self.dirty = True
         self._refresh_all()
@@ -1156,6 +1171,52 @@ class MainWindow(QMainWindow):
             "稿件 #%s（ver %s）：正文 %d · 同期声 %d · 现场声 %d"
             % (meta.get("id") or "?", meta.get("ver") or "?",
                counts["vo"], counts["sync"], counts["live"]))
+
+    def _apply_incremental(self, dialog) -> None:
+        """同篇增量：按段落 index 重建 cue，未变/同长度段落保留已打时间。"""
+        from . import api as api_mod
+
+        meta = dict(self.document.api or {})
+        old_paragraphs = meta.get("paragraphs") or {}
+        new_paragraphs = dict(dialog.paragraph_texts or {})
+        added, changed, removed = api_mod.diff_paragraphs(old_paragraphs, new_paragraphs)
+        if not (added or changed or removed):
+            self.statusBar().showMessage("稿件内容没有变化（ver %s）"
+                                         % (dialog.meta.get("ver") or "?"))
+            return
+        old_map = meta.get("index_map") or {}
+        old_cues = list(self.document.cues)
+        new_by_index: dict = {}
+        for cue in dialog.cues:
+            new_by_index.setdefault(str(cue.get("index") or ""), []).append(cue)
+        self._snapshot()
+        rebuilt, new_map = [], {}
+        for index in sorted(new_paragraphs,
+                            key=lambda value: (int(value) if str(value).isdigit() else 0,
+                                               value)):
+            olds = [old_cues[position] for position in old_map.get(index, [])
+                    if 0 <= position < len(old_cues)]
+            for position, cue in enumerate(new_by_index.get(index, [])):
+                base = olds[position] if position < len(olds) else None
+                rebuilt.append(docmod.Cue(text=cue["text"],
+                                          style=base.style if base else "",
+                                          motion=base.motion if base else "fade",
+                                          kind=cue["kind"],
+                                          speaker=cue.get("speaker") or "",
+                                          start=base.start if base else 0,
+                                          end=base.end if base else 0))
+                new_map.setdefault(index, []).append(len(rebuilt) - 1)
+        self.document.cues = rebuilt
+        meta.update(dialog.meta)
+        meta["paragraphs"] = new_paragraphs
+        meta["index_map"] = new_map
+        meta["fetched_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.document.api = meta
+        self.dirty = True
+        self._refresh_all()
+        self.statusBar().showMessage(
+            "增量更新：新增 %d 段 · 改动 %d 段 · 删除 %d 段（已打的时间保留）"
+            % (len(added), len(changed), len(removed)))
 
     def check_manuscript(self, quiet: bool = False) -> None:
         """与稿件系统对账：同一篇的 ver/etag 是否变了（软删除不更新 modtime）。"""
@@ -1811,7 +1872,7 @@ class MainWindow(QMainWindow):
         samples = self.wave.samples
         if samples is None or len(samples) == 0:
             QMessageBox.information(self, "对帧体检",
-                                    "先「取粗剪声音」：体检用的是拼出来的那条音轨。")
+                                    "先「获取时间轴声音」：体检用的是拼出来的那条音轨。")
             return
         cues = [cue for cue in self.document.cues if cue.duration() > 0 and cue.text.strip()]
         if not cues:
@@ -1835,7 +1896,7 @@ class MainWindow(QMainWindow):
         """把入点吸到语音段起点（结尾跟着平移，时长不变）。"""
         samples = self.wave.samples
         if samples is None or len(samples) == 0:
-            QMessageBox.information(self, "吸附", "先「取粗剪声音」：吸附靠拼出来的那条音轨。")
+            QMessageBox.information(self, "吸附", "先「获取时间轴声音」：吸附靠拼出来的那条音轨。")
             return
         if all_cues:
             targets = [cue for cue in self.document.cues if cue.duration() > 0]

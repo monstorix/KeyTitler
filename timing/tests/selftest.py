@@ -1351,6 +1351,12 @@ def test_main_menu():
           window.act_current_template.text().startswith("当前模板："),
           window.act_current_template.text())
     check("工具栏有模板库入口", window.style_library.toolTip().startswith("模板库"))
+    check("工具栏有拉取稿件入口",
+          window.act_fetch_doc.text().startswith("拉取稿件"),
+          window.act_fetch_doc.text())
+    check("声音入口已标准化",
+          window.act_timeline.text().startswith("获取时间轴声音"),
+          window.act_timeline.text())
     check("菜单有语言入口",
           {"zh-Hans", "en"} <= set(window._language_actions), list(window._language_actions))
     window.set_language("en")
@@ -2085,6 +2091,12 @@ def test_api():
               not api_mod.same_version({"id": 1, "ver": 2}, {"id": 1, "ver": 3}))
         check("不同稿件不算最新",
               not api_mod.same_version({"id": 1, "ver": 2}, {"id": 2, "ver": 2}))
+        check("段落 diff",
+              api_mod.diff_paragraphs({"1": "a", "2": "b"},
+                                      {"1": "a", "2": "c", "3": "d"})
+              == (["3"], ["2"], []),
+              api_mod.diff_paragraphs({"1": "a", "2": "b"},
+                                      {"1": "a", "2": "c", "3": "d"}))
 
         def failing(url, headers, timeout):
             return 401, json.dumps({"ok": False, "error": {"code": "unauthorized",
@@ -2167,6 +2179,8 @@ def test_manuscript_dialog():
     locked = ManuscriptDialog(None, FakeClient(), None, 12, True, True)
     check("已发布时禁用替换",
           not locked.mode_box.model().item(1).isEnabled(), "replace")
+    check("已发布时禁用增量",
+          not locked.mode_box.model().item(2).isEnabled(), "update")
     locked.close()
 
     same = ManuscriptDialog(None, FakeClient(), None, 12, True, False,
@@ -2174,7 +2188,58 @@ def test_manuscript_dialog():
     check("同一版本标记已是最新", same.same_as_current, same.meta)
     check("列表标注已是最新", "已是最新" in same._top.item(0, 3).text(),
           same._top.item(0, 3).text())
+    check("同篇默认选增量更新",
+          same.mode_box.currentData() == "update", same.mode_box.currentData())
     same.close()
+    application.processEvents()
+
+
+def test_incremental_update():
+    print("增量更新")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    import types
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document.cues = [
+        docmod.Cue(start=10, end=15, text="A1"),
+        docmod.Cue(start=16, end=25, text="A2"),
+        docmod.Cue(start=30, end=40, text="B"),
+    ]
+    window.document.api = {
+        "id": 7, "ver": 3, "etag": "e1",
+        "paragraphs": {"1": "A", "2": "B"},
+        "index_map": {"1": [0, 1], "2": [2]},
+    }
+    fake = types.SimpleNamespace(
+        paragraph_texts={"1": "A", "2": "B 改", "3": "C"},
+        cues=[{"index": 1, "kind": "vo", "speaker": "", "text": "A1"},
+              {"index": 1, "kind": "vo", "speaker": "", "text": "A2"},
+              {"index": 2, "kind": "vo", "speaker": "", "text": "B 改"},
+              {"index": 3, "kind": "vo", "speaker": "", "text": "C"}],
+        meta={"id": 7, "ver": 4, "etag": "e2"})
+    window._apply_incremental(fake)
+    cues = window.document.cues
+    check("段落变化后 cue 数跟着变", len(cues) == 4, len(cues))
+    check("未变段落保留时间",
+          cues[0].start == 10 and cues[1].start == 16 and cues[1].end == 25,
+          [(cue.start, cue.end) for cue in cues])
+    check("改动但长度相同保留时间", cues[2].start == 30 and cues[2].end == 40,
+          (cues[2].start, cues[2].end))
+    check("新增段落时间为 0", cues[3].start == 0 and cues[3].end == 0,
+          (cues[3].start, cues[3].end))
+    check("段落映射重建",
+          window.document.api.get("index_map") == {"1": [0, 1], "2": [2], "3": [3]},
+          window.document.api.get("index_map"))
+    check("元数据升版", window.document.api.get("ver") == 4, window.document.api)
+    window.dirty = False
+    window.close()
     application.processEvents()
 
 
@@ -2286,6 +2351,7 @@ def main():
     test_template_library()
     test_api()
     test_manuscript_dialog()
+    test_incremental_update()
     test_style_override()
     test_template()
     test_animation()
