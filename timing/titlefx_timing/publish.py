@@ -21,6 +21,15 @@ from . import segmentation
 from .kino import Kino, KinoError
 
 
+def added_clip_id(result: dict) -> int:
+    """clip.add 返回 {"clips": [...]}，generator.add/title.add 返回 {"clip": {...}}。"""
+    clip = result.get("clip") or {}
+    if not clip:
+        clips = result.get("clips") or []
+        clip = clips[0] if clips else {}
+    return int(clip.get("id") or 0)
+
+
 @dataclass
 class Report:
     mode: str = ""
@@ -335,7 +344,7 @@ class _Session:
         except KinoError as error:
             self.report.notes.append("动画底板：%s" % error.message)
             return 0
-        return int((result.get("clip") or {}).get("id") or 0)
+        return added_clip_id(result)
 
     def clip_media(self, clip: dict) -> str:
         """剪辑自己的底板素材（每个输出各自设计，没有全局默认）。"""
@@ -366,11 +375,15 @@ class _Session:
         return {}
 
     def find_composition(self, value: str) -> dict | None:
-        """按 id 或名称找媒体池里的 composition（每轮发布只查一次）。"""
+        """按 id 或名称找媒体池里的合成（每轮发布只查一次）。
+
+        Kinoklip 的媒体池 kind 是 file/timeline/compound/fusion/...；
+        旧文档写的 "composition" 从来不是真实 kind，这里两种都认。
+        """
         if self._media_pool is None:
             self._media_pool = list(self.call("media.list").get("media") or [])
         for item in self._media_pool:
-            if str(item.get("kind")) != "composition":
+            if str(item.get("kind")) not in ("composition", "compound", "timeline", "fusion"):
                 continue
             if value in (str(item.get("id") or ""), str(item.get("name") or "")):
                 return item
@@ -398,7 +411,7 @@ class _Session:
             except KinoError as error:
                 self.report.notes.append("节点合成底板：%s" % error.message)
                 return 0
-            return int((result.get("clip") or {}).get("id") or 0)
+            return added_clip_id(result)
         if plate.get("kind") != "generator":
             return self.place_media(plate.get("path") or "", track, start, duration)
         try:

@@ -151,7 +151,7 @@ class FakeKino:
                 {"id": self.clip_id, "start": start, "duration": duration,
                  "mediaId": arguments.get("media")})
             self.media_clips.append((track, start, duration, arguments.get("media")))
-            return {"clip": {"id": self.clip_id}}
+            return {"clips": [{"id": self.clip_id}]}
         if command == "clip.move":
             clip_id = int(arguments.get("clip") or 0)
             track = arguments.get("track")
@@ -1120,6 +1120,22 @@ def test_track_selection():
         check("字幕显式底板轨", [item[0] for item in kino.media_clips] == ["V2"],
               kino.media_clips)
         check("字幕显式底板不腾轨", not kino.named("track.add"), kino.named("track.add"))
+
+        # Kinoklip 媒体池的真实 kind 是 compound/timeline/fusion，不是 composition。
+        compound = [{"id": "c2", "name": "LowerThird", "kind": "compound",
+                     "durationUs": 85 * 40000}]
+        plate_style["animation"] = "fade"
+        docmod.load_style = lambda style_id: plate_style
+        kino = FakeKino(tracks=("V1", "V2", "V3"), media=compound)
+        compound_doc = make_doc("block", 2)
+        publish.publish(kino, compound_doc, "block")
+        check("合成 kind=compound 也能找到",
+              [item[0] for item in kino.media_clips] == ["V2"], kino.media_clips)
+        check("读回 clip.add 的 clips[0] id",
+              publish.added_clip_id({"clips": [{"id": 42}]}) == 42
+              and publish.added_clip_id({"clip": {"id": 7}}) == 7,
+              (publish.added_clip_id({"clips": [{"id": 42}]}),
+               publish.added_clip_id({"clip": {"id": 7}})))
     finally:
         docmod.load_style = original_style
         docmod.nameplate_spec = original_np
