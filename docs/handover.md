@@ -1,0 +1,246 @@
+# 项目交接与记忆（2026-12-03）
+
+> 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
+> 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **459** 项，全绿）。
+
+## 1. 项目是什么
+
+两个东西，一个仓库：
+
+1. **TitleFX 插件**（`dev.kinoklip.titlefx/`）：给 Kinoklip 用的字幕特效插件（4 个 GLSL：
+   扫显、外发光、渐变填充、故障），带 10 个预设；**不改 Kinoklip 源码**。
+2. **打轴台**（`timing/`）：独立 PySide6 工具。读粗剪时间轴的音频、对齐稿件、打轴，
+   再通过 Local Control 把字幕"发布"成 Kinoklip 的时间线剪辑。
+
+**北极星**：编辑在打轴台里把"文字—时间—样式"一次做完，发布后不再回 Kinoklip 拖位置。
+详细目标/边界见 `docs/goal-and-scope.md`。
+
+## 2. 目录地图（接手先看这些）
+
+```
+dev.kinoklip.titlefx/        插件：effects/*.glsl、presets/*.json、plugin.json
+timing/
+  titlefx_timing/
+    ui.py            主窗口（菜单/工具栏/cue 表/波形/预览/稿件拉取入口）
+    doc.py           Document/Cue 数据模型、JSON、样式/字段/语言加载
+    publish.py       发布器：块/逐条、自愈、关键帧、底板、特效、语言应用
+    template.py      模板 v2：elements/clips、resolve、override、clip_elements
+    styledlg.py      模板编辑器（属性 + 画布 + 程序化底板/特效表单）
+    canvas.py        画布（选中/拖动/缩放/对齐/工具/撤销）
+    templatelib.py   模板库（缩略图、套用/另存/重命名/删除/导入导出）
+    api.py           稿件系统客户端 + 段落→cue 映射 + 版本对等
+    manuscriptdlg.py 「从稿件系统拉取」对话框
+    settings.py      本机 UI 偏好（~/.config/titlefx/ui.json）
+    rules.py         规则加载（按语言一份 JSON，三级合并）
+    segmentation.py  断句（DP、行首禁则、words 模式）
+    manuscript.py    稿件解析（标签/职务词/说话人/内容类型）
+    checkup.py 对帧体检、media.py 媒体、timeline.py 粗剪、audio.py 播放、kino.py 命令层
+  data/
+    languages/zh-Hans.json, en.json   断句 + 稿件 + 内容类型规则
+    fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
+    nameplate.json                    人名条默认模板（v2 + clips）
+    animations/*.json                 fade / slide_up / pop / slide_x
+  tests/selftest.py                   459 项无界面自检（FakeKino）
+  docs/                               所有研判与规范（见第 11 节）
+docs/ 与 README.md                    仓库根文档
+```
+
+## 3. Kinoklip 命令层契约（最容易踩的地方）
+
+- 连接：Local Control 的 JSON 行协议；握手 `session.info`；只读 `project.info/track.list/
+  clip.list/media.list`；写 `title.* / clip.* / effect.* / keyframe.* / track.add /
+  marker.* / generator.add / transition.* / project.save`。
+- **参数名陷阱**
+  - `title.layer_move` 用 **`by`**（正数上移；已在最顶会报 `out_of_range`，先 `layer_list` 再移）；
+  - `clip.trim` 用 **`delta`**；
+  - `keyframe.set` 的 `at` 是**时间线帧**（内部换算成剪辑内帧）；范围 `[start, start+duration-1]`，
+    在 `end` 帧打键会报 `the time must be inside clip N`；
+  - `generator.add generator=<id>`（不是 `type`）；`effect.add` 返回 `{"effect": {...}}`，
+    实例 id 用于 `effect.set/keyframe.set effect=`；
+  - `clip.add media= track= at= source-in= source-out=`；composition 的媒体 id 也能放。
+- **轨道**：字幕 `tracks()` 取最上面；人名条/固定文本用 `track_above(k)`；底板必须在下一条，
+  首次自动腾轨（`migrate_for_plate`，把字幕整体上移并记住 `doc.plate_track`）。
+- 特效/节点能力边界见 `docs/kk-effects.md`（上游 dev `cd73050` 复核：仍无 `comp.*`）。
+
+## 4. 发布流程（`publish.py`）
+
+1. `docmod.apply_language(doc.language)` 重绑断句/稿件规则；
+2. 解析首个样式模板 → `clip_spec = clip_by_role("subtitle")`；**`copies` 是唯一真源**
+   （`per_block` 块模式 / `per_cue` 逐条；顶部"模式"只是写 override 的快捷方式）；
+3. 清 `doc.plate_clips`；若字幕剪辑有底板且未分轨 → 先腾轨；
+4. 块模式：按 `block_max` 分组 → `plan`（patch / refresh / rebuild）→ 建/改；
+   逐条模式：一 cue 一剪辑，增量 patch；
+5. 人名条（同期声/现场声合并）、固定文本、底板（媒体/生成器/节点合成）依次补；
+6. 自愈：`validate_published()` 用 `clip.list` 校对，宿主里被删的剪辑退回未发布；
+   `block_layer_state()` 判断基础层/副本是否还在；
+7. 报告：steps/added/updated/skipped/blocks/nameplates/statics/plates/errors/notes。
+
+**不变量**：
+- 画布上底板必须画在文字下面，与发布 `ensure_plate_bottom` 保持一致；
+- 一个块共享一条剪辑，块内句子是文本图层 + 透明度关键帧；基础层隐藏；
+- 剪辑至少保留一个文本图层（发布靠它绑字幕）；
+- 已发布文档禁止"替换导入/增量更新"（避免孤儿剪辑），提示先取消发布。
+
+## 5. 模板 v2 与编辑器
+
+数据（`template.py`）：
+
+```json
+{
+  "layout": {"x": 0.5, "y": 0.11},
+  "elements": [
+    {"id":"sub","kind":"text","role":"subtitle","to":"group","size":52,"bind":"cue.text"},
+    {"id":"plate","kind":"shape","role":"plate","to":"sub","shape":"rounded","w":1500,"h":150}
+  ],
+  "clips": [
+    {"id":"subtitle","name":"字幕","role":"subtitle","elements":["sub","plate"],
+     "bind":"cue.text","copies":"per_block","track":"auto",
+     "media":"", "composition":"", "generator":{},
+     "effects":[{"type":"plugin:dev.kinoklip.titlefx/glow","set":["radius=20"],
+                 "keys":[{"param":"radius","at":0,"value":"8"}]}]}
+  ],
+  "animation": "fade", "effects": []
+}
+```
+
+- 元素定位：`to: frame | group | <元素 id>` + `dx/dy`；`resolve()` 算绝对坐标；
+- **元素级 bind > 剪辑 bind**；支持 `cue.text / cue.speaker / cue.speaker.name /
+  cue.speaker.title / fixed:…`；人名条不再强制换行；
+- 覆盖：`doc.style_override` 稀疏 `{layout,elements{id:{}},animation,clips{id:{}}}`，
+  结构改动写全量 `{"template":…}`；`doc.nameplate_override` 同构；
+- 对话框：**两栏（属性 | 画布）**，输出剪辑用下拉切换；左栏列表已撤掉（由画布+模板库承担）；
+- 画布（`canvas.py`）：选中/拖动写 `dx/dy`、方向键、吸附（0.5/其它元素中心，±0.4%）、
+  形状 8 控制点缩放、双击改字、对齐菜单（左中右/上中下/画面居中）、参考线、Ctrl+Z/Y；
+  抓取半径 7px、控制点顺序对齐 Kinoklip `TransformGesture`；
+- 属性栏：剪辑行两列 + 「选择底板素材…」「节点合成」下拉 + 可折叠
+  「组位置 / 动效 / 选中元素属性」+ **程序化底板**（类型/颜色/角度/长度/半径/关键帧表）+
+  **特效表**（id / `k=v;…` / `param@帧=值;…`）；图层列表钉在底部；
+- 图标：`QIcon.fromTheme` → `QStyle` 标准图标兜底（不另造资源）；按钮尽量纯图标 + tooltip。
+
+## 6. 动画底板（三种来源，优先级 generator > composition > media）
+
+- `media`：带 Alpha 的 MOV/PNG 序列，`media.import` 后按块/组/整段 `clip.add`；
+- `generator`：`solid_color / linear_gradient / radial_gradient / four_color_gradient /
+  composition_clip`，参数可打关键帧（`clip.generator.keys`）；
+- `composition`：填媒体池里合成 id 或名称（kind=composition），按块 `clip.add`；
+- 字幕底板：腾轨后放字幕下一条；人名条/固定文本：底板在下、文字在上的一对新轨；
+- 素材比块短会截断并 note；关掉后下次发布清 `doc.plate_clips`。
+
+## 7. 规则外置（`docs/rules.md`）
+
+`data/languages/<lang>.json`：`segmentation`（句末/分句、禁则、连词、标点、no_line_start、
+`mode: chars|words`）+ `manuscript`（tags、titles、not_speakers、speaker 长度、tag 括号、
+colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/languages/<lang>.json`（递归合并）。
+
+- 行首禁则是**软禁则**（代价 40，比硬切更差、比不可断轻）；
+- 内容类型：**role 优先、kind 次之**；`cue` 决定上屏归类（导语/正文都是 vo）。
+  新增标签只改 JSON，导入勾选、预览计数、过滤、增量守卫全部跟随；
+- `doc.language` 随文档保存；「字幕 → 语言」切换；发布前再次 apply。
+
+## 8. 稿件系统（`docs/manuscript-api.md`）
+
+- 客户端 `api.Client`：`docs(date, status) / content(id) / meta(id)`；自动翻页；
+  错误映射 401/403/404，5xx 重试一次；token 打码；
+- token 读取顺序：`TITLEFX_API_TOKEN` → 仓库根 `.env`/`dotenv`（`KEY=值` 或**只放一行 token**）
+  → `~/.config/titlefx/api.json`；**`.env`/`dotenv` 均被 .gitignore**；测试库当前
+  `127.0.0.1:8402/api`（换库就改 dotenv）；
+- 段落映射：跳过 `role=signature`、纯标签行、与标题重复行；剥段首标签（marker 或 `【…】`）；
+  `kind/role → content_types`；再走本地断句/说话人拆分；
+- 对话框：日期+状态列表、懒加载正文、按内容类型勾选（导语/正文/同期声/现场声，来自规则）、
+  追加/替换/增量；「✓已是最新」标记；过滤或仅部分类型时禁用增量；
+- 增量：按段落 `index` 重建 cue；未变段落与"改动但句数相同"的段落**保留已打时间**，
+  新增段落时间 0，删除段落消失；`doc.api = {id,ver,etag,fetched_at,index_map,paragraphs}`；
+- 对账：`文件 → 对账当前稿件`；打开带 `doc.api` 的文档会静默比对 ver/etag。
+
+## 9. 本机配置与数据
+
+- `~/.config/titlefx/ui.json`：导入内容勾选（`contents`）等界面偏好，合并写、0600；
+- `~/.config/titlefx/api.json`：可选的 token（不推荐，优先环境变量/dotenv）；
+- `~/.local/share/titlefx/`：`templates/`（用户模板）、`languages/`（规则覆盖）、`data/`；
+- 文档文件：`<工程名>.titlefx.json`，与 Kinoklip 工程并列。
+
+## 10. 构建、测试、发布
+
+```bash
+cd timing
+rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
+python3 -B tests/selftest.py           # 459 项，全绿才提交
+cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
+```
+
+- **离屏测试**：`QT_QPA_PLATFORM=offscreen`；FakeKino 记录命令、剪辑、图层、marker、特效、生成器；
+- **坑**：旧字节码会导致假通过/假失败 → 每次先删 `__pycache__` 并 `sleep 1`；
+  沙箱里偶尔 `bwrap` 失败（写 `~/.ssh`）→ 用 `required_permissions=all`；
+- 提交：`git add -A`（**不要**提交 `dotenv`/`.env`/`dist`）；仓库是 SHA-256，旧 git 会报
+  "接收端不支持这个哈希算法"。
+
+## 11. 文档索引
+
+| 文件 | 内容 |
+|---|---|
+| `docs/goal-and-scope.md` | 目标、北极星、三个不变量、围栏 |
+| `docs/element-model.md` | 元素数组 + 相对定位的由来与三步计划 |
+| `docs/template-editor-ux.md` | 双栏编辑器的 A/B/C/D 分期与验收 |
+| `docs/visual-editor.md` | 画布 V1–V3、属性窗格、模板库 |
+| `docs/plate-media.md` | 动画底板：命令、约束、P1 |
+| `docs/kk-effects.md` | 剪辑特效链/OFX/DCTL/节点合成能力与边界（含上游复核） |
+| `docs/animated-elements.md` | 入场/人名条/每句底板的研判 |
+| `docs/rules.md` | 语言规则、content_types、用户覆盖 |
+| `docs/manuscript-api.md` | 稿件 API 对接、映射、增量与对账 |
+| `docs/compositing-page.md`、`docs/effects-library-status.md` | 宿主合成页/特效库现状（参考） |
+
+## 12. 关键工程决策（为什么这么做）
+
+1. **不推上游，最大化本地**：上游迭代快且无法等待；命令层与上游 dev 一致，节点图无 `comp.*`，
+   所以走"生成器 + 剪辑特效 + 关键帧 + 放置 composition"。
+2. **模板是数据，不是代码**：v2 的 elements/clips/字段表/语言规则全部 JSON；
+   旧模板无包袱，直接换新模型。
+3. **剪辑是一等公民**：copies/bind/media/generator/composition/effects 都在 clip 上；
+   块内共享一条剪辑，逐条模式一 cue 一条。
+4. **UI 只留高频**：菜单栏分类，工具栏三组（进→文档属性→出）；状态栏连接徽标可点重连；
+   不给独立对话框加版本号。
+5. **危险操作加护栏**：已发布禁替换/增量；删除最后一个文本层被拦；关键帧不越界；
+   替换/删除都会先删上一轮生成的剪辑。
+6. **画布与发布同源**：同一份 `resolve()`/绘制函数，底板压底必须两边一致。
+7. **图标不造资源**：主题优先、标准图标兜底。
+8. **token 不进日志/仓库**：只读环境或本地文件，错误信息打码。
+
+## 13. 踩坑清单（按出现过的问题）
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 窗口最大化后内容挤在下方 1/3 | `QSplitter.maximumHeight` 被预览最小高度限制，布局垂直居中 | 删掉 QSplitter，改 QHBoxLayout/QGridLayout + 行拉伸；`resizeEvent` 里 `layout().activate()` |
+| 切"人名条"右栏不动 | 栈里放的是容器 QWidget，切的是内部 ClipPage（`not contained in stack`） | 记录 `np_container`，`setCurrentWidget` 用容器 |
+| 画布新建形状不进图层列表 | `ClipPage.add_element_dict` 误调宿主对话框的 `_warn_clip`，异常吞掉 `_rebuild` | 改调页面自己的 `_warn` |
+| 画布底板盖住文字 | 画布按数组顺序画，发布却把底板压底 | 绘制与命中都按 `role=plate` 先画；反转命中顺序 |
+| 发布报 `The time must be inside clip` | 在 `end` 帧打关键帧 | 全部改 `end-1`，并加守护测试 |
+| `title.layer_move` 报未知参数 delta | 参数名是 `by`，且已到底会 `out_of_range` | 改 `by`，先 `layer_list` 判断 |
+| 删除宿主剪辑后重发 no clip | 没有对账/自愈 | `validate_published` 校对；基础层删了整块重建、副本删了就地刷新 |
+| 改样式不生效 | cue 创建时写死 style | `Document.insert` 不回填；导入/粘贴传 `""`；切样式把旧 cue 清回 `""` |
+| 模式切换不生效 | 没有整批重建 | `_representation_mismatch` + `reset_representation(force)` |
+| 测试假通过/假失败 | `__pycache__` 旧字节码 | 每次删缓存 + `sleep 1` |
+| 中文断句句首出现"的/地/和" | 没有行首禁则 | `no_line_start` 软禁则（40 代价） |
+| 稿件正文里出现"【新媒用稿】/标题行" | API 只去了部分标题，标签行是独立段落 | 纯标签行跳过、剥段首 `【…】`、与（剥过标签的）标题比对跳过 |
+| 导语在类型列显示为"正文" | 只有 kind，没有 content | `Cue.content` + 表格/下拉/过滤同源 |
+
+## 14. 待办 / Backlog
+
+- **D：串联单入口**（`GET /v1/rundowns/{id}`；v1.2 无列表端点、当前无数据，暂缓）。
+- 轨道选择（`clip.track`）与"共享一条底板轨"的合并策略。
+- 非字幕剪辑的 `copies: per_cue`（多条第三条轨）。
+- 画布多选、旋转柄、更多吸附目标。
+- "仅导语 0 句"的显式提示；过滤状态在列表版本列标注。
+- 英文缩写（Mr.）断句、词级行首禁则。
+- OFX/DCTL 路径可移植（绝对路径 → 工程相对）。
+- 每个块一份 composition 会重复建节点图，考虑共享方案。
+
+## 15. 接手第一步
+
+1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
+2. `cd timing && python3 -B tests/selftest.py` 确认 459 全绿；
+3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
+4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
+5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；
+6. 改规则只动 `data/languages/*.json`，不要往代码里写词表；
+7. 提交前：删缓存跑自检 → `pack.py` → 确认 `dotenv`/`.env`/`dist` 没进暂存区。

@@ -1,7 +1,10 @@
 # Title FX — 给 Kinoklip 用的特效字幕插件（独立工作目录）
 
-仓库：<https://github.com/monstorix/KeyTitler>（初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；
+��库：<https://github.com/monstorix/KeyTitler>（初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；
 老的 SHA-1 工具链需 git ≥ 2.42）。
+
+**接手先读 [`docs/handover.md`](docs/handover.md)**：架构、命令契约、发布流程、关键决策、
+踩坑清单、待办与"接手第一步"。
 
 **目标与边界以 [`docs/goal-and-scope.md`](docs/goal-and-scope.md) 为准**（一句话目标、北极星指标、三个不变量、
 从 LibreTitle 拆掉的围栏）。下面只是操作手册。
@@ -30,6 +33,7 @@ titlefx/
     visual-editor.md                可视化模板编辑（画布拖柄/工具/吸附）与模板库：研判与分期
     rules.md                        规则模块：按语言一份配置（断句/禁则/标签/职务词）与用户覆盖
     manuscript-api.md               稿件系统 API 对接研判：接口、映射、客户端与同步策略
+    handover.md                     交接：架构、契约、决策、踩坑、待办（接手先读）
     kk-effects.md                   借 Kinoklip 特效：剪辑特效链/OFX/DCTL/节点合成的能力与边界
   dist/
     dev.kinoklip.titlefx.kkplugin   插件包（就是 zip），拖到 Kinoklip 窗口即可安装
