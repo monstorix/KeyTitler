@@ -27,7 +27,7 @@ def call_markers():
     return fx.call("marker.list").get("markers", [])
 
 
-def load_text_lines(cfg):
+def load_text_lines(cfg, fps=25.0):
     path = (cfg.get("text") or "").strip()
     if not path:
         raise fx.Abort("打轴需要字幕文本：把路径写进 titlefx.config.json 的 text")
@@ -40,7 +40,7 @@ def load_text_lines(cfg):
     fmt = cfg.get("text_format") or "auto"
     if fmt in ("auto", "lines"):
         fmt = "pairs" if cfg.get("text_pairs") else "lines"
-    rows = fx.parse_cue_text(text, fmt, 25.0)
+    rows = fx.parse_cue_text(text, fmt, fps)
     bodies = [body for _a, _b, body in rows]
     fx.log("字幕文本：%s（%d 句）" % (path, len(bodies)))
     return bodies
@@ -78,7 +78,7 @@ def pair_markers(frames, count, mode, fps, bodies):
 def main():
     cfg = fx.load_config()
     fps, _width, _height, _info = fx.project_fps()
-    bodies = load_text_lines(cfg)
+    bodies = load_text_lines(cfg, fps)
     frames = marker_frames()
     if not frames:
         raise fx.Abort("时间轴上没有标记。播放时按 M 打入点、再按 M 打出点。")

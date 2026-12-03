@@ -19,7 +19,11 @@ import re
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_FILE = os.path.join(PLUGIN_DIR, "titlefx.config.json")
-STATE_FILE = os.path.join(PLUGIN_DIR, "titlefx.state.json")
+# 状态写在用户数据目录：插件目录在升级/重装时会被整目录替换，状态放里面会丢。
+LEGACY_STATE_FILE = os.path.join(PLUGIN_DIR, "titlefx.state.json")
+STATE_FILE = os.environ.get("TITLEFX_STATE") or os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+    "titlefx", "plugin-state.json")
 
 DEFAULT_CONFIG = {
     "source": "media",          # media | text | tracks
@@ -114,9 +118,13 @@ def save_config_patch(patch):
 
 
 def load_state():
-    if not os.path.isfile(STATE_FILE):
+    path = STATE_FILE
+    if not os.path.isfile(path):
+        # 老版本把状态写在插件目录里：能读到就继续用，下次保存自然迁到用户目录。
+        path = LEGACY_STATE_FILE
+    if not os.path.isfile(path):
         return {"version": 1, "cues": []}
-    with open(STATE_FILE, "r", encoding="utf-8") as fh:
+    with open(path, "r", encoding="utf-8") as fh:
         state = json.load(fh)
     state.setdefault("version", 1)
     state.setdefault("cues", [])
@@ -124,6 +132,9 @@ def load_state():
 
 
 def save_state(state):
+    folder = os.path.dirname(STATE_FILE)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
     with open(STATE_FILE, "w", encoding="utf-8") as fh:
         json.dump(state, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
@@ -202,8 +213,11 @@ def clean_markup(text):
     return html.unescape(text).strip()
 
 
-def parse_subtitle_file(path):
-    """SRT 或 WebVTT → [(startSec, endSec, text)]，按文件顺序。"""
+def parse_subtitle_file(path, fps=25.0):
+    """SRT 或 WebVTT → [(startSec, endSec, text)]，按文件顺序。
+
+    fps 只影响带帧号的 `HH:MM:SS:FF` 写法；工程是多少帧就传多少，别写死 25。
+    """
     with open(path, "rb") as fh:
         raw = decode_bytes(fh.read())
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
@@ -227,7 +241,7 @@ def parse_subtitle_file(path):
         body = clean_markup(body)
         if not body:
             continue
-        cues.append((stamp_to_seconds(first, 25.0), stamp_to_seconds(second, 25.0), body))
+        cues.append((stamp_to_seconds(first, fps), stamp_to_seconds(second, fps), body))
     return cues
 
 
@@ -792,8 +806,8 @@ def _apply_legacy_motion(clip_id, cue, style):
     frames_out = max(1, int(motion.get("outFrames") or 10))
 
     start = cue.start
-    end = cue.end
-    tail = max(start + 1, end - frames_out)
+    last = max(start, cue.end - 1)      # 关键帧 at 必须落在 [start, start+duration-1]
+    tail = max(start + 1, last - frames_out)
 
     if kind_in == "fade":
         call("keyframe.set", clip=clip_id, param="opacity", at=start, value="0")
@@ -816,9 +830,9 @@ def _apply_legacy_motion(clip_id, cue, style):
         call("keyframe.set", clip=clip_id, param="writeOnEnd",
              at=min(start + frames_in, end - 1), value="1", interp="linear")
 
-    if kind_out == "fade" and end - start > frames_out + 1:
+    if kind_out == "fade" and last - start > frames_out:
         call("keyframe.set", clip=clip_id, param="opacity", at=tail, value="100")
-        call("keyframe.set", clip=clip_id, param="opacity", at=end, value="0", interp="easeIn")
+        call("keyframe.set", clip=clip_id, param="opacity", at=last, value="0", interp="easeIn")
 
 
 def apply_motion(clip_id, cue, style, base=None):
@@ -922,6 +936,10 @@ def build(cues, cfg, state=None, style=None):
 
     tracks, created = target_tracks(cfg, create=not dry)
     overlaps = allocate_lanes(pending, len(tracks), int(cfg.get("gap") or 0))
+    if overlaps and not cfg.get("allow_overlaps"):
+        raise Abort("车道不够：%d 条字幕挤不进 %d 条轨（%s）。加 lanes / tracks，"
+                    "或把 allow_overlaps 设成 true 接受重叠。"
+                    % (len(overlaps), len(tracks), ", ".join(tracks)))
     for cue in pending:
         cue.lane = min(cue.lane, len(tracks) - 1)
         cue.track = tracks[cue.lane]
@@ -957,6 +975,13 @@ def build(cues, cfg, state=None, style=None):
         try:
             emit_cue(cue, style, cfg)
         except Exception as error:  # 一条失败不该留下半截工程
+            if cue.clip:
+                try:
+                    call("clip.delete", clip=[str(cue.clip)])
+                    log("回滚未完成的剪辑 %s" % cue.clip)
+                except Exception:
+                    pass
+                cue.clip = 0
             log("停止于 %s：%s" % (describe_cue(cue), error))
             break
         emitted += 1

@@ -29,8 +29,9 @@ Title 剪辑走正常图层路径，能挂任意特效与关键帧。所以本�
 1. 插件带脚本，安装后是**关闭**的：在 Preferences > Plugins 里读一眼权限再打开
    （`project.read` / `project.edit` / `files.read` / `files.write`）。
 2. 着色器与预设无需启用即可用（Effects 库的「字幕特效」文件夹）。
-3. `titlefx.config.json` 与 `titlefx.state.json` 写在**装好的插件目录里**。重新安装会以包内的默认配置为准，
-   所以要保留配置就先拷出来。
+3. `titlefx.config.json` 写在**装好的插件目录里**，重新安装会以包内的默认配置为准，要保留配置就先拷出来。
+   发布状态（cue ↔ 剪辑 id）改写到 `~/.local/share/titlefx/plugin-state.json`，重装、升级插件都不会丢；
+   旧版留在插件目录的 `titlefx.state.json` 仍会被读一次。
 
 ## 最省事的用法：两次双击，不用脚本
 

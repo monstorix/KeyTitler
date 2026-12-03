@@ -14,7 +14,7 @@ import sys
 import titlefx_lib as fx
 
 
-def load_bodies(cfg):
+def load_bodies(cfg, fps=25.0):
     path = (cfg.get("text") or "").strip()
     if not path:
         raise fx.Abort("配置里没有 text（新文本的路径）")
@@ -24,13 +24,14 @@ def load_bodies(cfg):
         raise fx.Abort("找不到文本：%s" % path)
     with open(path, "rb") as fh:
         text = fx.decode_bytes(fh.read())
-    rows = fx.parse_cue_text(text, cfg.get("text_format") or "auto", 25.0)
+    rows = fx.parse_cue_text(text, cfg.get("text_format") or "auto", fps)
     return [body for _a, _b, body in rows]
 
 
 def main():
     cfg = fx.load_config()
-    bodies = load_bodies(cfg)
+    fps, _width, _height, _info = fx.project_fps()
+    bodies = load_bodies(cfg, fps)
     state = fx.load_state()
     entries = fx.title_entries(state)
     if not entries:

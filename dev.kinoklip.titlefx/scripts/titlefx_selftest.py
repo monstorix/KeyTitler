@@ -113,6 +113,44 @@ def test_lanes():
     check("车道不够时报重叠", len(overlaps) == 1, [c.lane for c in cues])
 
 
+def test_motion_frames():
+    print("关键帧边界")
+    calls = []
+    original = fx.call
+    fx.call = lambda command, **kw: calls.append((command, kw)) or {}
+    try:
+        cue = fx.Cue("x", 100, 130)
+        fx._apply_legacy_motion(1, cue, {"motion": {"out": "fade", "outFrames": 10}})
+        ats = [kw.get("at") for command, kw in calls if command == "keyframe.set"]
+        check("退场关键帧不落在 end 帧",
+              ats and all(100 <= at <= 129 for at in ats), ats)
+        calls[:] = []
+        short = fx.Cue("x", 100, 104)
+        fx._apply_legacy_motion(1, short, {"motion": {"out": "fade", "outFrames": 10}})
+        ats = [kw.get("at") for command, kw in calls if command == "keyframe.set"]
+        check("短剪辑不打越界退场键", all(100 <= at <= 103 for at in ats), ats)
+    finally:
+        fx.call = original
+
+
+def test_state_location():
+    print("状态文件位置")
+    check("状态不在插件目录里", not os.path.abspath(fx.STATE_FILE).startswith(
+        os.path.abspath(fx.PLUGIN_DIR) + os.sep), fx.STATE_FILE)
+
+
+def test_fps_parsing():
+    print("字幕文件按工程帧率")
+    path = "/tmp/titlefx_selftest_fps.srt"
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("1\n00:00:01:12 --> 00:00:02:00\n帧号\n")
+    rows25 = fx.parse_subtitle_file(path, 25.0)
+    rows50 = fx.parse_subtitle_file(path, 50.0)
+    os.unlink(path)
+    check("25fps 的帧号解释", abs(rows25[0][0] - 1.48) < 1e-9, rows25[0][0])
+    check("50fps 的帧号解释", abs(rows50[0][0] - 1.24) < 1e-9, rows50[0][0])
+
+
 def test_markers():
     print("标记配对")
     bodies = ["一", "二", "三"]
@@ -169,6 +207,9 @@ def main():
     test_cue_text()
     test_break()
     test_lanes()
+    test_motion_frames()
+    test_state_location()
+    test_fps_parsing()
     test_markers()
     test_export()
     test_state_roundtrip()

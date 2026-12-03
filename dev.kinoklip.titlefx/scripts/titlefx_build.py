@@ -40,7 +40,7 @@ def load_cues(cfg, fps):
     path = item.get("path") or ""
     if not path or not os.path.isfile(path):
         raise fx.Abort("字幕媒体的文件不见了：%s（media.relink）" % (path or item.get("name")))
-    rows = fx.parse_subtitle_file(path)
+    rows = fx.parse_subtitle_file(path, fps)
     fx.log("字幕文件：%s（%d 条）" % (path, len(rows)))
     if not rows:
         raise fx.Abort("这个字幕文件里没有读到任何一句：%s" % path)
