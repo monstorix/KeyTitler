@@ -181,11 +181,17 @@ def pieces(paragraphs, title: str = "") -> list:
     return out
 
 
-def to_cues(paragraphs, max_chars: int | None = None, title: str = "") -> list:
-    """段落 → 待打轴 cue：正文/同期声/现场声分别按本地规则断句与拆说话人。"""
+def to_cues(paragraphs, max_chars: int | None = None, title: str = "", kinds=None) -> list:
+    """段落 → 待打轴 cue：正文/同期声/现场声分别按本地规则断句与拆说话人。
+
+    @p kinds 给出需要的类型（"vo"/"sync"/"live"），None = 全部。
+    """
     limit = int(max_chars or segmentation.MAX_CHARS)
+    wanted = None if kinds is None else set(kinds)
     cues = []
     for piece in pieces(paragraphs, title):
+        if wanted is not None and piece["kind"] not in wanted:
+            continue
         if piece["kind"] == "vo":
             for part in segmentation.split_cue(piece["text"], limit):
                 cues.append({"kind": "vo", "speaker": "", "text": part,

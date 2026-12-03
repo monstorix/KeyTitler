@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtWidgets import (QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
-                               QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
+                               QDialogButtonBox, QHBoxLayout, QLabel, QMessageBox,
+                               QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout)
 
 from . import api
 
@@ -57,6 +58,19 @@ class ManuscriptDialog(QDialog):
         controls.addWidget(self.refresh_button)
         controls.addStretch(1)
         outer.addLayout(controls)
+
+        kinds_row = QHBoxLayout()
+        kinds_row.addWidget(QLabel("导入内容"))
+        self.kind_boxes = []
+        for label, kind in (("正文", "vo"), ("同期声", "sync"), ("现场声", "live")):
+            box = QCheckBox(label, self)
+            box.setChecked(True)
+            box.setToolTip("只导入勾选的类型；取消勾选后不生成对应的 cue")
+            box.toggled.connect(lambda *_: self._rebuild_cues())
+            kinds_row.addWidget(box)
+            self.kind_boxes.append((kind, box))
+        kinds_row.addStretch(1)
+        outer.addLayout(kinds_row)
         outer.addWidget(top, 2)
 
         self.preview = QPlainTextEdit(self)
@@ -123,6 +137,8 @@ class ManuscriptDialog(QDialog):
             table.selectRow(0)
             self._select()
         else:
+            self.cues, self.content, self.meta = [], {}, {}
+            self.same_as_current = False
             self.preview.setPlainText("")
 
     def _selected_item(self) -> dict | None:
@@ -138,8 +154,6 @@ class ManuscriptDialog(QDialog):
         busy(True)
         try:
             self.content = self.client.content(int(item.get("id") or 0))
-            self.cues = api.to_cues(self.content.get("paragraphs") or [], self.max_chars,
-                                    self.content.get("title") or item.get("title") or "")
             self.meta = {"id": int(item.get("id") or 0),
                          "ver": int(self.content.get("ver") or item.get("ver") or 0),
                          "etag": str(self.content.get("etag") or "")}
@@ -152,11 +166,34 @@ class ManuscriptDialog(QDialog):
         self.same_as_current = api.same_version(self.doc_api, self.meta)
         self.paragraph_texts = api.paragraph_map(paragraphs)
         same_doc = int(item.get("id") or 0) == int(self.doc_api.get("id") or -1)
-        update_item = self.mode_box.model().item(2)
-        if update_item is not None and not self.has_published:
-            update_item.setEnabled(same_doc)
-        if same_doc and not self.has_published:
+        self._rebuild_cues()
+        if same_doc and not self.has_published and self.all_kinds_selected():
             self.mode_box.setCurrentIndex(2)
+
+    def selected_kinds(self) -> list:
+        return [kind for kind, box in self.kind_boxes if box.isChecked()]
+
+    def all_kinds_selected(self) -> bool:
+        return all(box.isChecked() for _kind, box in self.kind_boxes)
+
+    def _rebuild_cues(self) -> None:
+        """按当前勾选的类型重建 cue（不重新请求正文）。"""
+        paragraphs = self.content.get("paragraphs") or []
+        title = self.content.get("title") or ""
+        kinds = self.selected_kinds()
+        self.cues = (api.to_cues(paragraphs, self.max_chars, title, kinds)
+                     if kinds else [])
+        update_item = self.mode_box.model().item(2)
+        same_doc = int(self.meta.get("id") or 0) == int(self.doc_api.get("id") or -1)
+        if update_item is not None and not self.has_published:
+            update_item.setEnabled(same_doc and self.all_kinds_selected())
+        self._update_preview()
+
+    def _update_preview(self) -> None:
+        paragraphs = self.content.get("paragraphs") or []
+        if not paragraphs:
+            self.preview.setPlainText("")
+            return
         kinds = {"sync": 0, "scene": 0, "signature": 0}
         for paragraph in paragraphs:
             kind = str(paragraph.get("kind") or "")
@@ -164,9 +201,13 @@ class ManuscriptDialog(QDialog):
                 kinds["signature"] += 1
             elif kind in kinds:
                 kinds[kind] += 1
+        chosen = "、".join(label for (kind, _box), label
+                          in zip(self.kind_boxes, ("正文", "同期声", "现场声"))
+                          if kind in self.selected_kinds()) or "无"
         lines = ["段落 %d ｜ 生成 %d 句 ｜ 同期声 %d ｜ 现场声 %d ｜ 署名 %d（不导入）"
                  % (len(paragraphs), len(self.cues), kinds["sync"], kinds["scene"],
-                    kinds["signature"]), ""]
+                    kinds["signature"]),
+                 "导入内容：%s" % chosen, ""]
         if self.same_as_current:
             lines.insert(0, "这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。"
                          % (self.meta.get("ver") or "?"))

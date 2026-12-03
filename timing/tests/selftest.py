@@ -2066,6 +2066,13 @@ def test_api():
               calls and calls[0][1].get("Authorization") == "Bearer oa_test", calls[:1])
         content = client.content(10231)
         cues = api_mod.to_cues(content.get("paragraphs"), max_chars=12)
+        only_sync = api_mod.to_cues(content.get("paragraphs"), 12, "", ["sync"])
+        check("按类型只拉同期声",
+              bool(only_sync) and all(cue["kind"] == "sync" for cue in only_sync)
+              and len(only_sync) < len(cues), (len(only_sync), len(cues)))
+        only_vo = api_mod.to_cues(content.get("paragraphs"), 12, "", ["vo"])
+        check("按类型只拉正文",
+              bool(only_vo) and all(cue["kind"] == "vo" for cue in only_vo), only_vo)
         kinds = sorted({cue["kind"] for cue in cues})
         check("三种段落都认", kinds == ["live", "sync", "vo"], kinds)
         check("署名不上屏", all("张三" not in cue["text"] for cue in cues),
@@ -2175,7 +2182,6 @@ def test_manuscript_dialog():
     check("导入返回 cue", bool(dialog.cues) and dialog.mode == "append",
           (len(dialog.cues), dialog.mode))
     dialog.close()
-
     locked = ManuscriptDialog(None, FakeClient(), None, 12, True, True)
     check("已发布时禁用替换",
           not locked.mode_box.model().item(1).isEnabled(), "replace")
@@ -2190,6 +2196,15 @@ def test_manuscript_dialog():
           same._top.item(0, 3).text())
     check("同篇默认选增量更新",
           same.mode_box.currentData() == "update", same.mode_box.currentData())
+    same.kind_boxes[0][1].setChecked(False)
+    check("过滤类型后不能增量",
+          not same.mode_box.model().item(2).isEnabled(), "update")
+    check("过滤后只剩同期声",
+          all(cue["kind"] == "sync" for cue in same.cues),
+          [cue["kind"] for cue in same.cues])
+    same.kind_boxes[0][1].setChecked(True)
+    check("恢复全部类型后可增量",
+          same.mode_box.model().item(2).isEnabled(), "update")
     same.close()
     application.processEvents()
 
