@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **503** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **508** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   503 项无界面自检（FakeKino）
+  tests/selftest.py                   508 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -99,7 +99,7 @@ docs/ 与 README.md                    仓库根文档
     {"id":"subtitle","name":"字幕","role":"subtitle","elements":["sub","plate"],
      "bind":"cue.text","copies":"per_block","track":"auto",
      "media":"", "composition":"", "generator":{},
-     "effects":[{"type":"plugin:dev.kinoklip.titlefx/glow","set":["radius=20"],
+     "effects":[{"type":"plugin:dev.kinoklip.titlefx/glow","params":{"radius":20},
                  "keys":[{"param":"radius","at":0,"value":"8"}]}]}
   ],
   "animation": "fade", "effects": []
@@ -133,7 +133,7 @@ docs/ 与 README.md                    仓库根文档
 
 `data/languages/<lang>.json`：`segmentation`（句末/分句、禁则、连词、标点、no_line_start、
 `mode: chars|words`）+ `manuscript`（tags、titles、not_speakers、speaker 长度、tag 括号、
-colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/languages/<lang>.json`（递归合并）。
+colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/languages/<lang>.json`（递归合并）。
 
 - 行首禁则是**软禁则**（代价 40，比硬切更差、比不可断轻）；
 - 内容类型：**role 优先、kind 次之**；`cue` 决定上屏归类（导语/正文都是 vo）。
@@ -167,7 +167,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/language
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 503 项，全绿才提交
+python3 -B tests/selftest.py           # 508 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -225,7 +225,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | 中文断句句首出现"的/地/和" | 没有行首禁则 | `no_line_start` 软禁则（40 代价） |
 | 稿件正文里出现"【新媒用稿】/标题行" | API 只去了部分标题，标签行是独立段落 | 纯标签行跳过、剥段首 `【…】`、与（剥过标签的）标题比对跳过 |
 | 导语在类型列显示为"正文" | 只有 kind，没有 content | `Cue.content` + 表格/下拉/过滤同源 |
-| 批量脚本生成的字幕没有字号/位置/动效 | 样式已升 v2（`elements/clips/animation`），脚本仍读 v1 的 `title/motion` | `titlefx_lib` 按 v2 解析 `layout+elements+clips`、`animation` 与底板层；ASS 导出同源 |
+| 批量脚本生成的字幕没有字号/位置/动效 | 样式已升 v2（`elements/clips/animation`），脚本仍读 v1 的 `title/motion` | `titlefx_lib` 按 v2 解析 `layout+elements+clips`、`animation` 与底板层；ASS 导出同源（已修：v2 路径与 clip.effects） |
 | 仓库里出现 `dotenv.bak`（含 API token） | `.gitignore` 只挡 `.env` 与 `dotenv` | 加 `dotenv.*` / `*.bak`；已 amend 该提交并从历史移除、force-push；token 需轮换 |
 | 模板里填了轨道却不生效 | `clip.track` 只是显示，发布器按角色硬选 | A3：`track`/`plate_track` 在发布前解析并校验；缺轨直接拒绝，底板可共享一条轨 |
 
@@ -242,7 +242,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 503 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 508 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

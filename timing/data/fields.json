@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "对话框控件表：加字段/加元素类型只改这里，不动 UI 代码。",
+  "note": "对话框元素级控件表：加文本/形状字段改这里。剪辑级的 composition/generator/effects 有专用面板，仍需改 UI。",
   "clip": [
     { "key": "name", "label": "名称", "type": "text" },
     { "key": "bind", "label": "绑定", "type": "combo",

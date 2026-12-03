@@ -8,7 +8,7 @@
 ```
 timing/data/languages/zh-Hans.json     内置：中文（按字断）
 timing/data/languages/en.json          内置：英文示例（按词断）
-~/.local/share/titlefx/languages/…     用户覆盖（递归合并，优先于内置）
+~/.local/share/titlefx/data/languages/…     用户覆盖（递归合并，优先于内置）
 ```
 
 一层目录一种语言；用户目录里的同名文件只写要改的键即可。
@@ -74,7 +74,7 @@ docmod.apply_language("en")    # 应用到 segmentation / manuscript
 
 ## 4. 怎么定制
 
-1. 拷 `zh-Hans.json` 到 `~/.local/share/titlefx/languages/my.json`；
+1. 拷 `zh-Hans.json` 到 `~/.local/share/titlefx/data/languages/my.json`；
 2. 改名字、词表、阈值（或直接替换成另一种语言的规则）；
 3. 重启后「字幕 → 语言」里出现「my」；
 4. 只想加几个词：只写

@@ -106,3 +106,35 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
   不建议继续两套并存。
 - `frame` 锚点：代码按 `(0.5, 0.5)`，文档写原点。以代码为准改文档更省，但要确认
   “画布中心”就是产品语义。
+
+## P1 修复记录（2026-12-04）
+
+按批提交，每批自带自检：
+
+| 提交 | 内容 |
+|---|---|
+| `7ce6a37` | 人名条/固定文本按签名跳过重建；发布前占用检查；底板按非空句分块 |
+| `ed72bee` | 撤销/重做刷新右栏表单；修方向键纵向步长；脏文档关闭确认；快捷键不再被按钮/下拉抢走 |
+| `3b93af5` | `cue_max_chars` 随语言派生（中 18 / 英 6），切语言与新建文档同步 |
+| `c65cd27` | 稿件段落号进文档；增量按段落还原；整理短句不跨类型/署名合并 |
+| `5853e60` | 插件：退场键不落 end 帧；状态移到用户目录；帧号按工程 fps；车道溢出报错；失败剪辑回滚 |
+| `37166dd` | 增量 `title.set` 用元素级 bind；关闭标记后清旧标记；失败发布带部分报告；补 GPL LICENSE |
+| `475805b` | 画布底板显示来源示意 |
+| `0155672` | `is_published` 纳入 shown；关掉底板元素不再发布底板；QC 有问题退出非 0；批量脚本消费 clip.effects |
+| 本轮 | 模板库缩略图底板先画（与画布/发布层序一致）；P2 文档收敛 |
+
+测试：timing 508 项、插件 47 项、桥接 27 项，全部通过。
+
+## P2 文档收敛（本轮）
+
+- `element-model.md` 按扁平 schema 重写：删 `pos/font/outline/text/size` 嵌套、`canvas`、
+  `clips[].text/when/merge/repeat`、v1 自动迁移承诺；明确 frame=画面中心、copies 只支持
+  两种、底板元素 disabled 生效。
+- `template-editor-ux.md` 改为“两栏（属性｜画布）+ 输出剪辑下拉”的现状；`when`/`lead`/`lag`/
+  `merged`/`none` 标为未实现。
+- `visual-editor.md`：三栏→两栏、176×99 缩略图、安全框吸附未接入、不做多剪辑同屏。
+- `goal-and-scope.md`：模板描述改 v2、两页签改两页、人名条不自动拆两行。
+- `handover.md`/`rules.md`：用户规则目录统一为 `~/.local/share/titlefx/data/languages/`；
+  effects 示例改 `params`；自检数 508。
+- `animated-elements.md`：人名条默认一行、轨道取最大 V+1。
+- `fields.json` 的 note 改为“只覆盖元素级字段，剪辑级仍有专用面板”。
