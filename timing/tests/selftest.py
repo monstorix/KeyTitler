@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from titlefx_timing import doc as docmod
-from titlefx_timing import checkup, manuscript, publish, segmentation, template, timeline
+from titlefx_timing import build_label, checkup, manuscript, publish, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
 
 try:
@@ -1492,6 +1492,28 @@ def test_track_replan():
     check("轨消失时说明原因", any("重新选择字幕轨" in note for note in report.notes),
           report.notes)
 
+    # 没有记录轨、顶上又有别人的剪辑：自动模式要往上加轨，不报 track_busy。
+    fresh = make_doc("block", 1)
+    kino = FakeKino(clips={"V2": [{"id": 77, "start": 0, "duration": 30}]})
+    report = publish.publish(kino, fresh, "block")
+    check("没记录轨时自动避开占用轨",
+          [item["track"] for item in kino.named("title.add")] == ["V3"],
+          kino.named("title.add"))
+    check("避开后记住新轨", fresh.tracks == ["V3"], fresh.tracks)
+
+    # 记录丢了但剪辑还在：认领旧轨，别在别处再叠一层字幕。
+    adopted = make_doc("block", 1)
+    kino = FakeKino()
+    publish.publish(kino, adopted, "block")
+    kino.calls.clear()
+    kino.deleted.clear()
+    adopted.tracks = []
+    report = publish.publish(kino, adopted, "block")
+    check("记录丢失时认领旧轨",
+          not kino.named("title.add") and not kino.deleted,
+          (kino.named("title.add"), kino.deleted))
+    check("认领后重新记住轨", adopted.tracks == ["V2"], adopted.tracks)
+
 
 def test_clip_copies():
     print("剪辑复制方式")
@@ -2421,6 +2443,7 @@ def test_rules():
     docmod.apply_language("zh-Hans")
     check("切回中文生效", segmentation.MODE == "chars" and "同期声" in manuscript.SYNC_WORDS,
           (segmentation.MODE, manuscript.SYNC_WORDS[:2]))
+    check("构建标签含版本", "0.2.0" in build_label(), build_label())
 
 
 def test_api():

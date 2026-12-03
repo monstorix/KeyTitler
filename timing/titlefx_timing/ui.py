@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from . import checkup, doc as docmod
+from . import build_label, checkup, doc as docmod
 from . import manuscript, media, publish, segmentation, timeline
 from . import template as tplmod
 from .audio import Player
@@ -161,7 +161,7 @@ class Waveform(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("字幕打轴台 · Title FX")
+        self.setWindowTitle("字幕打轴台 · Title FX %s" % build_label())
         self.resize(1280, 760)
         self.document = docmod.Document()
         docmod.apply_language(self.document.language)
@@ -1076,7 +1076,7 @@ class MainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         name = os.path.basename(self.document.path) if self.document.path else "未命名"
-        self.setWindowTitle("%s%s · 字幕打轴台" % ("*" if self.dirty else "", name))
+        self.setWindowTitle("%s%s · 字幕打轴台 · %s" % ("*" if self.dirty else "", name, build_label()))
 
     # ------------------------------------------------------------------ 历史与粘贴
     @staticmethod

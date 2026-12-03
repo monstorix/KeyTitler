@@ -763,13 +763,32 @@ class _Session:
             result = existing[-lanes:]
             self.doc.tracks = list(result)
             return result
+        # 没记录过轨道：如果有旧剪辑，先认领它们所在的那条轨，避免重复叠字幕。
+        published = {cue.clip for cue in self.doc.cues if cue.clip}
+        if published:
+            holders = []
+            for name in existing:
+                if any(int(clip.get("id") or 0) in published
+                       for clip in self.kino.clip_list(name)):
+                    holders.append(name)
+            if holders:
+                names = holders[-lanes:]
+                while len(names) < lanes:
+                    self.call("track.add", type="video")
+                    existing = self.kino.video_tracks()
+                    names.append("V%d" % len(existing))
+                self.doc.tracks = list(names)
+                return names
         while len(existing) < lanes:
             self.call("track.add", type="video")
             existing = self.kino.video_tracks()
-        result = ["V%d" % (len(existing) - lanes + 1 + i) for i in range(lanes)]
-        if not self.doc.tracks and len(result) == 1:
-            # 记住字幕轨：否则以后加一条人名条轨，块会跟着“最上层”漂移
-            self.doc.tracks = list(result)
+        # 顶上被别人的剪辑占着就加新轨；自动模式不能一上来就报 track_busy。
+        while any(self.kino.clip_list(name) for name in existing[-lanes:]):
+            self.call("track.add", type="video")
+            existing = self.kino.video_tracks()
+        result = existing[-lanes:]
+        # 记住字幕轨：否则以后加一条人名条轨，块会跟着“最上层”漂移
+        self.doc.tracks = list(result)
         return result
 
     def delete_clip(self, clip_id: int) -> None:

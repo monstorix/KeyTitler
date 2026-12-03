@@ -8,7 +8,10 @@
 跳过 __pycache__ 与 .pyc；文件按路径排序写，便于 diff 与复现。
 """
 
+import datetime
+import json
 import os
+import subprocess
 import sys
 import zipfile
 
@@ -31,6 +34,19 @@ def collect(root):
     return sorted(files)
 
 
+def build_stamp():
+    try:
+        commit = subprocess.check_output(
+            ["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+            text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    return {
+        "commit": commit,
+        "built_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
 def main():
     if not os.path.isfile(os.path.join(SRC, "plugin.json")):
         print("找不到 %s/plugin.json" % SRC)
@@ -49,6 +65,8 @@ def main():
         with zipfile.ZipFile(APP_OUT, "w", zipfile.ZIP_DEFLATED) as archive:
             for rel in app_files:
                 archive.write(os.path.join(ROOT, rel), rel)
+            archive.writestr("timing/titlefx_timing/build.json",
+                             json.dumps(build_stamp(), ensure_ascii=False, indent=2))
         print("\n打轴台 %d 个文件 → %s（%.1f KiB）"
               % (len(app_files), APP_OUT, os.path.getsize(APP_OUT) / 1024.0))
     return 0
