@@ -121,7 +121,11 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
 | `37166dd` | 增量 `title.set` 用元素级 bind；关闭标记后清旧标记；失败发布带部分报告；补 GPL LICENSE |
 | `475805b` | 画布底板显示来源示意 |
 | `0155672` | `is_published` 纳入 shown；关掉底板元素不再发布底板；QC 有问题退出非 0；批量脚本消费 clip.effects |
-| 本轮 | 模板库缩略图底板先画（与画布/发布层序一致）；P2 文档收敛 |
+| `2e72f39` | 模板库缩略图底板先画（与画布/发布层序一致） |
+| `6b641cc` | P2 文档收敛（扁平模型、两栏编辑器、目录/参数/自检数） |
+| `5e32fac` | 未标类型稿件回退正文（不再误判成导语） |
+| `7c24cd9` | 插件 v1 `motion.in=pop/typewriter` 引用未定义变量的崩溃 |
+| `24192e9` | 发布失败只恢复一次等待光标 |
 
 测试：timing 509 项、插件 47 项、桥接 27 项，全部通过。
 
