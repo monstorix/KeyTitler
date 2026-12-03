@@ -1929,7 +1929,6 @@ class MainWindow(QMainWindow):
             report = publish.publish(self.kino, self.document, self.mode_box.currentData(),
                                      progress=progress, rebuild=rebuild)
         except KinoError as error:
-            QApplication.restoreOverrideCursor()
             partial = getattr(error, "report", None)
             detail = partial.summary() if partial is not None else ""
             QMessageBox.critical(
