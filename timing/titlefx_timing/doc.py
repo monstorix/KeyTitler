@@ -281,7 +281,36 @@ class Document:
         doc.latency_ms = int(data.get("latency_ms") or 0)
         doc.cues = [Cue.from_json(item) for item in data.get("cues") or []]
         doc.retired = [int(value) for value in data.get("retired") or []]
+        doc.sanitize_tracks()
         return doc
+
+    def sanitize_tracks(self) -> bool:
+        """旧文档可能把画面轨 V1 当字幕轨/人名条轨记下来。
+
+        丢掉 V1 与其他非法记录；如果原来**只**记了画面轨，cue 上的发布
+        引用也一并清掉（不删宿主剪辑，避免伤到画面）。返回是否有改动。
+        """
+        def usable(name) -> bool:
+            return (isinstance(name, str) and name[:1] == "V" and name[1:].isdigit()
+                    and int(name[1:]) >= 2)
+
+        old_tracks = list(self.tracks)
+        old_plate = self.nameplate_track
+        old_plate_track = self.plate_track
+        self.tracks = [name for name in self.tracks if usable(name)]
+        if not usable(self.nameplate_track):
+            self.nameplate_track = ""
+        if not usable(self.plate_track):
+            self.plate_track = ""
+        changed = (self.tracks != old_tracks or self.nameplate_track != old_plate
+                   or self.plate_track != old_plate_track)
+        if changed and not self.tracks and "V1" in old_tracks:
+            for cue in self.cues:
+                cue.clip = 0
+                cue.layer = 0
+                cue.block = 0
+                cue.pub = None
+        return changed
 
     # ---- 编辑 ----
     def insert(self, index: int, start: int, end: int, text: str = "", style: str = "") -> Cue:

@@ -708,8 +708,10 @@ def test_p0_regressions():
     kino = FakeKino(tracks=("V1",))
     kino.media_frames = 200
     report = publish.publish(kino, document, "block")
-    check("V1 不建新轨", not kino.named("track.add"), kino.named("track.add"))
-    check("V1 给出提示", any("V1" in note for note in report.notes), report.notes)
+    check("字幕不再落到画面轨",
+          all(item.get("track") != "V1" for item in kino.named("title.add")),
+          kino.named("title.add"))
+    check("画面轨上面补出字幕轨", "V2" in kino.video_tracks(), kino.video_tracks())
 
     # 5) 逐条模式也要有模板里的底板元素
     style = make_style(plate={"w": 1200, "h": 120}, copies="per_cue")
@@ -1513,6 +1515,28 @@ def test_track_replan():
           not kino.named("title.add") and not kino.deleted,
           (kino.named("title.add"), kino.deleted))
     check("认领后重新记住轨", adopted.tracks == ["V2"], adopted.tracks)
+
+    # 旧文档把画面轨 V1 记成字幕轨：加载时丢掉这条记录并放弃旧剪辑引用，
+    # 发布时自动选到画面轨上面，绝不删画面轨上的剪辑。
+    import tempfile
+    legacy = docmod.Document(fps=25.0, mode="block", tracks=["V1"])
+    legacy.insert(0, 25, 50, "旧文档")
+    legacy.cues[0].clip, legacy.cues[0].layer, legacy.cues[0].block = 7, 2, 1
+    legacy.cues[0].pub = {"shown": "旧文档"}
+    path = tempfile.mktemp(suffix=".titlefx.json")
+    legacy.save(path)
+    loaded = docmod.Document.load(path)
+    os.unlink(path)
+    check("旧文档不再把画面轨当字幕轨", loaded.tracks == [], loaded.tracks)
+    check("旧文档的旧剪辑引用被清掉",
+          loaded.cues[0].clip == 0 and loaded.cues[0].pub is None,
+          (loaded.cues[0].clip, loaded.cues[0].pub))
+    kino = FakeKino(clips={"V2": [{"id": 9, "start": 0, "duration": 20}]})
+    report = publish.publish(kino, loaded, "block")
+    check("旧文档自动选到画面轨上面",
+          [item["track"] for item in kino.named("title.add")] == ["V3"],
+          kino.named("title.add"))
+    check("旧文档不删画面轨上的剪辑", "7" not in kino.deleted, kino.deleted)
 
 
 def test_clip_copies():

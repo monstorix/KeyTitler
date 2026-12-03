@@ -79,6 +79,10 @@ class _Session:
         self.force = False       # True = 换了模式：把上一次的剪辑整批删掉重 来
         self._media_pool = None  # media.list 缓存（节点合成底板用）
         self.replanned = False    # 记录的字幕轨被删/改号，重新选过轨
+        if document.sanitize_tracks():
+            self.replanned = True
+            self.report.notes.append(
+                "旧文档把画面轨记成了字幕轨，已改为自动选轨（不会动画面轨上的剪辑）")
 
     # ---- 基础设施 ----
     def call(self, command: str, **arguments) -> dict:
@@ -754,7 +758,7 @@ class _Session:
             return names
         if self.replanned:
             # 被删/改号后不回到 V1 画面轨：不够就补，顶上被占就再往上加。
-            while len(existing) < max(2, lanes):
+            while len(existing) < lanes + 1:
                 self.call("track.add", type="video")
                 existing = self.kino.video_tracks()
             while any(self.kino.clip_list(name) for name in existing[-lanes:]):
@@ -763,7 +767,11 @@ class _Session:
             result = existing[-lanes:]
             self.doc.tracks = list(result)
             return result
-        # 没记录过轨道：如果有旧剪辑，先认领它们所在的那条轨，避免重复叠字幕。
+        # 没记录过轨道：确保画面轨 V1 之上至少有一条可用的字幕轨。
+        while len(existing) < lanes + 1:
+            self.call("track.add", type="video")
+            existing = self.kino.video_tracks()
+        # 如果有旧剪辑，先认领它们所在的那条轨，避免重复叠字幕。
         published = {cue.clip for cue in self.doc.cues if cue.clip}
         if published:
             holders = []
@@ -779,7 +787,7 @@ class _Session:
                     names.append("V%d" % len(existing))
                 self.doc.tracks = list(names)
                 return names
-        while len(existing) < lanes:
+        while len(existing) < lanes + 1:
             self.call("track.add", type="video")
             existing = self.kino.video_tracks()
         # 顶上被别人的剪辑占着就加新轨；自动模式不能一上来就报 track_busy。
