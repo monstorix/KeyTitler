@@ -154,15 +154,21 @@ class Client:
         return self._request("/v1/docs/%s" % doc_id)
 
 
-def pieces(paragraphs, title: str = "") -> list:
-    """段落 → 规范化片段：跳过署名/纯标签行/重复标题，剥掉段首标签，映射 kind。"""
+def pieces(paragraphs, title: str = "", lead_only: bool = False) -> list:
+    """段落 → 规范化片段：跳过署名/纯标签行/重复标题，剥掉段首标签，映射 kind。
+
+    @p lead_only 只保留导语段（role=lead）。
+    """
     out = []
     wanted_title = (title or "").strip()
     if wanted_title.startswith("【") and "】" in wanted_title:
         wanted_title = wanted_title[wanted_title.index("】") + 1:].strip()
     seen = 0
     for paragraph in paragraphs or []:
-        if str(paragraph.get("role") or "") == "signature":
+        role = str(paragraph.get("role") or "")
+        if role == "signature":
+            continue
+        if lead_only and role != "lead":
             continue
         text = str(paragraph.get("text") or "").strip()
         marker = str(paragraph.get("marker") or "")
@@ -181,7 +187,8 @@ def pieces(paragraphs, title: str = "") -> list:
     return out
 
 
-def to_cues(paragraphs, max_chars: int | None = None, title: str = "", kinds=None) -> list:
+def to_cues(paragraphs, max_chars: int | None = None, title: str = "", kinds=None,
+            lead_only: bool = False) -> list:
     """段落 → 待打轴 cue：正文/同期声/现场声分别按本地规则断句与拆说话人。
 
     @p kinds 给出需要的类型（"vo"/"sync"/"live"），None = 全部。
@@ -189,7 +196,7 @@ def to_cues(paragraphs, max_chars: int | None = None, title: str = "", kinds=Non
     limit = int(max_chars or segmentation.MAX_CHARS)
     wanted = None if kinds is None else set(kinds)
     cues = []
-    for piece in pieces(paragraphs, title):
+    for piece in pieces(paragraphs, title, lead_only):
         if wanted is not None and piece["kind"] not in wanted:
             continue
         if piece["kind"] == "vo":

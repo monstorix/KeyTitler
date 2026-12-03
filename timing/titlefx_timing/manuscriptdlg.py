@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QD
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from . import api
+from . import api, settings
 
 STATUS = (("已通过", 1), ("未审", 0), ("未通过", 2), ("全部", ""))
 
@@ -61,14 +61,21 @@ class ManuscriptDialog(QDialog):
 
         kinds_row = QHBoxLayout()
         kinds_row.addWidget(QLabel("导入内容"))
+        saved = settings.load()
+        wanted = saved.get("kinds") or ["vo", "sync", "live"]
         self.kind_boxes = []
         for label, kind in (("正文", "vo"), ("同期声", "sync"), ("现场声", "live")):
             box = QCheckBox(label, self)
-            box.setChecked(True)
+            box.setChecked(kind in wanted)
             box.setToolTip("只导入勾选的类型；取消勾选后不生成对应的 cue")
-            box.toggled.connect(lambda *_: self._rebuild_cues())
+            box.toggled.connect(lambda *_: self._filters_changed())
             kinds_row.addWidget(box)
             self.kind_boxes.append((kind, box))
+        self.lead_box = QCheckBox("仅导语", self)
+        self.lead_box.setChecked(bool(saved.get("lead_only", False)))
+        self.lead_box.setToolTip("只导入导语段（role=lead）；选中时不能增量更新")
+        self.lead_box.toggled.connect(lambda *_: self._filters_changed())
+        kinds_row.addWidget(self.lead_box)
         kinds_row.addStretch(1)
         outer.addLayout(kinds_row)
         outer.addWidget(top, 2)
@@ -173,20 +180,29 @@ class ManuscriptDialog(QDialog):
     def selected_kinds(self) -> list:
         return [kind for kind, box in self.kind_boxes if box.isChecked()]
 
+    def lead_only(self) -> bool:
+        return self.lead_box.isChecked()
+
     def all_kinds_selected(self) -> bool:
         return all(box.isChecked() for _kind, box in self.kind_boxes)
+
+    def _filters_changed(self) -> None:
+        settings.save({"kinds": self.selected_kinds(), "lead_only": self.lead_only()})
+        self._rebuild_cues()
 
     def _rebuild_cues(self) -> None:
         """按当前勾选的类型重建 cue（不重新请求正文）。"""
         paragraphs = self.content.get("paragraphs") or []
         title = self.content.get("title") or ""
         kinds = self.selected_kinds()
-        self.cues = (api.to_cues(paragraphs, self.max_chars, title, kinds)
+        self.cues = (api.to_cues(paragraphs, self.max_chars, title, kinds,
+                                 self.lead_only())
                      if kinds else [])
         update_item = self.mode_box.model().item(2)
         same_doc = int(self.meta.get("id") or 0) == int(self.doc_api.get("id") or -1)
         if update_item is not None and not self.has_published:
-            update_item.setEnabled(same_doc and self.all_kinds_selected())
+            update_item.setEnabled(same_doc and self.all_kinds_selected()
+                                   and not self.lead_only())
         self._update_preview()
 
     def _update_preview(self) -> None:
@@ -207,7 +223,7 @@ class ManuscriptDialog(QDialog):
         lines = ["段落 %d ｜ 生成 %d 句 ｜ 同期声 %d ｜ 现场声 %d ｜ 署名 %d（不导入）"
                  % (len(paragraphs), len(self.cues), kinds["sync"], kinds["scene"],
                     kinds["signature"]),
-                 "导入内容：%s" % chosen, ""]
+                 "导入内容：%s%s" % (chosen, "（仅导语）" if self.lead_only() else ""), ""]
         if self.same_as_current:
             lines.insert(0, "这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。"
                          % (self.meta.get("ver") or "?"))

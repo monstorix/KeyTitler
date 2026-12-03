@@ -2073,6 +2073,9 @@ def test_api():
         only_vo = api_mod.to_cues(content.get("paragraphs"), 12, "", ["vo"])
         check("按类型只拉正文",
               bool(only_vo) and all(cue["kind"] == "vo" for cue in only_vo), only_vo)
+        lead = api_mod.to_cues(content.get("paragraphs"), 12, "", None, True)
+        check("仅导语只取 lead 段",
+              bool(lead) and {cue["index"] for cue in lead} == {1}, lead)
         kinds = sorted({cue["kind"] for cue in cues})
         check("三种段落都认", kinds == ["live", "sync", "vo"], kinds)
         check("署名不上屏", all("张三" not in cue["text"] for cue in cues),
@@ -2130,6 +2133,26 @@ def test_api():
     finally:
         import shutil
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_settings():
+    print("本机配置")
+    import tempfile
+    from titlefx_timing import settings
+
+    folder = tempfile.mkdtemp(prefix="titlefx-ui-")
+    path = os.path.join(folder, "ui.json")
+    settings.save({"kinds": ["vo"], "lead_only": True}, path)
+    loaded = settings.load(path)
+    check("配置可读回",
+          loaded.get("kinds") == ["vo"] and loaded.get("lead_only") is True, loaded)
+    settings.save({"kinds": ["vo", "sync"]}, path)
+    merged = settings.load(path)
+    check("配置是合并写",
+          merged.get("kinds") == ["vo", "sync"] and merged.get("lead_only") is True,
+          merged)
+    import shutil
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def test_manuscript_dialog():
@@ -2205,6 +2228,25 @@ def test_manuscript_dialog():
     same.kind_boxes[0][1].setChecked(True)
     check("恢复全部类型后可增量",
           same.mode_box.model().item(2).isEnabled(), "update")
+
+    from titlefx_timing import settings
+    original_config = settings.CONFIG
+    settings.CONFIG = os.path.join(os.path.dirname(original_config), "_test_ui.json")
+    try:
+        remember = ManuscriptDialog(None, FakeClient(), None, 12)
+        remember.kind_boxes[1][1].setChecked(False)
+        saved = settings.load()
+        check("勾选被记住", saved.get("kinds") == ["vo", "live"], saved)
+        remember.lead_box.setChecked(True)
+        saved = settings.load()
+        check("仅导语被记住", saved.get("lead_only") is True, saved)
+        remember.close()
+    finally:
+        settings.CONFIG = original_config
+        try:
+            os.unlink(os.path.join(os.path.dirname(original_config), "_test_ui.json"))
+        except OSError:
+            pass
     same.close()
     application.processEvents()
 
@@ -2365,6 +2407,7 @@ def main():
     test_main_menu()
     test_template_library()
     test_api()
+    test_settings()
     test_manuscript_dialog()
     test_incremental_update()
     test_style_override()
