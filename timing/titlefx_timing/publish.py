@@ -78,6 +78,7 @@ class _Session:
         self.rebuild = False     # True = 不用增量，全部按样式重建（改完样式后用）
         self.force = False       # True = 换了模式：把上一次的剪辑整批删掉重 来
         self._media_pool = None  # media.list 缓存（节点合成底板用）
+        self.replanned = False    # 记录的字幕轨被删/改号，重新选过轨
 
     # ---- 基础设施 ----
     def call(self, command: str, **arguments) -> dict:
@@ -693,6 +694,46 @@ class _Session:
         plate = next((item for item in extras if item.get("role") == "plate"), None)
         return text, extras, plate
 
+    def track_plan_stale(self) -> bool:
+        """记录的字幕轨是否已经不能代表上次发布时的那条轨。
+
+        宿主只给轨道名（V1、V2…），删轨后后面的轨会改号。光看名字分不清
+        “同一条轨”还是“改号后的别的轨”，所以再看我们上次发布的剪辑还在不在：
+        记录轨都在、但一条自己的剪辑都没有、轨上却有别人的剪辑 → 轨被删/改号了。
+        """
+        recorded = [name for name in self.doc.tracks if name]
+        if not recorded:
+            return False
+        existing = set(self.kino.video_tracks())
+        if any(name not in existing for name in recorded):
+            return True
+        published = {cue.clip for cue in self.doc.cues if cue.clip}
+        found = False
+        foreign = 0
+        for name in recorded:
+            for clip in self.kino.clip_list(name):
+                if int(clip.get("id") or 0) in published:
+                    found = True
+                else:
+                    foreign += 1
+        if not published:
+            # 还没发过：轨是用户显式记录的，占用要照常报错，不能替他改轨。
+            return False
+        # 发过，但记录轨上一条自己的剪辑都没有：轨被删/改号（剪辑可能跟着
+        # 改名后的轨活了下来，也可能被删了）。都按“换了轨”重建。
+        return not found
+
+    def replan_tracks_if_stale(self) -> None:
+        if not self.track_plan_stale():
+            return
+        old = ", ".join(self.doc.tracks)
+        self.doc.tracks = []
+        self.doc.nameplate_track = ""
+        self.doc.plate_track = ""
+        self.replanned = True
+        self.report.notes.append(
+            "字幕轨 %s 已被删除或改号，本次重新选择字幕轨（旧剪辑按丢失重建）" % old)
+
     def tracks(self) -> list:
         existing = self.kino.video_tracks()
         lanes = max(1, int(self.doc.lanes))
@@ -711,6 +752,17 @@ class _Session:
                 existing = self.kino.video_tracks()
                 names.append("V%d" % len(existing))
             return names
+        if self.replanned:
+            # 被删/改号后不回到 V1 画面轨：不够就补，顶上被占就再往上加。
+            while len(existing) < max(2, lanes):
+                self.call("track.add", type="video")
+                existing = self.kino.video_tracks()
+            while any(self.kino.clip_list(name) for name in existing[-lanes:]):
+                self.call("track.add", type="video")
+                existing = self.kino.video_tracks()
+            result = existing[-lanes:]
+            self.doc.tracks = list(result)
+            return result
         while len(existing) < lanes:
             self.call("track.add", type="video")
             existing = self.kino.video_tracks()
@@ -1393,6 +1445,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     docmod.apply_language(document.language or "zh-Hans")
     document.mode = mode or document.mode or "block"
     session = _Session(kino, document)
+    session.replan_tracks_if_stale()
     session.progress = progress
     session.rebuild = rebuild
     # 轨道引用先校验（含会发布的 cue 样式与人名条）：缺轨时一条命令都不发，别删完旧剪辑才发现。
@@ -1412,7 +1465,9 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     if copies in ("per_block", "per_cue"):
         document.mode = "clips" if copies == "per_cue" else "block"
     session.report.mode = document.mode
-    session.force = force or _representation_mismatch(document)
+    # 轨道被删/改号后，旧剪辑可能还挂在改名后的轨上：整批删掉重建，
+    # 否则会继续 title.set 那些“换了轨”的剪辑，新记录的轨道名与实际不符。
+    session.force = force or session.replanned or _representation_mismatch(document)
     if session.force:
         session.reset_representation()
     lost = session.validate_published()

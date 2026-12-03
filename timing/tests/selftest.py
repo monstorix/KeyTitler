@@ -1425,6 +1425,74 @@ def test_p1_incremental():
           {clip["id"] for clip in kino.clip_list("V3")}, (raised, kino.deleted))
 
 
+def test_track_replan():
+    print("轨道增删")
+    document = make_doc("block", 2)
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    check("首次记住字幕轨", document.tracks == ["V2"], document.tracks)
+
+    # 删掉 V2（连带其中的字幕），再建一条新的 V2，上面已经有别的剪辑。
+    kino.tracks.remove("V2")
+    kino.clips.pop("V2", None)
+    kino.call("track.add", type="video")
+    kino.clips["V2"] = [{"id": 900, "start": 0, "duration": 200}]
+    kino.calls.clear()
+    report = publish.publish(kino, document, "block")
+    check("轨被删改号时不再报占用", any("重新选择字幕轨" in note for note in report.notes),
+          report.notes)
+    check("轨被删改号时换新轨发布",
+          [item["track"] for item in kino.named("title.add")] == ["V3"],
+          kino.named("title.add"))
+
+    # 删掉下面的轨会让上面的轨改号，旧剪辑还活着：要整批删掉重建，不能留在旧位置。
+    shifted = make_doc("block", 2)
+    kino = FakeKino()
+    publish.publish(kino, shifted, "block")
+    old = list(shifted.cues[0].clip for cue in shifted.cues if cue.clip)
+    kino.tracks = ["V1"]
+    kino.clips = {"V1": kino.clips.pop("V2", [])}
+    kino.deleted.clear()
+    kino.calls.clear()
+    publish.publish(kino, shifted, "block")
+    check("改号后旧剪辑被删掉重建",
+          old and all(str(clip_id) in kino.deleted for clip_id in old), (old, kino.deleted))
+    check("改号后发布到新字幕轨",
+          [item["track"] for item in kino.named("title.add")] == ["V2"],
+          kino.named("title.add"))
+
+    # 删掉下面的轨、再补一条空的新轨：记录名还在，但自己的剪辑已经跟着改号到
+    # 别的轨上了，也必须重建到新轨，不能继续 title.set 旧位置。
+    shifted2 = make_doc("block", 2)
+    kino = FakeKino()
+    publish.publish(kino, shifted2, "block")
+    old = [cue.clip for cue in shifted2.cues if cue.clip]
+    kino.tracks = ["V1"]
+    kino.clips = {"V1": kino.clips.pop("V2", [])}
+    kino.call("track.add", type="video")
+    kino.deleted.clear()
+    kino.calls.clear()
+    publish.publish(kino, shifted2, "block")
+    check("补了新轨也不留在旧位置",
+          old and all(str(clip_id) in kino.deleted for clip_id in old), (old, kino.deleted))
+    check("补了新轨后发布到记录轨",
+          [item["track"] for item in kino.named("title.add")] == ["V2"],
+          kino.named("title.add"))
+
+    # 记录轨直接消失：也要恢复，而不是 unknown_track；且不能退到 V1 画面轨。
+    second = make_doc("block", 1)
+    kino = FakeKino()
+    publish.publish(kino, second, "block")
+    kino.tracks.remove("V2")
+    kino.clips.pop("V2", None)
+    kino.calls.clear()
+    report = publish.publish(kino, second, "block")
+    check("轨消失时自动补轨", [item["track"] for item in kino.named("title.add")] == ["V2"],
+          kino.named("title.add"))
+    check("轨消失时说明原因", any("重新选择字幕轨" in note for note in report.notes),
+          report.notes)
+
+
 def test_clip_copies():
     print("剪辑复制方式")
     original = docmod.load_style
@@ -2831,6 +2899,7 @@ def main():
     test_clip_bind()
     test_static_clip()
     test_p1_incremental()
+    test_track_replan()
     test_clip_copies()
     test_line_start_rules()
     test_plate_media()

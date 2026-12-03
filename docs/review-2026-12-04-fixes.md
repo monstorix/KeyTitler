@@ -127,7 +127,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 | `7c24cd9` | 插件 v1 `motion.in=pop/typewriter` 引用未定义变量的崩溃 |
 | `24192e9` | 发布失败只恢复一次等待光标 |
 
-测试：timing 510 项、插件 50 项、桥接 38 项，全部通过。
+测试：timing 520 项、插件 50 项、桥接 38 项，全部通过。
 
 ## P2 文档收敛（本轮）
 
@@ -139,7 +139,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 - `visual-editor.md`：三栏→两栏、176×99 缩略图、安全框吸附未接入、不做多剪辑同屏。
 - `goal-and-scope.md`：模板描述改 v2、两页签改两页、人名条不自动拆两行。
 - `handover.md`/`rules.md`：用户规则目录统一为 `~/.local/share/titlefx/data/languages/`；
-  effects 示例改 `params`；自检数 510。
+  effects 示例改 `params`；自检数 520。
 - `animated-elements.md`：人名条默认一行、轨道取最大 V+1。
 - `fields.json` 的 note 改为“只覆盖元素级字段，剪辑级仍有专用面板”。
 
@@ -155,6 +155,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 | `8798b2b` | 批量脚本发额外文本层：`fixed:` 常量或 `cue.text`，位置/动画参数与字幕层一致 |
 | `c5886a7` | ASS 导出用剪辑自己的 `textPosX/Y`（`\an5\pos`），不再固定底边距；v2 布局先解析绝对坐标 |
 | `ac9ede0` | 底板轨不能与字幕轨相同；模板里 `role=plate` 且 `enabled:false` 时批量脚本也不铺底板 |
+| 本轮 | 发布前识别记录的字幕轨被删除/改号：记录轨缺失，或发过但记录轨上已找不到自己的剪辑（哪怕轨上没别人），都清空 `doc.tracks`（连同人名条/底板轨）重新选轨；上方轨被占就自动加轨；旧剪辑还活着也整批删掉重建，不再只报 `track_busy`，也不留在旧位置 |
 
 对应 `dev.kinoklip.titlefx/docs/readme.md` 配置项补 `plate_track` 与底板行为说明；
 桥接假命令从 27 项增到 38 项，插件规则自检 50 项。
