@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 
 from PySide6.QtCore import QEvent, QEventLoop, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage,
@@ -357,6 +358,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_timeline)
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
+        file_menu.addAction("从稿件系统拉取…", self.fetch_manuscript)
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
         file_menu.addSeparator()
@@ -1109,6 +1111,38 @@ class MainWindow(QMainWindow):
         if short:
             message += "；有 %d 句短于 6 字，Ctrl+Shift+T 整理" % short
         self.statusBar().showMessage(message)
+
+    def fetch_manuscript(self) -> None:
+        """从稿件系统拉取一篇已审稿，导入为待打轴的 cue（不碰时间码与回写）。"""
+        from .manuscriptdlg import ManuscriptDialog
+
+        published = any(cue.clip for cue in self.document.cues)
+        dialog = ManuscriptDialog(self, None, None, self.document.cue_max_chars,
+                                  bool(self.document.cues), published)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if dialog.mode == "replace":
+            if published:
+                self.statusBar().showMessage("文档已发布：替换前请先取消发布（避免孤儿剪辑）")
+                return
+            self.document.cues = []
+        self._snapshot()
+        for piece in dialog.cues:
+            self.document.cues.append(docmod.Cue(text=piece["text"], style="",
+                                                 motion="fade", kind=piece["kind"],
+                                                 speaker=piece.get("speaker") or ""))
+        meta = dict(dialog.meta)
+        meta["fetched_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.document.api = meta
+        self.dirty = True
+        self._refresh_all()
+        counts = {"vo": 0, "sync": 0, "live": 0}
+        for piece in dialog.cues:
+            counts[piece["kind"]] = counts.get(piece["kind"], 0) + 1
+        self.statusBar().showMessage(
+            "稿件 #%s（ver %s）：正文 %d · 同期声 %d · 现场声 %d"
+            % (meta.get("id") or "?", meta.get("ver") or "?",
+               counts["vo"], counts["sync"], counts["live"]))
 
     def _compositions(self) -> list:
         """媒体池里的节点合成（供编辑器下拉）；没连宿主时为空。"""

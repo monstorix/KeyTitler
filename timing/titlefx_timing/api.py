@@ -58,8 +58,10 @@ def read_env_file(path: str) -> dict:
 
 
 def load_config(env_path: str | None = None, user_path: str = USER_CONFIG) -> dict:
-    """优先级：环境变量 → 仓库根 .env → 用户配置（均只读）。"""
+    """优先级：环境变量 → 仓库根 .env / dotenv → 用户配置（均只读）。"""
     values = dict(read_env_file(env_path or os.path.join(repo_root(), ".env")))
+    if not values.get("TITLEFX_API_TOKEN"):
+        values.update(read_env_file(os.path.join(repo_root(), "dotenv")))
     try:
         if os.path.isfile(user_path):
             with open(user_path, "r", encoding="utf-8") as handle:
@@ -152,9 +154,13 @@ class Client:
         return self._request("/v1/docs/%s" % doc_id)
 
 
-def pieces(paragraphs) -> list:
-    """段落 → 规范化片段：跳过署名，剥掉段首标签，映射 kind。"""
+def pieces(paragraphs, title: str = "") -> list:
+    """段落 → 规范化片段：跳过署名/纯标签行/重复标题，剥掉段首标签，映射 kind。"""
     out = []
+    wanted_title = (title or "").strip()
+    if wanted_title.startswith("【") and "】" in wanted_title:
+        wanted_title = wanted_title[wanted_title.index("】") + 1:].strip()
+    seen = 0
     for paragraph in paragraphs or []:
         if str(paragraph.get("role") or "") == "signature":
             continue
@@ -162,18 +168,24 @@ def pieces(paragraphs) -> list:
         marker = str(paragraph.get("marker") or "")
         if marker and text.startswith(marker):
             text = text[len(marker):].strip()
-        if not text:
+        elif text.startswith("【") and "】" in text:
+            # API 没给 marker 时也剥一段段首标签（如【新媒用稿】）
+            text = text[text.index("】") + 1:].strip()
+        if not text or (text.startswith("【") and text.endswith("】")):
             continue
+        if wanted_title and seen < 3 and text == wanted_title:
+            continue
+        seen += 1
         kind = {"sync": "sync", "scene": "live"}.get(str(paragraph.get("kind") or ""), "vo")
         out.append({"kind": kind, "text": text, "index": paragraph.get("index")})
     return out
 
 
-def to_cues(paragraphs, max_chars: int | None = None) -> list:
+def to_cues(paragraphs, max_chars: int | None = None, title: str = "") -> list:
     """段落 → 待打轴 cue：正文/同期声/现场声分别按本地规则断句与拆说话人。"""
     limit = int(max_chars or segmentation.MAX_CHARS)
     cues = []
-    for piece in pieces(paragraphs):
+    for piece in pieces(paragraphs, title):
         if piece["kind"] == "vo":
             for part in segmentation.split_cue(piece["text"], limit):
                 cues.append({"kind": "vo", "speaker": "", "text": part,

@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""「从稿件系统拉取…」对话框：按日期选稿 → 预览段落 → 导入为 cue。"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QDate, Qt
+from PySide6.QtWidgets import (QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
+                               QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout)
+
+from . import api
+
+STATUS = (("已通过", 1), ("未审", 0), ("未通过", 2), ("全部", ""))
+
+
+class ManuscriptDialog(QDialog):
+    def __init__(self, parent=None, client=None, date=None, max_chars=18,
+                 has_content: bool = False, has_published: bool = False):
+        super().__init__(parent)
+        self.setWindowTitle("从稿件系统拉取")
+        self.resize(760, 560)
+        self.client = client or api.Client()
+        self.max_chars = int(max_chars)
+        self.items: list = []
+        self.cues: list = []
+        self.content: dict = {}
+        self.meta: dict = {}
+        self.mode = "append"
+        self.has_content = has_content
+        self.has_published = has_published
+
+        outer = QVBoxLayout(self)
+        top = QTableWidget(0, 4, self)
+        top.setHorizontalHeaderLabels(["标题", "记者", "更新时间", "版本"])
+        top.horizontalHeader().setStretchLastSection(False)
+        top.setColumnWidth(0, 420)
+        top.setSelectionBehavior(QTableWidget.SelectRows)
+        top.setEditTriggers(QTableWidget.NoEditTriggers)
+        top.itemSelectionChanged.connect(self._select)
+
+        controls = QHBoxLayout()
+        self.date_edit = QDateEdit(self)
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat("yyyy-MM-dd")
+        self.date_edit.setDate(QDate(date) if isinstance(date, QDate) else QDate.currentDate())
+        self.status_box = QComboBox(self)
+        for label, value in STATUS:
+            self.status_box.addItem(label, value)
+        self.refresh_button = QPushButton("刷新", self)
+        self.refresh_button.clicked.connect(self.refresh)
+        controls.addWidget(QLabel("日期"))
+        controls.addWidget(self.date_edit)
+        controls.addWidget(self.status_box)
+        controls.addWidget(self.refresh_button)
+        controls.addStretch(1)
+        outer.addLayout(controls)
+        outer.addWidget(top, 2)
+
+        self.preview = QPlainTextEdit(self)
+        self.preview.setReadOnly(True)
+        self.preview.setPlaceholderText("选中一篇稿件后，这里显示段落统计与开头几行")
+        outer.addWidget(self.preview, 1)
+
+        self.note = QLabel("", self)
+        self.note.setWordWrap(True)
+        outer.addWidget(self.note)
+
+        bottom = QHBoxLayout()
+        bottom.addWidget(QLabel("导入方式"))
+        self.mode_box = QComboBox(self)
+        self.mode_box.addItem("追加到末尾", "append")
+        self.mode_box.addItem("替换现有稿件", "replace")
+        if has_published:
+            self.mode_box.setItemText(1, "替换现有稿件（需先取消发布）")
+            self.mode_box.model().item(1).setEnabled(False)
+        self.mode_box.setToolTip("替换会清空当前 cue 列表；已发布的文档不能直接替换")
+        bottom.addWidget(self.mode_box)
+        bottom.addStretch(1)
+        self.buttons = QDialogButtonBox(self)
+        self.import_button = self.buttons.addButton("导入", QDialogButtonBox.AcceptRole)
+        self.buttons.addButton("取消", QDialogButtonBox.RejectRole)
+        self.buttons.accepted.connect(self._accept)
+        self.buttons.rejected.connect(self.reject)
+        bottom.addWidget(self.buttons)
+        outer.addLayout(bottom)
+
+        self._top = top
+        self.refresh()
+
+    # ---- 列表 ----
+    def refresh(self) -> None:
+        day = self.date_edit.date().toString("yyyy-MM-dd")
+        status = self.status_box.currentData()
+        busy(True)
+        try:
+            self.items = self.client.docs(day, status=status if status != "" else 1)
+            self.note.setText("共 %d 篇（%s）" % (len(self.items), day))
+        except api.ApiError as error:
+            self.items = []
+            self.note.setText("读取失败：%s" % error.message)
+        finally:
+            busy(False)
+        table = self._top
+        table.setRowCount(len(self.items))
+        for row, item in enumerate(self.items):
+            values = [str(item.get("title") or ""),
+                      str((item.get("reporter") or {}).get("name") or ""),
+                      str(item.get("updated_at") or ""),
+                      str(item.get("ver") or "")]
+            for column, text in enumerate(values):
+                cell = QTableWidgetItem(text)
+                cell.setToolTip(text)
+                table.setItem(row, column, cell)
+        if self.items:
+            table.selectRow(0)
+            self._select()
+        else:
+            self.preview.setPlainText("")
+
+    def _selected_item(self) -> dict | None:
+        row = self._top.currentRow()
+        if 0 <= row < len(self.items):
+            return self.items[row]
+        return None
+
+    def _select(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        busy(True)
+        try:
+            self.content = self.client.content(int(item.get("id") or 0))
+            self.cues = api.to_cues(self.content.get("paragraphs") or [], self.max_chars,
+                                    self.content.get("title") or item.get("title") or "")
+            self.meta = {"id": int(item.get("id") or 0),
+                         "ver": int(self.content.get("ver") or item.get("ver") or 0),
+                         "etag": str(self.content.get("etag") or "")}
+        except api.ApiError as error:
+            self.content, self.cues, self.meta = {}, [], {}
+            self.note.setText("读取正文失败：%s" % error.message)
+        finally:
+            busy(False)
+        paragraphs = self.content.get("paragraphs") or []
+        kinds = {"sync": 0, "scene": 0, "signature": 0}
+        for paragraph in paragraphs:
+            kind = str(paragraph.get("kind") or "")
+            if str(paragraph.get("role") or "") == "signature":
+                kinds["signature"] += 1
+            elif kind in kinds:
+                kinds[kind] += 1
+        lines = ["段落 %d ｜ 生成 %d 句 ｜ 同期声 %d ｜ 现场声 %d ｜ 署名 %d（不导入）"
+                 % (len(paragraphs), len(self.cues), kinds["sync"], kinds["scene"],
+                    kinds["signature"]), ""]
+        for cue in self.cues[:8]:
+            prefix = {"sync": "同期", "live": "现场"}.get(cue["kind"], "正文")
+            speaker = (" " + cue["speaker"]) if cue.get("speaker") else ""
+            lines.append("[%s]%s %s" % (prefix, speaker, cue["text"]))
+        self.preview.setPlainText("\n".join(lines))
+
+    # ---- 结果 ----
+    def _accept(self) -> None:
+        if not self.cues:
+            QMessageBox.information(self, "没有可导入的内容", "这篇稿件没有生成任何句子。")
+            return
+        self.mode = str(self.mode_box.currentData() or "append")
+        super().accept()
+
+
+def busy(enabled: bool) -> None:
+    if enabled:
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+    else:
+        QApplication.restoreOverrideCursor()

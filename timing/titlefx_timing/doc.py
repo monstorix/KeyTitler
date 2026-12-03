@@ -152,6 +152,7 @@ class Document:
     preset: str = "text_title"      # title.add 用的预设 id
     style: str = "broadcast"        # 默认样式 id
     language: str = "zh-Hans"      # 断句/判定规则的语言（data/languages/*.json）
+    api: dict = field(default_factory=dict)   # 稿件来源：{id, ver, etag, fetched_at}
     tracks: list = field(default_factory=list)   # 发布用的视频轨（空 = 自动取最上面几条）
     lanes: int = 2
     mode: str = "block"             # block | clips
@@ -194,8 +195,8 @@ class Document:
     def to_json(self) -> dict:
         return {"format": FORMAT, "fps": self.fps, "anchor": self.anchor,
                 "source": self.source, "media": self.media,
-                "preset": self.preset, "style": self.style,
-                "language": self.language,
+                "preset": self.preset, "style": self.style, "language": self.language,
+                "api": dict(self.api),
                 "tracks": list(self.tracks), "lanes": self.lanes, "mode": self.mode,
                 "block_max": self.block_max, "latency_ms": self.latency_ms,
                 "markers": self.markers, "save_after": self.save_after,
@@ -236,6 +237,7 @@ class Document:
         doc.preset = data.get("preset") or "text_title"
         doc.style = data.get("style") or "broadcast"
         doc.language = data.get("language") or "zh-Hans"
+        doc.api = dict(data.get("api") or {})
         doc.tracks = list(data.get("tracks") or [])
         doc.lanes = int(data.get("lanes") or 2)
         doc.mode = data.get("mode") or "block"

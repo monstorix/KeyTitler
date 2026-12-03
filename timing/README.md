@@ -477,6 +477,20 @@ dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
 填媒体池里的合成 **id 或名称**；发布时按块 `clip.add media=<id>`。
 优先级：`generator` > `composition` > `media`；找不到只提示、不中断发布。
 
+## 稿件系统（拉取已审稿）
+
+`文件 → 从稿件系统拉取…`：
+
+- token 从 `TITLEFX_API_TOKEN`、仓库根 `.env`/`dotenv`（支持 `KEY=值` 或**只放一行 token**）
+  或 `~/.config/titlefx/api.json` 读；错误信息只显示 `oa_…x4` 这种脱敏形式；
+- 日期 + 状态（默认已通过）→ 列表（标题/记者/更新时间/版本）；选中即拉正文并预览
+  “段落 / 生成句数 / 同期声 / 现场声 / 署名（不导入）”；
+- 导入：追加或替换（**已发布的文档禁止替换**，避免孤儿剪辑）；
+- 署名（`role=signature`）、纯标签行（如 `【新媒用稿】`）、与标题重复的行都不会变成字幕；
+- `doc.api` 记住 `{id, ver, etag, fetched_at}`；时间码仍全部在本地打。
+
+接口与映射细节见 `docs/manuscript-api.md`。
+
 ## 与 Kinoklip 的契约
 
 - 只读：`project.info`（fps/名字/时长）、`track.list`（静音/独奏）、`clip.list`（位置/源内起点/音量/淡变/变速）、`media.list`（媒体路径）

@@ -2106,6 +2106,64 @@ def test_api():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def test_manuscript_dialog():
+    print("拉取对话框")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.manuscriptdlg import ManuscriptDialog
+
+    application = QApplication.instance() or QApplication([])
+
+    class FakeClient:
+        def docs(self, day, status=1, page_size=100):
+            return [{"id": 7, "title": "【新媒用稿】测试稿件", "ver": 3,
+                     "updated_at": "2026-12-03 09:00:00",
+                     "reporter": {"name": "张三"}}]
+
+        def content(self, doc_id):
+            return {"id": 7, "title": "【新媒用稿】测试稿件", "ver": 3,
+                    "etag": "abc", "paragraphs": [
+                        {"index": 1, "text": "【新媒用稿】", "kind": "normal",
+                         "role": "body", "marker": ""},
+                        {"index": 2, "text": "测试稿件", "kind": "normal",
+                         "role": "body", "marker": ""},
+                        {"index": 3, "text": "今天上午县里召开冬季安全生产工作会议",
+                         "kind": "normal", "role": "lead", "marker": "【导语】"},
+                        {"index": 4, "text": "【同期声】某村村民 李四：道路修好以后出行方便多了",
+                         "kind": "sync", "role": "sync", "marker": "【同期声】"},
+                        {"index": 5, "text": "记者/张三", "kind": "normal",
+                         "role": "signature", "marker": ""},
+                    ]}
+
+    dialog = ManuscriptDialog(None, FakeClient(), None, 12, False, False)
+    dialog.show()
+    application.processEvents()
+    check("对话框列出稿件", dialog._top.rowCount() == 1, dialog._top.rowCount())
+    check("自动选中并预览", "生成" in dialog.preview.toPlainText(),
+          dialog.preview.toPlainText()[:40])
+    check("纯标签与标题不生成",
+          all(cue["text"] not in ("【新媒用稿】", "测试稿件") for cue in dialog.cues),
+          [cue["text"] for cue in dialog.cues])
+    check("同期声拆出说话人",
+          any("李四" in (cue.get("speaker") or "") for cue in dialog.cues), dialog.cues)
+    check("元数据记下 ver/etag",
+          dialog.meta.get("ver") == 3 and dialog.meta.get("etag") == "abc", dialog.meta)
+    dialog._accept()
+    check("导入返回 cue", bool(dialog.cues) and dialog.mode == "append",
+          (len(dialog.cues), dialog.mode))
+    dialog.close()
+
+    locked = ManuscriptDialog(None, FakeClient(), None, 12, True, True)
+    check("已发布时禁用替换",
+          not locked.mode_box.model().item(1).isEnabled(), "replace")
+    locked.close()
+    application.processEvents()
+
+
 def test_protocol():
     print("控制协议")
     import base64
@@ -2213,6 +2271,7 @@ def main():
     test_main_menu()
     test_template_library()
     test_api()
+    test_manuscript_dialog()
     test_style_override()
     test_template()
     test_animation()
