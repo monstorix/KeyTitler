@@ -123,7 +123,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 27 项
 | `0155672` | `is_published` 纳入 shown；关掉底板元素不再发布底板；QC 有问题退出非 0；批量脚本消费 clip.effects |
 | 本轮 | 模板库缩略图底板先画（与画布/发布层序一致）；P2 文档收敛 |
 
-测试：timing 508 项、插件 47 项、桥接 27 项，全部通过。
+测试：timing 509 项、插件 47 项、桥接 27 项，全部通过。
 
 ## P2 文档收敛（本轮）
 

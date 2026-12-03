@@ -74,7 +74,11 @@ def content_types() -> list:
 
 
 def content_type(role: str, kind: str) -> dict:
-    """按 role 优先、kind 次之判断内容类型；都不匹配时用第一个类型。"""
+    """按 role 优先、kind 次之判断内容类型；都不匹配时按“正文”。
+
+    以前回退到第一个类型（导语），一条没标 role/kind 的普通段落会被当成导语，
+    上屏后 cue.kind 也跟着错；正文是更安全的默认。
+    """
     role = str(role or "")
     kind = str(kind or "")
     for item in CONTENT_TYPES:
@@ -82,6 +86,9 @@ def content_type(role: str, kind: str) -> dict:
             return item
     for item in CONTENT_TYPES:
         if kind and kind in (item.get("kinds") or []):
+            return item
+    for item in CONTENT_TYPES:
+        if item.get("id") == "vo":
             return item
     return CONTENT_TYPES[0] if CONTENT_TYPES else {"id": "vo", "label": "正文", "cue": "vo"}
 

@@ -2414,6 +2414,9 @@ def test_api():
         lead = api_mod.to_cues(content.get("paragraphs"), 12, "", ["lead"])
         check("仅导语只取 lead 段",
               bool(lead) and {cue["index"] for cue in lead} == {1}, lead)
+        check("不匹配的内容类型回退正文",
+              manuscript.content_type("unknown-role", "unknown-kind")["id"] == "vo",
+              manuscript.content_type("unknown-role", "unknown-kind"))
         check("内容类型来自规则",
               [item["id"] for item in manuscript.content_types()]
               == ["lead", "vo", "sync", "live"],
