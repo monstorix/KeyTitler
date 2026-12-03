@@ -341,8 +341,17 @@ class _Session:
         """剪辑自己的底板素材（每个输出各自设计，没有全局默认）。"""
         return str((clip or {}).get("media") or "").strip()
 
-    def clip_plate(self, clip: dict) -> dict:
-        """剪辑的底板来源：生成器 > 节点合成 > 带 Alpha 的媒体文件。"""
+    def clip_plate(self, clip: dict, style: dict | None = None) -> dict:
+        """剪辑的底板来源：生成器 > 节点合成 > 带 Alpha 的媒体文件。
+
+        样式里的底板元素被关掉时，剪辑上残留的 media/generator 也不该再发布。
+        """
+        if style is not None:
+            plate_element = next(
+                (item for item in tplmod.normalize(style).get("elements") or []
+                 if item.get("role") == "plate"), None)
+            if plate_element is not None and not plate_element.get("enabled", True):
+                return {}
         generator = (clip or {}).get("generator") or {}
         if isinstance(generator, dict) and str(generator.get("type") or "").strip():
             return {"kind": "generator", "type": str(generator["type"]).strip(),
@@ -860,20 +869,20 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
         session.report.notes.append("逐条模式：每句一个剪辑，样式直接改剪辑就行，重建发布不需要")
 
     for cue, lane in zip(todo, lanes):
-        if (cue.is_published() and not session.rebuild
+        style = session.style(cue.style)
+        local_clip = clip or tplmod.clip_by_role(tplmod.normalize(style))
+        text_element, _extras, _plate = session.parts(style, clip=local_clip)
+        shown = session.shown(cue, local_clip, text_element)
+        if (cue.is_published(shown) and not session.rebuild
                 and not session.style_changed(cue)):
             session.report.skipped += 1
             continue
-        style = session.style(cue.style)
-        local_clip = clip or tplmod.clip_by_role(tplmod.normalize(style))
         old = cue.pub or {}
         if session.rebuild and cue.clip and cue.block == 0:
             # 逐条模式一句一个剪辑，样式就在剪辑上，没有“副本”可重建
             session.report.skipped += 1
             continue
         if cue.clip and old and cue.block == 0 and not session.rebuild:
-            text_element, _extras, _plate = session.parts(style, clip=local_clip)
-            shown = session.shown(cue, local_clip, text_element)
             same_time = old.get("start") == cue.start and old.get("end") == cue.end
             same_look = (old.get("style") == cue.style and old.get("motion") == cue.motion
                          and not session.style_changed(cue))
@@ -901,7 +910,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
             session.report.added += 1
         start = document.anchor + cue.start
         duration = int(cue.duration())
-        text_element, extras, plate = session.parts(style, clip=local_clip)
+        extras, plate = _extras, _plate
         result = session.call("title.add", preset=document.preset, track=tracks[lane],
                               at=int(start), duration=duration,
                               text=session.shown(cue, local_clip, text_element),
@@ -1154,7 +1163,7 @@ def publish_nameplates(session: _Session) -> None:
         if document.nameplate and not groups:
             session.report.notes.append("人名条：没有带说话人的同期声/现场声，跳过")
         return
-    plate_source = session.clip_plate(clip)
+    plate_source = session.clip_plate(clip, style=spec)
     pinned = bool(session.explicit_track(clip, "track"))
     text_default = (lambda: session.track_above(1)) if plate_source \
         else (lambda: session.nameplate_track())
@@ -1271,7 +1280,7 @@ def publish_statics(session: _Session, template: dict) -> None:
         text_element, extras, plate = session.parts(template, clip=clip)
         if text_element is None:
             continue
-        plate_source = session.clip_plate(clip)
+        plate_source = session.clip_plate(clip, style=template)
         pinned = bool(session.explicit_track(clip, "track"))
         if plate_source:
             text_default = lambda: session.track_above(2 * index + 1) or track
@@ -1345,7 +1354,7 @@ def publish_plate_media(session: _Session, template: dict) -> None:
     """字幕剪辑的动画底板：按块放到指定/腾出来的那条轨上。"""
     document = session.doc
     clip = tplmod.clip_by_role(tplmod.normalize(template), "subtitle") or {}
-    plate = session.clip_plate(clip)
+    plate = session.clip_plate(clip, style=template)
     if not plate:
         return
     pinned = session.explicit_track(clip, "track")
@@ -1405,7 +1414,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         document.plate_clips = []
         pinned = session.explicit_track(clip_spec, "track")
         explicit_plate = session.explicit_track(clip_spec, "plate_track")
-        if (clip_spec and session.clip_plate(clip_spec)
+        if (clip_spec and session.clip_plate(clip_spec, style=first_style)
                 and not document.plate_track and not explicit_plate):
             if pinned:
                 session.report.notes.append(

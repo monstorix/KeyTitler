@@ -567,6 +567,14 @@ def resolve_elements(style):
     return out
 
 
+def subtitle_clip(style):
+    """字幕剪辑定义（v2 的 clips[role=subtitle]），没有 v2 结构时返回空 dict。"""
+    for item in style.get("clips") or []:
+        if item.get("role") == "subtitle":
+            return item
+    return (style.get("clips") or [{}])[0]
+
+
 def subtitle_parts(style):
     """按字幕剪辑的 `elements` 取图层：(文本元素, 其他元素)；跳过 `enabled: false`。"""
     elements = [item for item in resolve_elements(style) if item.get("enabled", True)]
@@ -900,7 +908,10 @@ def emit_cue(cue, style, cfg):
     if plate_id:
         ensure_plate_bottom(clip_id, plate_id)
 
-    for effect in style.get("effects") or []:
+    # 顶层 effects 是全样式共用，clip.effects 是这一条剪辑自己的；两处都要发。
+    clip_spec = subtitle_clip(style)
+    effects = list(style.get("effects") or []) + list(clip_spec.get("effects") or [])
+    for effect in effects:
         effect_args = {"clip": clip_id, "type": effect.get("type")}
         values = effect_set_list(effect)
         if values:

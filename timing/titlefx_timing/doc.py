@@ -114,11 +114,14 @@ class Cue:
         return {"start": self.start, "end": self.end, "text": self.text,
                 "style": self.style, "motion": self.motion}
 
-    def is_published(self) -> bool:
+    def is_published(self, shown: str | None = None) -> bool:
         if self.clip <= 0 or not self.pub:
             return False
         # pub 里可能有额外字段（比如上屏用的去标点文本），只比快照里的键
-        return all(self.pub.get(key) == value for key, value in self.snapshot().items())
+        if not all(self.pub.get(key) == value for key, value in self.snapshot().items()):
+            return False
+        # 去标点开关、元素 bind 只改上屏文本：不传 shown 时维持原来的宽松判断
+        return shown is None or self.pub.get("shown") == shown
 
     def to_json(self) -> dict:
         return {"start": self.start, "end": self.end, "text": self.text,

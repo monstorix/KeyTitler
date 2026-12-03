@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 
@@ -360,6 +361,14 @@ def test_plate():
     try:
         kino = FakeKino()
         document = make_doc("block", 2)
+        style = docmod.load_style("test")
+        clip_spec = template.clip_by_role(template.normalize(style), "subtitle")
+        disabled = copy.deepcopy(style)
+        for element in disabled.get("elements") or []:
+            if element.get("role") == "plate":
+                element["enabled"] = False
+        check("关掉底板元素后不返回底板",
+              publish._Session(kino, document).clip_plate(clip_spec, style=disabled) == {})
         publish.publish(kino, document, "block")
         layers = list(kino.named("title.layer_add"))
         clip_id = document.cues[0].clip
@@ -395,6 +404,14 @@ def test_plate_repair():
     try:
         kino = FakeKino()
         document = make_doc("block", 2)
+        style = docmod.load_style("test")
+        clip_spec = template.clip_by_role(template.normalize(style), "subtitle")
+        disabled = copy.deepcopy(style)
+        for element in disabled.get("elements") or []:
+            if element.get("role") == "plate":
+                element["enabled"] = False
+        check("关掉底板元素后不返回底板",
+              publish._Session(kino, document).clip_plate(clip_spec, style=disabled) == {})
         publish.publish(kino, document, "block")
         clip_id = document.cues[0].clip
         # 模拟旧版本留下的错误层序：底板被顶到了最上
@@ -423,6 +440,14 @@ def test_style_follow():
     try:
         kino = FakeKino()
         document = make_doc("block", 2)
+        style = docmod.load_style("test")
+        clip_spec = template.clip_by_role(template.normalize(style), "subtitle")
+        disabled = copy.deepcopy(style)
+        for element in disabled.get("elements") or []:
+            if element.get("role") == "plate":
+                element["enabled"] = False
+        check("关掉底板元素后不返回底板",
+              publish._Session(kino, document).clip_plate(clip_spec, style=disabled) == {})
         publish.publish(kino, document, "block")
         check("首次发布建块", len(kino.named("title.add")) == 1)
 
@@ -560,6 +585,14 @@ def test_plate_animation():
     try:
         kino = FakeKino()
         document = make_doc("block", 2)
+        style = docmod.load_style("test")
+        clip_spec = template.clip_by_role(template.normalize(style), "subtitle")
+        disabled = copy.deepcopy(style)
+        for element in disabled.get("elements") or []:
+            if element.get("role") == "plate":
+                element["enabled"] = False
+        check("关掉底板元素后不返回底板",
+              publish._Session(kino, document).clip_plate(clip_spec, style=disabled) == {})
         publish.publish(kino, document, "block")
     finally:
         docmod.load_style = original
@@ -1168,6 +1201,14 @@ def test_keys_inside_clip():
     try:
         kino = FakeKino()
         document = make_doc("block", 2)
+        style = docmod.load_style("test")
+        clip_spec = template.clip_by_role(template.normalize(style), "subtitle")
+        disabled = copy.deepcopy(style)
+        for element in disabled.get("elements") or []:
+            if element.get("role") == "plate":
+                element["enabled"] = False
+        check("关掉底板元素后不返回底板",
+              publish._Session(kino, document).clip_plate(clip_spec, style=disabled) == {})
         publish.publish(kino, document, "block")
         check_window(kino, "块模式")
 

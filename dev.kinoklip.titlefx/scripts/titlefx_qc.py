@@ -82,6 +82,7 @@ def main():
     for line in problems:
         fx.log("  · " + line)
     fx.log("共 %d 个问题。" % len(problems))
+    sys.exit(1)          # 让 CI / 批处理能把“有问题”当失败
 
 
 if __name__ == "__main__":
