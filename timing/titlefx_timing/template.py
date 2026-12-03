@@ -143,6 +143,47 @@ def apply_override(template: dict, override: dict | None) -> dict:
     return merged
 
 
+def sparse_diff(base: dict, current: dict) -> dict:
+    """`current` 相对 `base` 的稀疏覆盖（只写变了的键）。
+
+    对话框的“应用”结果用它：没碰过的键不写进 `style_override`，换样式文件时
+    还能继续跟随；碰过的元素/剪辑字段按 id 落成 `elements`/`clips` 字典。
+    结构变化（增删剪辑/图层、剪辑顺序、名称）不在这里表达，调用方应退回整份
+    `{"template": current}`。
+    """
+    base = normalize(copy.deepcopy(base or {}))
+    current = normalize(copy.deepcopy(current or {}))
+    out: dict = {}
+    layout = {key: value for key, value in (current.get("layout") or {}).items()
+              if (base.get("layout") or {}).get(key) != value}
+    if layout:
+        out["layout"] = layout
+    if base.get("animation") != current.get("animation"):
+        out["animation"] = current.get("animation") or ""
+    elements = {}
+    base_elements = {element.get("id"): element for element in base.get("elements") or []}
+    for element in current.get("elements") or []:
+        before = base_elements.get(element.get("id")) or {}
+        changed = {key: value for key, value in element.items()
+                   if key not in ("id", "name") and before.get(key) != value}
+        if changed:
+            elements[element["id"]] = changed
+    if elements:
+        out["elements"] = elements
+    clips = {}
+    base_clips = {clip.get("id"): clip for clip in base.get("clips") or []}
+    for clip in current.get("clips") or []:
+        before = base_clips.get(clip.get("id")) or {}
+        changed = {key: value for key, value in clip.items()
+                   if key not in ("id", "name", "role", "elements")
+                   and before.get(key) != value}
+        if changed:
+            clips[clip["id"]] = changed
+    if clips:
+        out["clips"] = clips
+    return out
+
+
 def resolve(template: dict) -> list:
     """把 `to/dx/dy` 解析成绝对 `(x, y)`；返回按数组顺序（底 → 顶）的元素列表。"""
     layout = template.get("layout") or {}

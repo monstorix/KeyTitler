@@ -580,13 +580,19 @@ class ClipPage(QWidget):
     selected = Signal(str)
 
     def __init__(self, template: dict, clip_id: str, fields: dict, lines=(), parent=None,
-                 clip_fields: list | None = None, share: bool = False, compositions=()):
+                 clip_fields: list | None = None, share: bool = False, compositions=(),
+                 baseline: dict | None = None):
         super().__init__(parent)
         self.fields = fields
         self.draft = template if share else tplmod.normalize(copy.deepcopy(template))
+        # 覆盖要相对“样式文件本身”算 diff，而不是相对打开时的快照：否则没碰的键
+        # 也会被写进 override，换样式文件就不再跟随。
+        self.baseline = tplmod.normalize(copy.deepcopy(
+            template if baseline is None else baseline))
         self.clip_id = clip_id
         self.original_structure = self.structure()
         self._element_forms: dict = {}
+        self._form_defaults: dict = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -762,11 +768,17 @@ class ClipPage(QWidget):
     def element_ids(self) -> list:
         return list(self._clip_by_id().get("elements") or [])
 
-    def structure(self) -> tuple:
+    def structure(self, template: dict | None = None) -> tuple:
+        template = self.draft if template is None else template
         return tuple((clip.get("id"), tuple(clip.get("elements") or []),
                       clip.get("bind"), clip.get("copies"), clip.get("track"),
                       clip.get("plate_track"))
-                     for clip in self.draft.get("clips") or [])
+                     for clip in tplmod.clips(template))
+
+    def _names(self, template: dict | None = None) -> tuple:
+        template = self.draft if template is None else template
+        return tuple((clip.get("id"), clip.get("name") or "")
+                     for clip in tplmod.clips(template))
 
     def _element(self, element_id: str) -> dict | None:
         for element in self.draft.get("elements") or []:
@@ -801,8 +813,14 @@ class ClipPage(QWidget):
             element = self._element(element_id)
             if element is None:
                 continue
+            defaults = self._form_defaults.get(element_id) or {}
             for key, value in form.values().items():
                 if key == "enabled" and element.get("kind") != "shape":
+                    continue
+                # 表单会把缺省字段“物化”成控件默认值；模板里原本没有的键，
+                # 只有真的改过才写回，避免打开对话框就钉死一堆默认值。
+                if ((key not in element or element.get(key) in (None, ""))
+                        and defaults.get(key) == value):
                     continue
                 element[key] = value
 
@@ -814,6 +832,7 @@ class ClipPage(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self._element_forms = {}
+        self._form_defaults = {}
         row = self.list.currentRow()
         ids = self.element_ids()
         if row < 0 or row >= len(ids):
@@ -826,6 +845,7 @@ class ClipPage(QWidget):
         form.changed.connect(self.changed)
         self.element_layout.addWidget(form)
         self._element_forms[element["id"]] = form
+        self._form_defaults[element["id"]] = dict(form.values())
         self.selected.emit(element["id"])
 
     def _composition_changed(self, text: str) -> None:
@@ -919,7 +939,7 @@ class ClipPage(QWidget):
 
     def state(self) -> dict:
         """当前剪辑的一层预览数据（供合成预览使用）。"""
-        merged = tplmod.apply_override(self.draft, self._sparse())
+        merged = tplmod.normalize(copy.deepcopy(self.draft))
         text, _extras = tplmod.clip_parts(merged, self._clip_by_id(), only_enabled=False)
         plate = tplmod.find(tplmod.resolve(merged), role="plate")
         return {"title": text or {}, "plate": plate or {"enabled": False}}
@@ -997,30 +1017,22 @@ class ClipPage(QWidget):
         if "plate_track" in values:
             clip["plate_track"] = (values.get("plate_track") or "auto").strip() or "auto"
         if "media" in values:
-            clip["media"] = values["media"].strip()
+            media = values["media"].strip()
+            if media or "media" in clip:
+                clip["media"] = media
         if "composition" in values:
-            clip["composition"] = values["composition"].strip()
-
-    def _sparse(self) -> dict:
-        self._flush()
-        elements = {}
-        for element_id in self.element_ids():
-            element = self._element(element_id) or {}
-            elements[element_id] = {key: value for key, value in element.items()
-                                    if key not in ("id", "kind", "role", "name", "to")}
-        return {"layout": self.layout_form.values(),
-                "animation": self.anim_form.values().get("animation", ""),
-                "elements": elements}
+            composition = values["composition"].strip()
+            if composition or "composition" in clip:
+                clip["composition"] = composition
 
     def values(self) -> dict:
         self._sync()
-        if self.structure() != self.original_structure:
+        # 增删剪辑/图层、改顺序/名称 → 结构变了，必须落整份模板；
+        # 其余只把与样式文件不同的键写成稀疏覆盖。
+        if (self.structure() != self.structure(self.baseline)
+                or self._names() != self._names(self.baseline)):
             return {"template": self.draft}
-        sparse = self._sparse()
-        name = self.clip_form.values().get("name", "")
-        if name and name != self.original_name:
-            return {"template": self.draft}
-        return sparse
+        return tplmod.sparse_diff(self.baseline, self.draft)
 
 
 class StyleDialog(QDialog):
@@ -1035,9 +1047,11 @@ class StyleDialog(QDialog):
         self.saved_template = ""
         self.fields = docmod.load_fields()
 
-        self.style_template = tplmod.apply_override(docmod.load_style(document.style or ""),
-                                                    document.style_override)
+        self.base_template = tplmod.normalize(docmod.load_style(document.style or ""))
+        self.style_template = tplmod.apply_override(
+            copy.deepcopy(self.base_template), document.style_override)
         self.draft = self.style_template
+        self.base_nameplate = tplmod.normalize(docmod.nameplate_spec())
         self.spec = docmod.nameplate_spec(document.nameplate_override)
         self.page_for: dict = {}
         self.sub_page = None
@@ -1140,7 +1154,8 @@ class StyleDialog(QDialog):
                                               "tooltip": "仅在有动画/合成底板时生效；填同一条轨可共享"},
                                              {"key": "media", "label": "动画底板",
                                               "type": "text"}],
-                                compositions=self.compositions)
+                                compositions=self.compositions,
+                                baseline=self.base_nameplate)
         np_layout.addWidget(self.np_page, 1)
         self.np_page.preview.hide()
         self.stack.addWidget(np_page)
@@ -1271,7 +1286,8 @@ class StyleDialog(QDialog):
         if page is None:
             page = ClipPage(self.draft, clip["id"], self.fields,
                             ("这是一条字幕示例", "看看位置对不对"), self, share=True,
-                            compositions=self.compositions)
+                            compositions=self.compositions,
+                            baseline=self.base_template)
             page.preview.hide()
             page._refresh_preview = self._refresh_shared
             page.changed.connect(self._refresh_shared)
@@ -1413,8 +1429,6 @@ class StyleDialog(QDialog):
             page._sync(global_fields=False)
         if self.sub_page is not None:
             self.sub_page._sync()
-        if self._structure() != self.initial_structure:
-            return {"template": self.draft}
         return self.sub_page.values() if self.sub_page is not None else {}
 
     def nameplate_override(self) -> dict:

@@ -623,6 +623,74 @@ def test_mode_switch():
     check("切回块建一块", len(kino.named("title.add")) == 1, kino.named("title.add"))
 
 
+def test_p0_regressions():
+    print("P0 回归")
+    # 1) 模板 copies 改模式：不传 mode 也必须 force，旧块剪辑要删干净
+    document = make_doc("block", 2)
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    block_clip = document.cues[0].clip
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document)
+    check("copies 切逐条删旧块", str(block_clip) in kino.deleted, kino.deleted)
+    check("copies 切逐条建两句", len(kino.named("title.add")) == 2,
+          len(kino.named("title.add")))
+
+    # 2) 剪辑特效变化：增量解释不了，必须整块重建
+    document = make_doc("block", 1)
+    document.style_override = {"clips": {"subtitle": {"effects": [
+        {"type": "plugin:dev.kinoklip.titlefx/glow", "set": ["amount=1"]}]}}}
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    clip_id = document.cues[0].clip
+    document.style_override["clips"]["subtitle"]["effects"][0]["set"] = ["amount=2"]
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "block")
+    check("特效改动删旧块", str(clip_id) in kino.deleted, kino.deleted)
+    check("特效改动重建一块", len(kino.named("title.add")) == 1,
+          len(kino.named("title.add")))
+
+    # 3) 原地刷新不能顺手删掉用户手加的图层
+    document = make_doc("block", 2)
+    kino = FakeKino()
+    publish.publish(kino, document, "block")
+    clip_id = document.cues[0].clip
+    kino.layers.setdefault(clip_id, []).append({"layer": 999, "kind": "text"})
+    document.style_override = {"layout": {"y": 0.2}}
+    kino.calls.clear()
+    kino.deleted.clear()
+    publish.publish(kino, document, "block")
+    removed = [int(args.get("layer") or 0) for args in kino.named("title.layer_remove")]
+    check("刷新保留用户图层", 999 not in removed, removed)
+    check("刷新不删剪辑", not kino.deleted, kino.deleted)
+
+    # 4) 字幕在 V1 时不能腾轨把底板放到文字轨上
+    style = make_style(plate={"w": 1200, "h": 120})
+    style["clips"][0]["media"] = "/tmp/plate.mov"
+    document = make_doc("block", 1)
+    document.style_override = {"template": style}
+    kino = FakeKino(tracks=("V1",))
+    kino.media_frames = 200
+    report = publish.publish(kino, document, "block")
+    check("V1 不建新轨", not kino.named("track.add"), kino.named("track.add"))
+    check("V1 给出提示", any("V1" in note for note in report.notes), report.notes)
+
+    # 5) 逐条模式也要有模板里的底板元素
+    style = make_style(plate={"w": 1200, "h": 120}, copies="per_cue")
+    document = make_doc("block", 2)
+    document.style_override = {"template": style}
+    kino = FakeKino()
+    publish.publish(kino, document)
+    shapes = [item for layers in kino.layers.values() for item in layers
+              if item.get("kind") == "shape"]
+    check("逐条模式建两句", len(kino.named("title.add")) == 2,
+          len(kino.named("title.add")))
+    check("逐条模式带底板", len(shapes) >= 2, shapes)
+
+
 def test_dialog():
     print("模板编辑器")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -635,6 +703,7 @@ def test_dialog():
     from titlefx_timing.styledlg import StyleDialog
 
     dialog = StyleDialog(docmod.Document(fps=25.0, style="broadcast"))
+    check("没动过就不写覆盖", dialog.override() == {}, dialog.override())
     check("左栏列出输出剪辑",
           [dialog.clip_box.itemText(index) for index in range(dialog.clip_box.count())]
           == ["字幕", "人名条"],
@@ -656,6 +725,15 @@ def test_dialog():
     values = dialog.override()
     check("改值进覆盖", values["elements"]["sub"]["size"] == 99, values.get("elements"))
     check("只改值不写全量模板", "template" not in values, list(values))
+    check("只改值不写其它元素", list(values.get("elements", {})) == ["sub"],
+          list(values.get("elements", {})))
+
+    media_dialog = StyleDialog(docmod.Document(fps=25.0, style="variety"))
+    media_dialog.sub_page._set_media("/tmp/plate.mov")
+    media_override = media_dialog.override()
+    check("底板媒体写进剪辑覆盖",
+          media_override.get("clips", {}).get("subtitle", {}).get("media") == "/tmp/plate.mov",
+          media_override)
 
     copies_box = page.clip_form.widgets["copies"]
     copies_box.setCurrentIndex(copies_box.findData("per_cue"))
@@ -2575,6 +2653,7 @@ def main():
     test_plate_animation()
     test_follow_style()
     test_mode_switch()
+    test_p0_regressions()
     test_dialog()
     test_publish_options()
     test_lanes()
