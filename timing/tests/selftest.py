@@ -1277,6 +1277,11 @@ def test_static_clip():
         check("覆盖整段", bool(adds) and adds[0]["at"] == 25 and adds[0]["duration"] == 85,
               adds[0] if adds else None)
         check("报告计数", report.statics == 1, report.summary())
+        kino.calls.clear()
+        kino.deleted.clear()
+        again = publish.publish(kino, document, "block")
+        check("固定文本没变化不重建", again.statics == 0 and not kino.deleted,
+              (again.summary(), kino.deleted))
 
         style["clips"].append({"id": "label2", "name": "固定文本 2", "role": "label",
                                "elements": ["badge"], "bind": "fixed:OnAir",
@@ -1299,6 +1304,57 @@ def test_static_clip():
               (kino.deleted, left))
     finally:
         docmod.load_style = original
+
+
+def test_p1_incremental():
+    print("人名条/固定文本幂等与占用")
+    document = docmod.Document(fps=25.0, mode="block", style="variety")
+    document.insert(0, 25, 60, "一", style="variety")
+    document.cues[0].kind, document.cues[0].speaker = "sync", "李四"
+    document.nameplate = True
+    kino = FakeKino()
+    first = publish.publish(kino, document, "block")
+    check("首次生成人名条", first.nameplates == 1, first.summary())
+    old = list(document.nameplate_clips)
+    kino.calls.clear()
+    kino.deleted.clear()
+    second = publish.publish(kino, document, "block")
+    check("没变化时不重建人名条", second.nameplates == 0, second.summary())
+    check("没变化时不删旧人名条", not kino.deleted, kino.deleted)
+    check("没变化时不再 title.add",
+          not [item for item in kino.named("title.add") if item.get("track") == "V3"],
+          kino.named("title.add"))
+    check("旧人名条还在", set(old) <= {clip["id"] for clip in kino.clip_list("V3")},
+          kino.clip_list("V3"))
+
+    document.cues[0].speaker = "王五"
+    kino.calls.clear()
+    kino.deleted.clear()
+    third = publish.publish(kino, document, "block")
+    check("说话人变了重建人名条", third.nameplates == 1 and str(old[0]) in kino.deleted,
+          (third.summary(), kino.deleted))
+
+    # 轨上已经有别人的剪辑：先报错，不删旧人名条
+    busy = docmod.Document(fps=25.0, mode="block", style="variety")
+    busy.insert(0, 25, 60, "一", style="variety")
+    busy.cues[0].kind, busy.cues[0].speaker = "sync", "李四"
+    busy.nameplate = True
+    kino = FakeKino()
+    publish.publish(kino, busy, "block")
+    kept = list(busy.nameplate_clips)
+    kino.deleted.clear()
+    kino.call("title.add", track="V3", at=24, duration=10)
+    busy.insert(1, 300, 330, "二", style="variety")
+    busy.cues[1].kind, busy.cues[1].speaker = "sync", "张三"
+    busy.cues[1].start = 24
+    busy.cues[1].end = 40
+    try:
+        publish.publish(kino, busy, "block")
+        raised = False
+    except publish.KinoError as error:
+        raised = error.code == "track_busy"
+    check("占用时拒绝并保留旧人名条", raised and not kino.deleted and set(kept) <=
+          {clip["id"] for clip in kino.clip_list("V3")}, (raised, kino.deleted))
 
 
 def test_clip_copies():
@@ -2633,6 +2689,7 @@ def main():
     test_clip_model()
     test_clip_bind()
     test_static_clip()
+    test_p1_incremental()
     test_clip_copies()
     test_line_start_rules()
     test_plate_media()

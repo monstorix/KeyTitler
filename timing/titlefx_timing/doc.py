@@ -173,7 +173,9 @@ class Document:
     nameplate: bool = False         # 同期声/现场声旁边加“姓名条”
     nameplate_track: str = ""       # 留空 = 自动选一条非字幕轨
     nameplate_clips: list = field(default_factory=list)   # 上次生成的人名条剪辑（发布时先删）
+    nameplate_sig: str = ""         # 上次人名条的结构指纹（一致就原地跳过，不反复重建）
     static_clips: list = field(default_factory=list)      # 固定文本剪辑（绑 fixed:…、不复制）
+    static_sig: str = ""            # 上次固定文本的结构指纹
     plate_track: str = ""           # 字幕底板腾出来的轨（发布时自动记住）
     plate_clips: list = field(default_factory=list)
     nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
@@ -210,7 +212,9 @@ class Document:
                 "style_override": dict(self.style_override),
                 "nameplate": self.nameplate, "nameplate_track": self.nameplate_track,
                 "nameplate_clips": list(self.nameplate_clips),
+                "nameplate_sig": self.nameplate_sig,
                 "static_clips": list(self.static_clips),
+                "static_sig": self.static_sig,
                 "plate_track": self.plate_track, "plate_clips": list(self.plate_clips),
                 "nameplate_override": copy.deepcopy(self.nameplate_override),
                 "hidden_columns": list(self.hidden_columns),
@@ -258,7 +262,9 @@ class Document:
         doc.nameplate = bool(data.get("nameplate", False))
         doc.nameplate_track = data.get("nameplate_track") or ""
         doc.nameplate_clips = [int(value) for value in data.get("nameplate_clips") or []]
+        doc.nameplate_sig = str(data.get("nameplate_sig") or "")
         doc.static_clips = [int(value) for value in data.get("static_clips") or []]
+        doc.static_sig = str(data.get("static_sig") or "")
         doc.plate_track = data.get("plate_track") or ""
         doc.plate_clips = [int(value) for value in data.get("plate_clips") or []]
         doc.nameplate_override = copy.deepcopy(data.get("nameplate_override") or {})
