@@ -188,6 +188,8 @@ def test_export():
     }, (1920, 1080))
     check("ass 读 v2 字号", ",Test Sans,58," in ass_v2, ass_v2[:200])
     check("ass 颜色 BGR", ex.ass_color("#112233") == "&H00332211", ex.ass_color("#112233"))
+    check("ass 用剪辑位置", "{\\an5\\pos(960,961)}" in ass_v2, ass_v2[-200:])
+    check("ass 对齐改为居中", ",5,10,10,0,1" in ass_v2, ass_v2[:240])
 
 
 def test_state_roundtrip():

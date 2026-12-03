@@ -44,9 +44,19 @@ def write_vtt(rows, fps):
     return "\n".join(out)
 
 
+def ass_position(element, size):
+    """textPosX/Y 归一化、y 从底部算；ASS 的 pos 标签从左上角算。"""
+    x = float(element.get("x") or 0.5)
+    y = float(element.get("y") or 0.1)
+    return int(round(x * size[0])), int(round((1.0 - y) * size[1]))
+
+
 def write_ass(rows, fps, style, size):
     # v2 样式按字幕剪辑的文本元素取字体/颜色；旧样式退回 title 字典。
     title = fx.text_element(style) or (style.get("title") or {})
+    if "x" not in title and style.get("elements"):
+        resolved = {item.get("id"): item for item in fx.resolve_elements(style)}
+        title = resolved.get(title.get("id"), title)
     font = title.get("font") or "Sans Serif"
     font_size = int(float(title.get("size") or 52))
     outline = float(title.get("outlineWidth") or 0)
@@ -64,16 +74,19 @@ def write_ass(rows, fps, style, size):
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Default,%s,%d,%s,&H000000FF,%s,&H64000000,%d,0,0,0,100,100,0,0,1,%.1f,%d,2,10,10,40,1"
+        "Style: Default,%s,%d,%s,&H000000FF,%s,&H64000000,%d,0,0,0,100,100,0,0,1,%.1f,%d,5,10,10,0,1"
         % (font, font_size, primary, outline_colour,
            1 if title.get("bold") else 0, outline, 1 if title.get("shadow") else 0),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    pos_x, pos_y = ass_position(title, size)
+    override = "{\\an5\\pos(%d,%d)}" % (pos_x, pos_y)
     for start, end, text in rows:
-        header.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
-                      % (fx.frames_to_ass(start, fps), fx.frames_to_ass(end, fps), ass_text(text)))
+        header.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s%s"
+                      % (fx.frames_to_ass(start, fps), fx.frames_to_ass(end, fps),
+                         override, ass_text(text)))
     return "\n".join(header) + "\n"
 
 
