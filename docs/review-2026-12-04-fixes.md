@@ -142,3 +142,19 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   effects 示例改 `params`；自检数 510。
 - `animated-elements.md`：人名条默认一行、轨道取最大 V+1。
 - `fields.json` 的 note 改为“只覆盖元素级字段，剪辑级仍有专用面板”。
+
+## P2 真机能力（2026-12-04）
+
+按“先清死代码、再补真机功能”的顺序推进：
+
+| 提交 | 内容 |
+|---|---|
+| `fd58697` | 删 `PreviewCanvas`、`extra_form`、旧预览刷新钩子；测试改查“页里没有 preview” |
+| `a97f6aa` | `clip.add` 返回的是 `{"clips": [...]}`（不是 `{"clip": ...}`）；合成/节点的真实 kind 是 `compound/timeline/fusion`，两处都按宿主修正 |
+| `ecebb80` | 批量脚本按 `clip.media/composition/generator` 逐句铺底板到显式 `plate_track`：时长截断、占用检查、失败回滚、id 进状态；`plate` 随 rebuild 一起删 |
+| `8798b2b` | 批量脚本发额外文本层：`fixed:` 常量或 `cue.text`，位置/动画参数与字幕层一致 |
+| `c5886a7` | ASS 导出用剪辑自己的 `textPosX/Y`（`\an5\pos`），不再固定底边距；v2 布局先解析绝对坐标 |
+| `ac9ede0` | 底板轨不能与字幕轨相同；模板里 `role=plate` 且 `enabled:false` 时批量脚本也不铺底板 |
+
+对应 `dev.kinoklip.titlefx/docs/readme.md` 配置项补 `plate_track` 与底板行为说明；
+桥接假命令从 27 项增到 38 项，插件规则自检 50 项。
