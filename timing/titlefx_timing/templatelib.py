@@ -34,7 +34,8 @@ def render_style(style_id: str, size: tuple = THUMB) -> QImage:
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setRenderHint(QPainter.TextAntialiasing, True)
     scale = width / 1920.0
-    for element in sorted(elements, key=lambda item: item.get("role") == "plate"):
+    # 底板先画：与画布、发布层序一致，不能让缩略图里底板盖住文字
+    for element in sorted(elements, key=lambda item: item.get("role") != "plate"):
         paint_element(painter, (0, 0, width, height), scale, element)
     painter.end()
     return image
