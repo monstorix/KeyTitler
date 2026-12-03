@@ -590,6 +590,7 @@ class ClipPage(QWidget):
         self.baseline = tplmod.normalize(copy.deepcopy(
             template if baseline is None else baseline))
         self.clip_id = clip_id
+        self.lines = tuple(lines) or ("这是一条字幕示例", "看看位置对不对")
         self.original_structure = self.structure()
         self._element_forms: dict = {}
         self._form_defaults: dict = {}
@@ -802,6 +803,12 @@ class ClipPage(QWidget):
         self.list.setCurrentRow(index)
         self._show_element()
         self._refresh_preview()
+
+    def reload_from_draft(self, select: str = "") -> None:
+        """撤销/重做后按草稿重载列表和表单，不能先用旧表单 _flush 覆盖回去。"""
+        self._element_forms = {}
+        self._form_defaults = {}
+        self._rebuild(select=select)
 
     def _warn(self, text: str) -> None:
         self.warning.setText(text)
@@ -1035,6 +1042,22 @@ class ClipPage(QWidget):
         return tplmod.sparse_diff(self.baseline, self.draft)
 
 
+def _sample_lines(document) -> tuple:
+    """画布/缩略图用的示例文字：取当前文档第一句，按长度拆两行。"""
+    for cue in getattr(document, "cues", []) or []:
+        text = cue.text.strip()
+        if not text:
+            continue
+        if len(text) <= 12:
+            return (text,)
+        middle = len(text) // 2
+        cut = max(text.rfind("，", 0, middle + 3), text.rfind("。", 0, middle + 3),
+                  text.rfind(" ", 0, middle + 3))
+        cut = cut + 1 if cut >= 0 else middle
+        return (text[:cut], text[cut:])
+    return ("这是一条字幕示例", "看看位置对不对")
+
+
 class StyleDialog(QDialog):
     def __init__(self, document, parent=None, compositions=None):
         super().__init__(parent)
@@ -1043,6 +1066,7 @@ class StyleDialog(QDialog):
         self.setMinimumSize(1180, 720)
         self.resize(1280, 800)
         self.document = document
+        self.sample_lines = _sample_lines(document)
         self.reset = False
         self.saved_template = ""
         self.fields = docmod.load_fields()
@@ -1104,10 +1128,14 @@ class StyleDialog(QDialog):
         undo_button.setIcon(_icon("edit-undo", QStyle.SP_ArrowBack))
         undo_button.setToolTip("撤销（Ctrl+Z）")
         undo_button.clicked.connect(lambda: self.canvas.undo())
+        undo_button.setEnabled(False)
+        self.undo_button = undo_button
         redo_button = QToolButton()
         redo_button.setIcon(_icon("edit-redo", QStyle.SP_ArrowForward))
         redo_button.setToolTip("重做（Ctrl+Y）")
         redo_button.clicked.connect(lambda: self.canvas.redo())
+        redo_button.setEnabled(False)
+        self.redo_button = redo_button
         tool_row.addWidget(undo_button)
         tool_row.addWidget(redo_button)
         self.guides_box = QCheckBox("参考线")
@@ -1133,6 +1161,10 @@ class StyleDialog(QDialog):
         tool_row.addWidget(self.align_button)
         right_layout.addLayout(tool_row)
         self.canvas = CanvasEditor(right)
+        self.canvas.undoRedoState.connect(
+            lambda undo, redo: (self.undo_button.setEnabled(undo),
+                                self.redo_button.setEnabled(redo)))
+        self.canvas.changed.connect(self._canvas_restored)
         self.canvas.setMinimumWidth(460)
         right_layout.addWidget(self.canvas, 1)
         columns.addWidget(right, 2)
@@ -1267,6 +1299,13 @@ class StyleDialog(QDialog):
             self.canvas.set_selected(element["id"])
         self.canvas.update()
 
+    def _canvas_restored(self) -> None:
+        """画布撤销/重做后，右栏表单与图层列表跟着回到草稿状态。"""
+        page = self.current_page()
+        if page is not None:
+            page.reload_from_draft(select=self.canvas.selected_id)
+        self._refresh_shared()
+
     def _canvas_delete(self, element_id: str) -> None:
         page = self.current_page()
         if page is not None:
@@ -1285,7 +1324,7 @@ class StyleDialog(QDialog):
         page = self.page_for.get(clip["id"])
         if page is None:
             page = ClipPage(self.draft, clip["id"], self.fields,
-                            ("这是一条字幕示例", "看看位置对不对"), self, share=True,
+                            self.sample_lines, self, share=True,
                             compositions=self.compositions,
                             baseline=self.base_template)
             page.preview.hide()
@@ -1316,9 +1355,11 @@ class StyleDialog(QDialog):
             page = self._ensure_page(clips[index])
             self.sub_page = page
             self.stack.setCurrentWidget(page)
+            self.canvas.set_lines(page.lines)
             self.canvas.set_template(page.draft, page.clip_id)
         else:
             self.stack.setCurrentWidget(self.np_container)
+            self.canvas.set_lines(self.np_page.lines)
             self.canvas.set_template(self.np_page.draft, "nameplate")
         self._refresh_shared()
 

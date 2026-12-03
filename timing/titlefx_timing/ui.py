@@ -16,7 +16,8 @@ import time
 from PySide6.QtCore import QEvent, QEventLoop, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage,
                           QKeySequence, QPainter, QPen)
-from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
+                               QApplication,
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -614,7 +615,21 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         self.dirty = False
 
+    def _confirm_discard(self) -> bool:
+        """换文档/关窗前确认：有改动就先问，别静默丢掉。"""
+        if not self.dirty:
+            return True
+        answer = QMessageBox.question(self, "还没保存", "文档有改动，保存吗？",
+                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if answer == QMessageBox.Cancel:
+            return False
+        if answer == QMessageBox.Save:
+            return bool(self.save_document())
+        return True
+
     def open_document(self) -> None:
+        if not self._confirm_discard():
+            return
         path, _ = QFileDialog.getOpenFileName(self, "打开 cue 文档", "",
                                               "titlefx cues (*.titlefx.json);;JSON (*.json)")
         if not path:
@@ -1983,7 +1998,8 @@ class MainWindow(QMainWindow):
         if event.type() != QEvent.KeyPress:
             return super().eventFilter(obj, event)
         focus = QApplication.focusWidget()
-        if isinstance(focus, (QLineEdit, QAbstractSpinBox)):
+        if isinstance(focus, (QLineEdit, QAbstractSpinBox, QComboBox, QAbstractButton)):
+            # 输入框/下拉框/按钮自己要用空格、方向键、回车，别被播放快捷键抢走。
             return super().eventFilter(obj, event)
         keys = event.key()
         mods = event.modifiers()
@@ -2032,15 +2048,9 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def closeEvent(self, event) -> None:
-        if self.dirty:
-            answer = QMessageBox.question(self, "还没保存", "文档有改动，保存吗？",
-                                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
-            if answer == QMessageBox.Cancel:
-                event.ignore()
-                return
-            if answer == QMessageBox.Save and not self.save_document():
-                event.ignore()
-                return
+        if not self._confirm_discard():
+            event.ignore()
+            return
         self.player.stop()
         self.previewer.stop()
         self.kino.close()

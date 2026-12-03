@@ -922,6 +922,17 @@ def test_dialog():
     check("新图层被选中",
           dialog.canvas.selected_id in page.element_ids(), dialog.canvas.selected_id)
 
+    # 撤销后右栏表单必须跟着回到草稿，而不是下次 _flush 把旧值写回去
+    dialog.sub_page.select_by_id("sub")
+    form = dialog.sub_page._element_forms.get("sub")
+    before = form.widgets["size"].value()
+    dialog.canvas._snapshot()
+    form.widgets["size"].setValue(before + 20)   # 只改控件、不 flush
+    dialog.canvas.undo()
+    form = dialog.sub_page._element_forms.get("sub")
+    after = form.widgets["size"].value()
+    check("撤销后右栏表单同步", after == before, (before, after))
+
     dialog.apply_button.click()
     check("应用按钮会接受", dialog.result() == int(dialog.DialogCode.Accepted), dialog.result())
     for window in (dialog, guard):

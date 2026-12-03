@@ -182,6 +182,7 @@ class CanvasEditor(QWidget):
     createRequested = Signal(dict)                 # 完整元素字典（已算好位置尺寸）
     deleteRequested = Signal(str)
     undoRedoState = Signal(bool, bool)
+    changed = Signal()                             # 撤销/重做后，表单要跟着重载
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -200,6 +201,7 @@ class CanvasEditor(QWidget):
         self._text_edit: QLineEdit | None = None
         self._marquee: tuple | None = None
         self.guides = True
+        self.lines = SAMPLE_LINES
 
     # ---- 数据 ----
     def set_template(self, draft: dict, clip_id: str, selected: str = "") -> None:
@@ -226,6 +228,20 @@ class CanvasEditor(QWidget):
     def set_guides(self, visible: bool) -> None:
         self.guides = bool(visible)
         self.update()
+
+    def set_lines(self, lines) -> None:
+        """画布上的示例文字：用当前文档的第一句，而不是永远同一句示例。"""
+        lines = tuple(line for line in (lines or ()) if str(line).strip())
+        self.lines = lines or SAMPLE_LINES
+        self.update()
+
+    def lines_for(self, element: dict) -> tuple:
+        if element.get("kind") == "shape":
+            return self.lines
+        fixed = str(element.get("text") or "").strip()
+        if fixed:
+            return tuple(fixed.splitlines()) or self.lines
+        return self.lines
 
     def handle_at(self, pos: QPointF) -> int:
         """选中的形状上，哪个控制点被按到（-1 = 没有）。"""
@@ -268,7 +284,8 @@ class CanvasEditor(QWidget):
 
     def element_rect(self, element: dict) -> QRectF:
         frame = self.frame()
-        return element_rect_in(frame, frame.width() / 1920.0, element)
+        return element_rect_in(frame, frame.width() / 1920.0, element,
+                               self.lines_for(element))
 
     def handles(self, rect: QRectF) -> list:
         """TL、T、TR、R、BR、B、BL、L（与 Kinoklip 同序）。"""
@@ -367,7 +384,7 @@ class CanvasEditor(QWidget):
 
     def _paint_element(self, painter: QPainter, frame: QRectF, scale: float,
                        element: dict) -> None:
-        paint_element(painter, frame, scale, element)
+        paint_element(painter, frame, scale, element, self.lines_for(element))
 
     # ---- 交互 ----
     def mousePressEvent(self, event) -> None:
@@ -517,7 +534,9 @@ class CanvasEditor(QWidget):
                                  centre_y - state["parent_y"])
 
     def keyPressEvent(self, event) -> None:
-        step = 1.0 / max(1.0, self.frame().width())
+        frame = self.frame()
+        step_x = 1.0 / max(1.0, frame.width())
+        step_y = 1.0 / max(1.0, frame.height())
         if event.key() == Qt.Key_Delete and self.selected_id:
             self.deleteRequested.emit(self.selected_id)
             return
@@ -536,9 +555,10 @@ class CanvasEditor(QWidget):
             mx, my = deltas[event.key()]
             factor = 10 if event.modifiers() & Qt.ShiftModifier else 1
             self._snapshot()
-            self.moveRequested.emit(self.selected_id,
-                                    float(element.get("dx") or 0) + mx * step * factor,
-                                    float(element.get("dy") or 0) + my * step * factor)
+            self.moveRequested.emit(
+                self.selected_id,
+                float(element.get("dx") or 0) + mx * step_x * factor,
+                float(element.get("dy") or 0) + my * step_y * factor)
             self._emit_undo_state()
             return
         super().keyPressEvent(event)
@@ -562,6 +582,8 @@ class CanvasEditor(QWidget):
         snapshot = self._undo.pop()
         self.draft.clear()
         self.draft.update(snapshot)
+        self._emit_undo_state()
+        self.changed.emit()
         self.update()
 
     def redo(self) -> None:
@@ -571,6 +593,8 @@ class CanvasEditor(QWidget):
         snapshot = self._redo.pop()
         self.draft.clear()
         self.draft.update(snapshot)
+        self._emit_undo_state()
+        self.changed.emit()
         self.update()
 
     def _next_id(self) -> str:
