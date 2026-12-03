@@ -1,6 +1,6 @@
 # Title FX — 给 Kinoklip 用的特效字幕插件（独立工作目录）
 
-��库：<https://github.com/monstorix/KeyTitler>（初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；
+仓库：<https://github.com/monstorix/KeyTitler>（初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；
 老的 SHA-1 工具链需 git ≥ 2.42）。
 
 **接手先读 [`docs/handover.md`](docs/handover.md)**：架构、命令契约、发布流程、关键决策、
