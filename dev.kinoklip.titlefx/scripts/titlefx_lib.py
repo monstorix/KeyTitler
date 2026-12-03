@@ -472,30 +472,149 @@ def allocate_lanes(cues, lane_count, gap):
 
 
 # ---------------------------------------------------------------------------
-# 样式
+# 样式（v2：layout + elements + clips + animation）
 # ---------------------------------------------------------------------------
+
+# 文本元素能写进 title.set 的字段（与 timing/titlefx_timing/template.py 的 TEXT_KEYS 一致）
+TEXT_KEYS = ("size", "font", "color", "bold", "italic", "underline", "strikethrough",
+             "align", "anchor", "tracking", "lineSpacing", "outlineColor", "outlineWidth",
+             "shadow", "bgEnabled", "bgColor", "bgOpacity")
+
+# 逐条生成时也用得上的可选文本参数（v2 模板不写，v1 样式可能带）
+EXTRA_TEXT_KEYS = ("writeOnStart", "writeOnEnd", "scroll")
+
+# 形状元素的字段 → 命令参数名
+SHAPE_KEYS = (("shape", "shapeType"), ("w", "shapeWidth"), ("h", "shapeHeight"),
+              ("radius", "cornerRadius"), ("fill", "color"), ("fillOpacity", "fillOpacity"),
+              ("outlineColor", "outlineColor"), ("outlineWidth", "outlineWidth"),
+              ("rotation", "layerRotation"), ("opacity", "layerOpacity"))
+
+# 与 timing/data/animations/*.json 的四个内置动效保持一致；用户目录同名文件优先。
+DEFAULT_ANIMATIONS = {
+    "fade": {"in_frames": 6, "in_interp": "easeOut", "in_shift_y": 0, "in_scale": 0,
+             "out_frames": 4, "out_interp": "easeIn"},
+    "slide_up": {"in_frames": 8, "in_interp": "easeOut", "in_shift_y": -0.06, "in_scale": 0,
+                 "out_frames": 4, "out_interp": "easeIn"},
+    "slide_x": {"in_frames": 8, "in_interp": "easeOut", "in_shift_x": 0.08,
+                "out_frames": 4, "out_interp": "easeIn"},
+    "pop": {"in_frames": 10, "in_interp": "easeOut", "in_shift_y": 0, "in_scale": -12,
+            "out_frames": 4, "out_interp": "easeIn"},
+}
+
+
+def style_dirs():
+    """样式/模板查找顺序与打轴台一致：插件 styles → 插件 templates → 用户模板。"""
+    return [
+        os.path.join(PLUGIN_DIR, "styles"),
+        os.path.join(PLUGIN_DIR, "templates"),
+        os.path.join(os.path.expanduser("~"), ".local", "share", "titlefx", "templates"),
+    ]
 
 
 def load_style(style_id):
-    path = os.path.join(PLUGIN_DIR, "styles", "%s.json" % style_id)
-    if not os.path.isfile(path):
-        available = sorted(n[:-5] for n in os.listdir(os.path.join(PLUGIN_DIR, "styles"))
-                           if n.endswith(".json"))
-        raise Abort("没有样式 %r（可用：%s）" % (style_id, ", ".join(available)))
-    with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+    for folder in style_dirs():
+        path = os.path.join(folder, "%s.json" % style_id)
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+    available = sorted({name[:-5] for folder in style_dirs() if os.path.isdir(folder)
+                        for name in os.listdir(folder) if name.endswith(".json")})
+    raise Abort("没有样式 %r（可用：%s）" % (style_id, ", ".join(available)))
 
 
 def _value_text(value):
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float):
-        return ("%g" % value)
+        text = ("%.4f" % value).rstrip("0").rstrip(".")
+        return text or "0"
     return str(value)
 
 
+def resolve_elements(style):
+    """把 v2 的 `to/dx/dy` 解析成绝对 `(x, y)`；返回底 → 顶的元素列表。"""
+    layout = style.get("layout") or {}
+    group = {"x": float(layout.get("x", 0.5)), "y": float(layout.get("y", 0.1))}
+    resolved = {}
+    out = []
+    for element in style.get("elements") or []:
+        anchor = element.get("to") or "group"
+        if anchor == "frame":
+            parent = {"x": 0.5, "y": 0.5}
+        elif anchor == "group":
+            parent = group
+        else:
+            parent = resolved.get(anchor, group)
+        x = float(parent["x"]) + float(element.get("dx") or 0)
+        y = float(parent["y"]) + float(element.get("dy") or 0)
+        item = dict(element, x=x, y=y)
+        resolved[item.get("id")] = item
+        out.append(item)
+    return out
+
+
+def subtitle_parts(style):
+    """按字幕剪辑的 `elements` 取图层：(文本元素, 其他元素)；跳过 `enabled: false`。"""
+    elements = [item for item in resolve_elements(style) if item.get("enabled", True)]
+    clip = None
+    for item in style.get("clips") or []:
+        if item.get("role") == "subtitle":
+            clip = item
+            break
+    if clip is None and style.get("clips"):
+        clip = style["clips"][0]
+    if clip:
+        wanted = set(clip.get("elements") or [])
+        chosen = [item for item in elements if item.get("id") in wanted]
+        if chosen:
+            elements = chosen
+    text = next((item for item in elements if item.get("kind") == "text"), None)
+    extras = [item for item in elements if item is not text]
+    return text, extras
+
+
+def text_element(style):
+    """字幕用的文本元素（已解析绝对坐标）；v1 样式返回 None。"""
+    text, _extras = subtitle_parts(style)
+    return text
+
+
+def text_params(element):
+    out = []
+    for key in TEXT_KEYS:
+        if key not in element:
+            continue
+        value = element[key]
+        if isinstance(value, str) and not value:
+            continue            # 空字体名 = 用宿主默认，不写
+        out.append("%s=%s" % (key, _value_text(value)))
+    for key in EXTRA_TEXT_KEYS:
+        if key in element:
+            out.append("%s=%s" % (key, _value_text(element[key])))
+    out.append("textPosX=%s" % _value_text(element.get("x", 0.5)))
+    out.append("textPosY=%s" % _value_text(element.get("y", 0.1)))
+    return out
+
+
+def shape_params(element):
+    out = []
+    for key, param in SHAPE_KEYS:
+        if key in element:
+            out.append("%s=%s" % (param, _value_text(element[key])))
+    out.append("textPosX=%s" % _value_text(element.get("x", 0.5)))
+    out.append("textPosY=%s" % _value_text(element.get("y", 0.1)))
+    return out
+
+
 def title_set_list(style):
-    """样式字典 → title.add/title.set 的 --set 列表（键名与 ParamKeys 一致）。"""
+    """样式字典 → title.add/title.set 的 --set 列表（键名与 ParamKeys 一致）。
+
+    v2 样式按 `clips[role=subtitle]` 的第一个文本元素取值；没有 `elements` 的旧样式
+    仍按 `title` 字典读，避免用户手里的老文件直接失效。
+    """
+    if style.get("elements"):
+        element = text_element(style)
+        return text_params(element) if element else []
     title = style.get("title") or {}
     out = []
     for key in ("size", "font", "color", "bold", "italic", "underline", "strikethrough",
@@ -505,6 +624,29 @@ def title_set_list(style):
         if key in title:
             out.append("%s=%s" % (key, _value_text(title[key])))
     return out
+
+
+def animation_spec(spec):
+    """动画：字典直接用；名字先查用户覆盖，再落到内置四个动效。"""
+    if isinstance(spec, dict):
+        return spec
+    name = str(spec or "").strip()
+    if not name:
+        return {}
+    for folder in (
+        # 用户覆盖（与打轴台同一目录）
+        os.path.join(os.path.expanduser("~"), ".local", "share", "titlefx", "data", "animations"),
+        # 仓库开发态：timing/data/animations 是权威定义；安装后这个路径不存在
+        os.path.join(PLUGIN_DIR, "..", "timing", "data", "animations"),
+    ):
+        path = os.path.join(folder, "%s.json" % name)
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    return json.load(fh)
+            except (OSError, ValueError):
+                pass
+    return dict(DEFAULT_ANIMATIONS.get(name) or {})
 
 
 def effect_set_list(effect):
@@ -605,8 +747,44 @@ def describe_cue(cue):
 # ---------------------------------------------------------------------------
 
 
-def apply_motion(clip_id, cue, style):
-    """入场/退场关键帧。写死帧数，所以拖边界后需要重新跑一次。"""
+def _apply_animation(clip_id, cue, anim, base, layer=0):
+    """按 v2 `animation` 记录给一个图层打首尾关键帧（语义与打轴台逐条发布一致）。"""
+    if not anim:
+        return
+    start = int(cue.start)
+    duration = max(1, int(cue.duration()))
+    in_frames = max(0, int(anim.get("in_frames") or 0))
+    out_frames = max(0, int(anim.get("out_frames") or 0))
+    in_interp = str(anim.get("in_interp") or "easeOut")
+    out_interp = str(anim.get("out_interp") or "easeIn")
+    hold = "hold"
+
+    def key(param, offset, value, interp):
+        call("keyframe.set", clip=clip_id, layer=layer, param=param,
+             at=start + int(offset), value=_value_text(value), interp=interp)
+
+    if 0 < in_frames < duration:
+        key("layerOpacity", 0, 0, in_interp)
+        if anim.get("in_shift_x") and base.get("x") is not None:
+            key("textPosX", 0, float(base["x"]) + float(anim["in_shift_x"]), in_interp)
+            key("textPosX", in_frames, base["x"], hold)
+        if anim.get("in_shift_y") and base.get("y") is not None:
+            key("textPosY", 0, float(base["y"]) + float(anim["in_shift_y"]), in_interp)
+            key("textPosY", in_frames, base["y"], hold)
+        if anim.get("in_scale") and base.get("size") is not None:
+            key("size", 0, float(base["size"]) + float(anim["in_scale"]), in_interp)
+            key("size", in_frames, base["size"], hold)
+        key("layerOpacity", in_frames, 100, hold)
+    else:
+        key("layerOpacity", 0, 100, hold)
+    if 0 < out_frames < duration:
+        last = duration - 1
+        key("layerOpacity", max(0, last - out_frames), 100, out_interp)
+        key("layerOpacity", last, 0, hold)
+
+
+def _apply_legacy_motion(clip_id, cue, style):
+    """旧的 `motion` 记录（v1 样式）：保留原样，避免用户手里的老样式失效。"""
     motion = style.get("motion") or {}
     kind_in = motion.get("in") or "none"
     frames_in = max(1, int(motion.get("inFrames") or 12))
@@ -643,7 +821,35 @@ def apply_motion(clip_id, cue, style):
         call("keyframe.set", clip=clip_id, param="opacity", at=end, value="0", interp="easeIn")
 
 
+def apply_motion(clip_id, cue, style, base=None):
+    """入场/退场关键帧：v2 用 `animation`，老样式退回 `motion`。
+
+    写死帧数，所以拖过剪辑边界后要重跑一次；`in_frames` 比整句还长时退化为硬切。
+    """
+    anim = animation_spec(style.get("animation"))
+    if anim:
+        _apply_animation(clip_id, cue, anim, base or {})
+        return
+    _apply_legacy_motion(clip_id, cue, style)
+
+
+def ensure_plate_bottom(clip_id, plate_id):
+    """底板必须在文字下面：先查层序，需要才移动（已是最底时 layer_move 会报错）。"""
+    if plate_id <= 0:
+        return
+    layers = call("title.layer_list", clip=clip_id).get("layers") or []
+    order = [int(item.get("index") or 0) for item in layers]
+    try:
+        index = order.index(plate_id)
+    except ValueError:
+        return
+    if index > 0:
+        call("title.layer_move", clip=clip_id, layer=plate_id, by=-index)
+
+
 def emit_cue(cue, style, cfg):
+    text, extras = subtitle_parts(style) if style.get("elements") else (None, [])
+    text = text or {}
     args = {
         "preset": cfg.get("preset") or "title_typewriter",
         "track": cue.track,
@@ -658,7 +864,27 @@ def emit_cue(cue, style, cfg):
         raise Abort("title.add 没有返回剪辑 id：%r" % (result,))
     cue.clip = clip_id
 
-    apply_motion(clip_id, cue, style)
+    apply_motion(clip_id, cue, style, base=text)
+
+    # 底板/其他形状：按 clip 的 elements 顺序加层，底板最后压回最底。
+    # 额外文本层（例如人名条的职务）不在批量生成里出现，这里只处理形状。
+    plate_id = 0
+    for element in extras:
+        if element.get("kind") != "shape":
+            continue
+        layer = call("title.layer_add", clip=clip_id, kind="shape",
+                     shape=element.get("shape", "rect"),
+                     set=shape_params(element))
+        layer_id = int(layer.get("layer") or 0)
+        if layer_id <= 0:
+            continue
+        if element.get("role") == "plate":
+            plate_id = layer_id
+        _apply_animation(clip_id, cue,
+                         animation_spec(element.get("animation") or style.get("animation")),
+                         element, layer=layer_id)
+    if plate_id:
+        ensure_plate_bottom(clip_id, plate_id)
 
     for effect in style.get("effects") or []:
         effect_args = {"clip": clip_id, "type": effect.get("type")}

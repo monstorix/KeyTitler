@@ -135,6 +135,14 @@ def test_export():
     ass = ex.write_ass(rows, 25, {"title": {"size": 52}}, (1920, 1080))
     check("ass 解析头", "[Script Info]" in ass and "[Events]" in ass, ass[:40])
     check("ass 换行", "第一行\\N第二行" in ass, ass[-200:])
+    ass_v2 = ex.write_ass(rows, 25, {
+        "layout": {"x": 0.5, "y": 0.11},
+        "elements": [{"id": "sub", "kind": "text", "role": "subtitle", "to": "group",
+                      "size": 58, "font": "Test Sans", "color": "#fff2a8", "bold": True,
+                      "outlineColor": "#20103a", "outlineWidth": 5, "shadow": True}],
+        "clips": [{"id": "subtitle", "role": "subtitle", "elements": ["sub"]}],
+    }, (1920, 1080))
+    check("ass 读 v2 字号", ",Test Sans,58," in ass_v2, ass_v2[:200])
     check("ass 颜色 BGR", ex.ass_color("#112233") == "&H00332211", ex.ass_color("#112233"))
 
 

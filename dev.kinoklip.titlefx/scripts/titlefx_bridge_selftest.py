@@ -18,7 +18,8 @@ import titlefx_lib as fx
 KNOWN_COMMANDS = {
     "project.info", "track.list", "track.add", "clip.list", "clip.move", "clip.trim",
     "clip.delete", "title.add", "title.set", "title.layer_list", "title.layer_add",
-    "keyframe.set", "effect.add", "effect.set", "effect.stack", "media.list", "marker.list",
+    "title.layer_move", "keyframe.set", "effect.add", "effect.set", "effect.stack",
+    "media.list", "marker.list",
 }
 
 
@@ -27,6 +28,7 @@ class FakeBridge:
         self.calls = []
         self.tracks = [{"track": "V1", "type": "video"}, {"track": "V2", "type": "video"}]
         self.clips = {}
+        self.layers = {}
         self.next_id = 100
         self.assigned = []
 
@@ -53,10 +55,28 @@ class FakeBridge:
         if command == "title.add":
             self.next_id += 1
             self.assigned.append(self.next_id)
+            self.layers[self.next_id] = [{"index": 0, "kind": "text"}]
             return {"clip": {"id": self.next_id, "track": args["track"],
                              "start": args["at"], "duration": args["duration"]}}
+        if command == "title.layer_add":
+            layers = self.layers.setdefault(args["clip"], [{"index": 0, "kind": "text"}])
+            index = len(layers)
+            layers.append({"index": index, "kind": args.get("kind", "text")})
+            return {"layer": index}
         if command == "title.layer_list":
-            return {"layers": [{"index": 0, "kind": "text", "text": "x"}]}
+            return {"layers": [dict(item) for item in
+                               self.layers.get(args["clip"], [{"index": 0, "kind": "text"}])]}
+        if command == "title.layer_move":
+            layers = self.layers.get(args["clip"], [])
+            ids = [item["index"] for item in layers]
+            if args["layer"] not in ids:
+                return {}
+            index = ids.index(args["layer"])
+            target = max(0, min(len(layers) - 1, index + int(args.get("by") or 0)))
+            layers.insert(target, layers.pop(index))
+            for position, item in enumerate(layers):
+                item["index"] = position
+            return {}
         return {}
 
     def emitted(self, command):
@@ -105,12 +125,9 @@ def main():
         check("重叠句分到不同轨道", adds[0]["track"] != adds[1]["track"],
               [a["track"] for a in adds])
         check("set 里有字号", any(v.startswith("size=") for v in adds[0]["set"]), adds[0]["set"])
-        keys = fake.emitted("keyframe.set")
-        check("打上淡入关键帧", any(k["param"] == "opacity" and k["value"] == "0" for k in keys), keys)
-        check("关键帧时间在剪辑内",
-              all(k["at"] <= 140 for k in keys), [k["at"] for k in keys])
-        check("关键帧用 clip id", all(k["clip"] in set(fake.assigned) for k in keys),
-              [k["clip"] for k in keys])
+        check("set 带组位置", any(v == "textPosY=0.08" for v in adds[0]["set"]), adds[0]["set"])
+        check("静态样式不打关键帧", not fake.emitted("keyframe.set"),
+              fake.emitted("keyframe.set"))
         check("样式没有特效时不加特效", not fake.emitted("effect.add"), fake.emitted("effect.add"))
 
         state = fx.load_state()
@@ -122,6 +139,30 @@ def main():
         check("重跑可执行", result2["emitted"] == 1, result2)
         check("重跑仍用第一道", fake.emitted("title.add")[0]["track"] == "V1",
               fake.emitted("title.add")[0]["track"])
+
+        # v2 animation：与打轴台逐条发布同一套关键帧语义（基础层 + 层属性）
+        animated = dict(fx.load_style("broadcast"), animation="fade")
+        fake.calls.clear()
+        fx.build([fx.Cue("淡入句", 300, 340)], cfg, style=animated)
+        keys = fake.emitted("keyframe.set")
+        check("按 animation 打淡入关键帧",
+              any(k["param"] == "layerOpacity" and k["value"] == "0" for k in keys), keys)
+        check("动画关键帧落在基础层", all(k.get("layer") == 0 for k in keys), keys)
+        check("关键帧时间在剪辑内", all(300 <= k["at"] <= 339 for k in keys), keys)
+        check("关键帧用 clip id", all(k["clip"] in set(fake.assigned) for k in keys),
+              [k["clip"] for k in keys])
+
+        # v2 底板：按 clip 的 elements 加形状层，并压回文字下面
+        newsbar = fx.load_style("newsbar")
+        check("模板可当样式加载", newsbar.get("id") == "newsbar", newsbar.get("id"))
+        fake.calls.clear()
+        fx.build([fx.Cue("底板句", 400, 440)], cfg, style=newsbar)
+        layer_adds = fake.emitted("title.layer_add")
+        check("按 v2 加底板形状层",
+              bool(layer_adds) and layer_adds[0].get("kind") == "shape"
+              and "shapeWidth=1500" in layer_adds[0].get("set", []), layer_adds)
+        moves = fake.emitted("title.layer_move")
+        check("底板压回最底", bool(moves) and moves[0].get("by") == -1, moves)
 
         # 带特效的样式
         style = fx.load_style("variety")

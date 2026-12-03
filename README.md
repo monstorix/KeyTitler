@@ -149,8 +149,8 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zi
 
 ```sh
 cd dev.kinoklip.titlefx
-python3 scripts/titlefx_selftest.py          # 41 项规则与格式
-python3 scripts/titlefx_bridge_selftest.py   # 21 项，假命令层跑完整生成流程
+python3 scripts/titlefx_selftest.py          # 42 项规则与格式
+python3 scripts/titlefx_bridge_selftest.py   # 27 项，假命令层跑完整生成流程
 ```
 
 仍需在真机确认：`plugin validate`（GL 3.3 / ES 3.0 双编译）、`plugin render preview`（四个着色器出图）、

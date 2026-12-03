@@ -223,6 +223,8 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | 中文断句句首出现"的/地/和" | 没有行首禁则 | `no_line_start` 软禁则（40 代价） |
 | 稿件正文里出现"【新媒用稿】/标题行" | API 只去了部分标题，标签行是独立段落 | 纯标签行跳过、剥段首 `【…】`、与（剥过标签的）标题比对跳过 |
 | 导语在类型列显示为"正文" | 只有 kind，没有 content | `Cue.content` + 表格/下拉/过滤同源 |
+| 批量脚本生成的字幕没有字号/位置/动效 | 样式已升 v2（`elements/clips/animation`），脚本仍读 v1 的 `title/motion` | `titlefx_lib` 按 v2 解析 `layout+elements+clips`、`animation` 与底板层；ASS 导出同源 |
+| 仓库里出现 `dotenv.bak`（含 API token） | `.gitignore` 只挡 `.env` 与 `dotenv` | 加 `dotenv.*` / `*.bak`；已 amend 该提交并从历史移除、force-push；token 需轮换 |
 
 ## 14. 待办 / Backlog
 

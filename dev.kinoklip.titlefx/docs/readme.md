@@ -54,7 +54,10 @@ Title 剪辑走正常图层路径，能挂任意特效与关键帧。所以本�
 
 1. **准备文本**：File > Import > Subtitle 导入 `.srt` / `.vtt`（进媒体池即可，**不要**拖到时间轴），
    或者把唱词文本放到插件目录并在 `titlefx.config.json` 里写 `"source": "text"` 与 `"text": "台词.txt"`。
-2. **选样式**：改 `"style"`（`broadcast` / `variety` / `film`），或直接用预设对已有字幕条套外观。
+2. **选样式**：改 `"style"`——`styles/*.json`（`broadcast` / `variety` / `film`）或 `templates/*.json`（如 `newsbar`）。
+   脚本按 v2 模型解析：`layout + elements` 折成绝对坐标，字幕剪辑的第一个文本元素作为基础层，
+   底板形状层加在最底，`animation` 决定首尾关键帧（`fade` / `slide_up` / `slide_x` / `pop`，
+   也可在样式里直接写字典）；`motion` 只作为旧样式（v1）的兼容路径。也可以直接用预设对已有字幕条套外观。
 3. **生成**：Workspace > Scripts > 「字幕 · 批量：从 SRT/VTT/唱词生成」。
    它按 42 字/行、两行上限做禁则断行，把句子分配到 2–3 条视频轨（车道），逐条 `title.add`
    并打上入场/退场关键帧与样式里的特效。
@@ -78,8 +81,8 @@ Title 剪辑走正常图层路径，能挂任意特效与关键帧。所以本�
 不启动 Kinoklip 也能验的纯逻辑（时间码、SRT/VTT、六种唱词格式、禁则断行、车道、标记配对、导出）：
 
 ```sh
-python3 scripts/titlefx_selftest.py         # 41 项
-python3 scripts/titlefx_bridge_selftest.py  # 21 项，假命令层跑完整生成流程
+python3 scripts/titlefx_selftest.py         # 42 项
+python3 scripts/titlefx_bridge_selftest.py  # 27 项，假命令层跑完整生成流程
 ```
 
 `samples/demo.srt` 与 `samples/demo-lines.txt` 是同一段六句的两种形态，拿来点一遍最省事。
@@ -93,7 +96,7 @@ python3 scripts/titlefx_bridge_selftest.py  # 21 项，假命令层跑完整生�
 | `text_format` | `auto` 或 `lines` `pairs` `timed_lines` `single_timecode` `numbered_table` `timed_table` |
 | `text_pairs` | 打轴时把文本按双行读 |
 | `markers_mode` | `auto` / `pair`（入出交替）/ `single`（单点推断） |
-| `style` | `broadcast` / `variety` / `film` |
+| `style` | `styles/*.json` 或 `templates/*.json` 的 id（内置：`broadcast` / `variety` / `film` / `newsbar`） |
 | `preset` | `title.add` 用的预设 id（Effects 库 > Titles） |
 | `lanes` / `tracks` | 用几条视频轨 / 显式轨道名 |
 | `offset` / `gap` | 全局位移（帧）/ 同轨最小间隙（帧） |
@@ -139,6 +142,8 @@ python3 scripts/titlefx_bridge_selftest.py  # 21 项，假命令层跑完整生�
 - **撤销按调用计**：每生成一条字幕是一个撤销步，所以有 `batch` 上限。
 - **CPU 回退渲染下插件特效不显示**（Kinoklip 的既有行为），此时字幕仍然靠 Title 原生参数显示。
 - **拖剪辑边界后**尾部关键帧不会跟着挪：重新跑一次生成，或只用入场动效。
+- **批量只发字幕剪辑**：按 `clips[role=subtitle]` 的 `elements` 发文本与形状（含底板）；
+  额外文本层（例如人名条的职务层）不在批量路径里，要用就在打轴台的模板里做。
 
 ## 许可与出处
 

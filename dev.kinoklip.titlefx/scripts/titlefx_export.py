@@ -45,7 +45,8 @@ def write_vtt(rows, fps):
 
 
 def write_ass(rows, fps, style, size):
-    title = style.get("title") or {}
+    # v2 样式按字幕剪辑的文本元素取字体/颜色；旧样式退回 title 字典。
+    title = fx.text_element(style) or (style.get("title") or {})
     font = title.get("font") or "Sans Serif"
     font_size = int(float(title.get("size") or 52))
     outline = float(title.get("outlineWidth") or 0)
