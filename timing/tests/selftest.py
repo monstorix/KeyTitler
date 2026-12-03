@@ -2078,6 +2078,13 @@ def test_api():
         summary = api_mod.DocSummary.from_item(item)
         check("列表项能摘要", summary.id == 10231 and summary.reporter == "张三",
               summary)
+        check("同篇同 etag 视为最新",
+              api_mod.same_version({"id": 1, "ver": 2, "etag": "a"},
+                                   {"id": 1, "ver": 3, "etag": "a"}))
+        check("ver 变了就不是最新",
+              not api_mod.same_version({"id": 1, "ver": 2}, {"id": 1, "ver": 3}))
+        check("不同稿件不算最新",
+              not api_mod.same_version({"id": 1, "ver": 2}, {"id": 2, "ver": 2}))
 
         def failing(url, headers, timeout):
             return 401, json.dumps({"ok": False, "error": {"code": "unauthorized",
@@ -2161,6 +2168,13 @@ def test_manuscript_dialog():
     check("已发布时禁用替换",
           not locked.mode_box.model().item(1).isEnabled(), "replace")
     locked.close()
+
+    same = ManuscriptDialog(None, FakeClient(), None, 12, True, False,
+                            {"id": 7, "ver": 3, "etag": "abc"})
+    check("同一版本标记已是最新", same.same_as_current, same.meta)
+    check("列表标注已是最新", "已是最新" in same._top.item(0, 3).text(),
+          same._top.item(0, 3).text())
+    same.close()
     application.processEvents()
 
 

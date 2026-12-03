@@ -198,6 +198,17 @@ def to_cues(paragraphs, max_chars: int | None = None, title: str = "") -> list:
     return cues
 
 
+def same_version(current: dict, meta: dict) -> bool:
+    """同一篇且 etag/ver 未变（`current` 是 doc.api）。"""
+    if not current or not meta:
+        return False
+    if int(current.get("id") or 0) != int(meta.get("id") or 0):
+        return False
+    if current.get("etag") and meta.get("etag"):
+        return str(current["etag"]) == str(meta["etag"])
+    return int(current.get("ver") or -1) == int(meta.get("ver") or -2)
+
+
 @dataclass
 class DocSummary:
     id: int

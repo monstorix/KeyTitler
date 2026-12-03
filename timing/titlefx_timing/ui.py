@@ -359,6 +359,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
         file_menu.addAction("从稿件系统拉取…", self.fetch_manuscript)
+        file_menu.addAction("对账当前稿件", lambda: self.check_manuscript(False))
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
         file_menu.addSeparator()
@@ -622,6 +623,8 @@ class MainWindow(QMainWindow):
         self._undo.clear()      # 换文档了，不跨文档撤销
         self._redo.clear()
         docmod.apply_language(self.document.language)
+        if self.document.api.get("id"):
+            self.check_manuscript(quiet=True)
         if self.document.source == "timeline":
             if self._connect(quiet=True):
                 self.take_timeline(quiet=True)
@@ -1118,8 +1121,14 @@ class MainWindow(QMainWindow):
 
         published = any(cue.clip for cue in self.document.cues)
         dialog = ManuscriptDialog(self, None, None, self.document.cue_max_chars,
-                                  bool(self.document.cues), published)
+                                  bool(self.document.cues), published,
+                                  dict(self.document.api))
         if dialog.exec() != QDialog.Accepted:
+            return
+        if dialog.same_as_current and dialog.mode == "append":
+            self.statusBar().showMessage(
+                "这篇与当前文档一致（ver %s），未重复导入；需要重导请选“替换”"
+                % (dialog.meta.get("ver") or "?"))
             return
         if dialog.mode == "replace":
             if published:
@@ -1127,12 +1136,16 @@ class MainWindow(QMainWindow):
                 return
             self.document.cues = []
         self._snapshot()
+        index_map: dict = {}
         for piece in dialog.cues:
+            index_map.setdefault(str(piece.get("index") or ""), []).append(
+                len(self.document.cues))
             self.document.cues.append(docmod.Cue(text=piece["text"], style="",
                                                  motion="fade", kind=piece["kind"],
                                                  speaker=piece.get("speaker") or ""))
         meta = dict(dialog.meta)
         meta["fetched_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        meta["index_map"] = index_map
         self.document.api = meta
         self.dirty = True
         self._refresh_all()
@@ -1143,6 +1156,31 @@ class MainWindow(QMainWindow):
             "稿件 #%s（ver %s）：正文 %d · 同期声 %d · 现场声 %d"
             % (meta.get("id") or "?", meta.get("ver") or "?",
                counts["vo"], counts["sync"], counts["live"]))
+
+    def check_manuscript(self, quiet: bool = False) -> None:
+        """与稿件系统对账：同一篇的 ver/etag 是否变了（软删除不更新 modtime）。"""
+        from . import api as api_mod
+
+        meta = dict(self.document.api or {})
+        doc_id = int(meta.get("id") or 0)
+        if not doc_id:
+            if not quiet:
+                self.statusBar().showMessage("当前文档不是从稿件系统导入的")
+            return
+        try:
+            latest = api_mod.Client().meta(doc_id)
+        except api_mod.ApiError as error:
+            if not quiet:
+                self.statusBar().showMessage("对账失败：%s" % error.message)
+            return
+        remote = {"id": doc_id, "ver": latest.get("ver"), "etag": latest.get("etag")}
+        if api_mod.same_version(meta, remote):
+            if not quiet:
+                self.statusBar().showMessage("稿件已是最新（ver %s）" % (remote["ver"] or "?"))
+            return
+        self.statusBar().showMessage(
+            "稿件有更新：本地 ver %s → 远端 ver %s，可从稿件系统重新拉取"
+            % (meta.get("ver") or "?", remote["ver"] or "?"))
 
     def _compositions(self) -> list:
         """媒体池里的节点合成（供编辑器下拉）；没连宿主时为空。"""

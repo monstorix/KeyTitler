@@ -15,12 +15,15 @@ STATUS = (("已通过", 1), ("未审", 0), ("未通过", 2), ("全部", ""))
 
 class ManuscriptDialog(QDialog):
     def __init__(self, parent=None, client=None, date=None, max_chars=18,
-                 has_content: bool = False, has_published: bool = False):
+                 has_content: bool = False, has_published: bool = False,
+                 doc_api: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle("从稿件系统拉取")
         self.resize(760, 560)
         self.client = client or api.Client()
         self.max_chars = int(max_chars)
+        self.doc_api = dict(doc_api or {})
+        self.same_as_current = False
         self.items: list = []
         self.cues: list = []
         self.content: dict = {}
@@ -103,13 +106,15 @@ class ManuscriptDialog(QDialog):
         table = self._top
         table.setRowCount(len(self.items))
         for row, item in enumerate(self.items):
+            same = (int(item.get("id") or 0) == int(self.doc_api.get("id") or -1)
+                    and int(item.get("ver") or 0) == int(self.doc_api.get("ver") or -2))
             values = [str(item.get("title") or ""),
                       str((item.get("reporter") or {}).get("name") or ""),
                       str(item.get("updated_at") or ""),
-                      str(item.get("ver") or "")]
+                      str(item.get("ver") or "") + (" ✓已是最新" if same else "")]
             for column, text in enumerate(values):
                 cell = QTableWidgetItem(text)
-                cell.setToolTip(text)
+                cell.setToolTip("与当前文档同一篇、版本一致" if same and column == 3 else text)
                 table.setItem(row, column, cell)
         if self.items:
             table.selectRow(0)
@@ -141,6 +146,7 @@ class ManuscriptDialog(QDialog):
         finally:
             busy(False)
         paragraphs = self.content.get("paragraphs") or []
+        self.same_as_current = api.same_version(self.doc_api, self.meta)
         kinds = {"sync": 0, "scene": 0, "signature": 0}
         for paragraph in paragraphs:
             kind = str(paragraph.get("kind") or "")
@@ -151,6 +157,10 @@ class ManuscriptDialog(QDialog):
         lines = ["段落 %d ｜ 生成 %d 句 ｜ 同期声 %d ｜ 现场声 %d ｜ 署名 %d（不导入）"
                  % (len(paragraphs), len(self.cues), kinds["sync"], kinds["scene"],
                     kinds["signature"]), ""]
+        if self.same_as_current:
+            lines.insert(0, "这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。"
+                         % (self.meta.get("ver") or "?"))
+            lines.insert(1, "")
         for cue in self.cues[:8]:
             prefix = {"sync": "同期", "live": "现场"}.get(cue["kind"], "正文")
             speaker = (" " + cue["speaker"]) if cue.get("speaker") else ""
