@@ -757,9 +757,10 @@ class _Session:
         self.doc.retired = []
 
     def clear_markers(self) -> None:
-        """自己的块标记先删再建：否则反复发布会堆出一串。"""
-        if not self.doc.markers:
-            return
+        """自己的块标记先删再建：否则反复发布会堆出一串。
+
+        关掉“块首标记”后再发布也要走这里，把上一次留下的标记清掉。
+        """
         try:
             markers = self.call("marker.list").get("markers") or []
         except KinoError:
@@ -871,7 +872,8 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
             session.report.skipped += 1
             continue
         if cue.clip and old and cue.block == 0 and not session.rebuild:
-            shown = session.shown(cue, local_clip)
+            text_element, _extras, _plate = session.parts(style, clip=local_clip)
+            shown = session.shown(cue, local_clip, text_element)
             same_time = old.get("start") == cue.start and old.get("end") == cue.end
             same_look = (old.get("style") == cue.style and old.get("motion") == cue.motion
                          and not session.style_changed(cue))
@@ -1422,6 +1424,10 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     except KinoError as error:
         session.report.errors.append(error.message)
         session.report.notes.append("发布中止在：%s" % error.code)
+        try:
+            error.report = session.report    # UI 至少能把“已经做到哪一步”报出来
+        except Exception:
+            pass
         raise
     if document.save_after:
         try:

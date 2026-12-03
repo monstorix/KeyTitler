@@ -1930,8 +1930,12 @@ class MainWindow(QMainWindow):
                                      progress=progress, rebuild=rebuild)
         except KinoError as error:
             QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "发布中止", "%s\n\n已完成的命令留在工程里；"
-                                                   "修好后可以再发一次（增量）。" % error.message)
+            partial = getattr(error, "report", None)
+            detail = partial.summary() if partial is not None else ""
+            QMessageBox.critical(
+                self, "发布中止",
+                "%s\n\n%s\n已完成的命令留在工程里；修好后可以再发一次（增量）。"
+                % (error.message, ("本次已做：" + detail + "\n") if detail else ""))
             self.save_document()
             return
         finally:
