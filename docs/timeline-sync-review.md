@@ -187,7 +187,8 @@ scan_tool_titles():
    发布写 `titlefx:cues` / `titlefx:nameplate` / `titlefx:static` /
    `titlefx:plate` / `titlefx:card:<id>`；外部行只读，右键/双击确认后接管，
    接管删除宿主旧剪辑，卡片按 `lower_third` 模板重绘；
-4. M5.4 轻对账；
+4. M5.4 轻对账——**已完成**（2026-12-04）：发布前/菜单检查可读字段，
+   差异先提示，可选“以文档为准/以宿主为准”；块模式文本差异不套用；
 5. M5.5 深度读取（工程 JSON）作为可选检查。
 
 ---

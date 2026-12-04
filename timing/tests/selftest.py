@@ -2147,6 +2147,81 @@ def test_m53_external():
           any(str(name).startswith("titlefx:") for name in marked.names.values()))
 
 
+def test_m54_reconcile():
+    """M5.4：轻对账只比可读字段，应用时不动块模式文本。"""
+    kino = FakeKino(tracks=("V1", "V2"))
+    document = make_doc("clips", 2)
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    publish.publish(kino, document, "clips")
+    clip_id = document.cues[0].clip
+    host = next(item for items in kino.clips.values() for item in items
+                if int(item.get("id") or 0) == clip_id)
+    host["start"] += 5
+    host["duration"] = 45
+    kino.names[clip_id] = "外部改名"
+    host["name"] = "外部改名"
+    kino.layers[clip_id][0]["text"] = "宿主改字"
+    diffs = publish.inspect_host(kino, document)
+    fields = {item["field"] for item in diffs if item["key"] == 0}
+    check("对账发现改名/时间/文本", fields == {"剪辑名", "时间", "文本"}, fields)
+
+    applied = publish.apply_host(document, diffs)
+    check("按宿主应用差异", applied == 2, applied)
+    check("时间按宿主改写",
+          (document.cues[0].start, document.cues[0].end) == (30, 75),
+          (document.cues[0].start, document.cues[0].end))
+    check("文本按宿主改写", document.cues[0].text == "宿主改字",
+          document.cues[0].text)
+    publish.remark_titles(kino, document)
+    check("以文档为准则补回剪辑标记",
+          kino.names.get(clip_id) == "titlefx:cues", kino.names.get(clip_id))
+
+    for track, items in kino.clips.items():
+        kino.clips[track] = [item for item in items
+                             if int(item.get("id") or 0) != clip_id]
+    diffs = publish.inspect_host(kino, document)
+    check("宿主剪辑缺失也报告",
+          any(item["field"] == "剪辑" and item["host"] == "缺失" for item in diffs),
+          diffs)
+    publish.apply_host(document, diffs)
+    check("缺失的剪辑记录被清掉", document.cues[0].clip == 0)
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    check("清掉后按文档重建", len(kino.named("title.add")) >= 1,
+          kino.named("title.add"))
+
+    block = FakeKino(tracks=("V1", "V2"))
+    text_doc = make_doc("block", 1)
+    publish.publish(block, text_doc, "block")
+    block_cid = text_doc.cues[0].clip
+    for layer in block.layers[block_cid]:
+        if layer.get("kind") == "text" and layer.get("visible"):
+            layer["text"] = "宿主块内改字"
+            break
+    block_diffs = publish.inspect_host(block, text_doc)
+    publish.apply_host(text_doc, block_diffs)
+    check("块模式文本差异不套用", text_doc.cues[0].text == "第1句",
+          text_doc.cues[0].text)
+
+    cards = FakeKino(tracks=("V1", "V2"))
+    card_doc = docmod.Document(fps=25.0, style="broadcast")
+    card = docmod.Card(kind="static", start=0, end=40, template="cards/lower_third",
+                       fields={"name": "张三", "title": "记者"})
+    card_doc.cards.append(card)
+    publish.publish(cards, card_doc, "block")
+    check("卡片发布成功", bool(card.clip_ids), card.clip_ids)
+    card_clip = int(card.clip_ids[0])
+    for layer in cards.layers[card_clip]:
+        if layer.get("kind") == "text" and layer.get("text") == "记者":
+            layer["text"] = "编辑"
+    card_diffs = publish.inspect_host(cards, card_doc)
+    check("卡片字段差异可读",
+          any(item["field"] == "字段 title" for item in card_diffs), card_diffs)
+    publish.apply_host(card_doc, card_diffs)
+    check("卡片字段按宿主改写", card.fields.get("title") == "编辑", card.fields)
+    check("改字段清签名", card.sig == "", card.sig)
+
+
 def test_timeline_read():
     print("粗剪读取")
     kino = FakeKino(
@@ -3352,6 +3427,7 @@ def main():
     test_lanes()
     test_occupancy()
     test_m53_external()
+    test_m54_reconcile()
     test_timeline_read()
     test_timeline_mix()
     test_checkup()

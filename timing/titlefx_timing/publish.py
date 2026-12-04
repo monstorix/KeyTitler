@@ -159,6 +159,189 @@ def title_card_fields(kino, clip: dict, template: dict) -> dict:
     return fields
 
 
+def host_inventory(kino) -> dict:
+    """当前时间线上所有视频剪辑：id → {track, clip}。"""
+    index = {}
+    for track in kino.video_tracks():
+        try:
+            items = kino.clip_list(track)
+        except KinoError:
+            continue
+        for clip in items or []:
+            clip_id = int(clip.get("id") or 0)
+            if clip_id > 0:
+                index[clip_id] = {"track": track, "clip": clip}
+    return index
+
+
+def expected_text(document, cue) -> str:
+    """按当前去标点设置算上屏文本。"""
+    if cue.pub and cue.pub.get("shown"):
+        return str(cue.pub["shown"])
+    if document.clean_punctuation:
+        return segmentation.strip_punctuation(cue.text)
+    return cue.text
+
+
+def inspect_host(kino, document) -> list:
+    """轻对账：只比“本次文档里记录过、已发布”的对象，返回差异列表。
+
+    可读范围：存在性、轨道、剪辑名、起止、可见文本层、卡片字段。
+    样式不在核对范围（读不到，且约定以文档模板为准）。
+    """
+    index = host_inventory(kino)
+    anchor = int(document.anchor)
+    diffs = []
+    for position, cue in enumerate(document.cues):
+        if not cue.clip:
+            continue
+        key = int(cue.clip)
+        if key not in index:
+            diffs.append({"kind": "cue", "key": position, "clip": key,
+                          "label": "第 %d 句" % (position + 1), "field": "剪辑",
+                          "document": "存在", "host": "缺失"})
+            continue
+        item = index[key]
+        clip = item["clip"]
+        name = str(clip.get("name") or "")
+        if not name.startswith(MARK_PREFIX):
+            diffs.append({"kind": "cue", "key": position, "clip": key,
+                          "label": "第 %d 句" % (position + 1), "field": "剪辑名",
+                          "document": MARK_SUBTITLE, "host": name or "（空）"})
+        host_start = int(clip.get("start") or 0)
+        host_end = host_start + max(1, int(clip.get("duration") or 1))
+        want_start = anchor + int(cue.start)
+        want_end = anchor + int(cue.end)
+        if document.mode != "block" and (host_start, host_end) != (want_start, want_end):
+            diffs.append({"kind": "cue", "key": position, "clip": key,
+                          "label": "第 %d 句" % (position + 1), "field": "时间",
+                          "document": "%d-%d" % (want_start, want_end),
+                          "host": "%d-%d" % (host_start, host_end)})
+        want_text = expected_text(document, cue)
+        if want_text:
+            if document.mode != "block":
+                layers = read_title_layers(kino, key)
+                host_text = layers[0]["text"] if layers else ""
+                if host_text != want_text:
+                    diffs.append({"kind": "cue", "key": position, "clip": key,
+                                  "label": "第 %d 句" % (position + 1), "field": "文本",
+                                  "document": want_text, "host": host_text or "（空）"})
+            else:
+                specs = title_cue_specs(kino, clip)
+                found = next((row for row in specs if row["text"] == want_text), None)
+                if found is None:
+                    diffs.append({"kind": "cue", "key": position, "clip": key,
+                                  "label": "第 %d 句" % (position + 1), "field": "文本",
+                                  "document": want_text, "host": "块内找不到这句"})
+                elif (found["start"], found["end"]) != (want_start, want_end):
+                    diffs.append({"kind": "cue", "key": position, "clip": key,
+                                  "label": "第 %d 句" % (position + 1), "field": "时间",
+                                  "document": "%d-%d" % (want_start, want_end),
+                                  "host": "%d-%d" % (found["start"], found["end"])})
+    for card in document.cards:
+        if not card.clip_ids:
+            continue
+        missing = [int(value) for value in card.clip_ids if int(value) not in index]
+        if missing:
+            diffs.append({"kind": "card", "key": card.id, "clip": missing[0],
+                          "label": "图文卡 %d" % card.id, "field": "剪辑",
+                          "document": "存在", "host": "缺失 %d 条" % len(missing)})
+            continue
+        first = index[int(card.clip_ids[0])]["clip"]
+        last = index[int(card.clip_ids[-1])]["clip"]
+        want_start = anchor + int(card.start)
+        want_end = anchor + int(card.end)
+        got_start = int(first.get("start") or 0)
+        got_end = int(last.get("start") or 0) + max(1, int(last.get("duration") or 1))
+        if (got_start, got_end) != (want_start, want_end):
+            diffs.append({"kind": "card", "key": card.id, "clip": int(card.clip_ids[0]),
+                          "label": "图文卡 %d" % card.id, "field": "时间",
+                          "document": "%d-%d" % (want_start, want_end),
+                          "host": "%d-%d" % (got_start, got_end)})
+        template = docmod.load_card_template(card.template)
+        if template:
+            if str((template.get("card") or {}).get("mode") or "") == "pages":
+                continue
+            host_fields = title_card_fields(kino, first, template)
+            for name, value in card.fields.items():
+                if not str(value or "").strip():
+                    continue
+                if host_fields.get(name) != str(value):
+                    diffs.append({"kind": "card", "key": card.id,
+                                  "clip": int(card.clip_ids[0]),
+                                  "label": "图文卡 %d" % card.id, "field": "字段 %s" % name,
+                                  "document": str(value),
+                                  "host": host_fields.get(name) or "（空）"})
+    return diffs
+
+
+def apply_host(document, diffs: list) -> int:
+    """把可安全落地的差异改成宿主值；返回应用条数。块模式的文本差异不套用。"""
+    applied = 0
+    for diff in diffs:
+        if diff["kind"] == "cue":
+            position = int(diff["key"])
+            if not (0 <= position < len(document.cues)):
+                continue
+            cue = document.cues[position]
+            if diff["field"] == "剪辑" and diff["host"] == "缺失":
+                cue.clip, cue.layer, cue.block, cue.pub = 0, 0, 0, None
+                applied += 1
+            elif diff["field"] == "时间":
+                start, end = [int(value) for value in diff["host"].split("-")]
+                cue.start = max(0, start - int(document.anchor))
+                cue.end = max(cue.start + 1, end - int(document.anchor))
+                if cue.pub:
+                    cue.pub["start"], cue.pub["end"] = cue.start, cue.end
+                applied += 1
+            elif diff["field"] == "文本" and document.mode != "block":
+                cue.text = str(diff["host"])
+                if cue.pub:
+                    cue.pub["shown"] = cue.text
+                applied += 1
+        elif diff["kind"] == "card":
+            card = document.card_by_id(int(diff["key"]))
+            if card is None:
+                continue
+            if diff["field"] == "剪辑" and diff["host"].startswith("缺失"):
+                card.clip_ids, card.sig = [], ""
+                applied += 1
+            elif diff["field"] == "时间":
+                start, end = [int(value) for value in diff["host"].split("-")]
+                card.start = max(0, start - int(document.anchor))
+                card.end = max(card.start + 1, end - int(document.anchor))
+                card.sig = ""
+                applied += 1
+            elif diff["field"].startswith("字段 "):
+                name = diff["field"][3:]
+                card.fields[name] = "" if diff["host"] == "（空）" else str(diff["host"])
+                card.sig = ""
+                applied += 1
+    return applied
+
+
+def remark_titles(kino, document) -> int:
+    """按文档补写 `titlefx:` 剪辑名（只改名字，不动内容）。返回成功条数。"""
+    done = 0
+    for cue in document.cues:
+        if not cue.clip:
+            continue
+        try:
+            kino.call("clip.set", clip=[int(cue.clip)], name=MARK_SUBTITLE)
+            done += 1
+        except KinoError:
+            continue
+    for card in document.cards:
+        for clip_id in card.clip_ids:
+            try:
+                kino.call("clip.set", clip=[int(clip_id)],
+                          name=MARK_PREFIX + "card:%d" % card.id)
+                done += 1
+            except KinoError:
+                continue
+    return done
+
+
 @dataclass
 class Report:
     mode: str = ""

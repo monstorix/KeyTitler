@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **601** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **614** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   601 项无界面自检（FakeKino）
+  tests/selftest.py                   614 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -77,6 +77,8 @@ docs/ 与 README.md                    仓库根文档
    最后 `publish_cards()` 发定时图文卡（M1/M2 做 static/scroll/pages；见 `docs/timed-cards-design.md`）；
 6. 自愈：`validate_published()` 用 `clip.list` 校对，宿主里被删的剪辑退回未发布；
    `block_layer_state()` 判断基础层/副本是否还在；
+   UI 在发布前调用 `check_host()` 轻对账：只比文档记录过的剪辑（存在/标记/时间/文本/
+   卡片字段），差异先提示，可选以文档或宿主为准（M5.4）；
 7. 报告：steps/added/updated/skipped/blocks/nameplates/statics/plates/cards/errors/notes。
 
 **不变量**：
@@ -168,7 +170,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 601 项，全绿才提交
+python3 -B tests/selftest.py           # 614 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -244,14 +246,15 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
   位置覆盖）已完成；剩时间线拖拽、A/B 真翻页。模板融合与工作流研判见
   `docs/workflow-migration-review.md`（见 `docs/timed-cards-design.md`）。
 - M5 融合：M5.1（台词/图文卡统一列表）、M5.2（模板 `usage` + 用户目录优先）、
-  M5.3（发布写 `titlefx:` 剪辑名、扫描外部标题、只读行、接管为字幕/卡片）已完成；
-  剩 M5.4 轻对账、M5.5 工程 JSON 深度读取（可选）。边界见
+  M5.3（发布写 `titlefx:` 剪辑名、扫描外部标题、只读行、接管为字幕/卡片）、
+  M5.4（轻对账：发布前/菜单检查可读字段，差异先提示，以文档或宿主为准）已完成；
+  剩 M5.5 工程 JSON 深度读取（可选，默认关闭）。边界见
   `docs/timeline-sync-review.md`。
 
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 601 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 614 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

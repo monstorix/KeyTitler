@@ -429,6 +429,8 @@ class MainWindow(QMainWindow):
         publish_menu.addAction(self.punct_check)
         publish_menu.addAction(self.save_check)
         publish_menu.addAction(self.act_nameplate)
+        publish_menu.addSeparator()
+        publish_menu.addAction("检查宿主改动…", self.check_host)
 
         help_menu = menus.addMenu("帮助")
         help_menu.addAction("关于字幕打轴台", self.show_about)
@@ -2263,9 +2265,58 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("人名条%s；下次发布会生成（需要第二条视频轨）"
                                      % ("开" if checked else "关"))
 
+    def check_host(self, auto: bool = False) -> bool:
+        """轻对账：只比文档里已记录的标题，差异先列出来让用户选。"""
+        if not getattr(self.kino, "connected", True):
+            if not auto:
+                QMessageBox.information(self, "检查宿主改动", "先连接 Kinoklip。")
+            return not auto
+        try:
+            diffs = publish.inspect_host(self.kino, self.document)
+        except KinoError as error:
+            self.statusBar().showMessage("检查宿主失败：%s" % error.message)
+            return not auto
+        if not diffs:
+            if not auto:
+                QMessageBox.information(self, "检查宿主改动",
+                                        "本次涉及的标题与宿主一致。")
+            return True
+        shown = diffs[:20]
+        lines = ["%s · %s：文档 %s；宿主 %s"
+                 % (item["label"], item["field"], item["document"], item["host"])
+                 for item in shown]
+        if len(diffs) > len(shown):
+            lines.append("… 还有 %d 处" % (len(diffs) - len(shown)))
+        box = QMessageBox(self)
+        box.setWindowTitle("宿主与文档不一致")
+        box.setIcon(QMessageBox.Warning)
+        box.setText("发现 %d 处差异。要以哪边为准？" % len(diffs))
+        box.setInformativeText("以宿主为准会改文档（块模式的文本差异不套用）；"
+                               "以文档为准则继续，发布时按文档覆盖。")
+        box.setDetailedText("\n".join(lines))
+        doc_button = box.addButton("以文档为准", QMessageBox.AcceptRole)
+        host_button = box.addButton("以宿主为准", QMessageBox.ActionRole)
+        cancel_button = box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(doc_button)
+        box.exec()
+        if box.clickedButton() is cancel_button:
+            return False
+        if box.clickedButton() is host_button:
+            applied = publish.apply_host(self.document, diffs)
+            self.dirty = True
+            self._refresh_all()
+            self.statusBar().showMessage("已按宿主更新 %d 处（块模式文本未改）" % applied)
+        elif box.clickedButton() is doc_button:
+            fixed = publish.remark_titles(self.kino, self.document)
+            if fixed:
+                self.statusBar().showMessage("已按文档补写 %d 条剪辑标记" % fixed)
+        return True
+
     def do_publish(self, rebuild: bool = False) -> None:
         self.document.ensure_defaults(self.document.style)
         if not self._connect():
+            return
+        if not self.check_host(auto=True):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
 
