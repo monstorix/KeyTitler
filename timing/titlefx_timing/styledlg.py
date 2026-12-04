@@ -916,9 +916,11 @@ def _sample_lines(document) -> tuple:
 
 
 class StyleDialog(QDialog):
-    def __init__(self, document, parent=None, compositions=None):
+    def __init__(self, document, parent=None, compositions=None, template=None,
+                 template_mode: bool = False):
         super().__init__(parent)
-        self.setWindowTitle("字幕样式")
+        self.template_mode = bool(template_mode)
+        self.setWindowTitle("编辑模板" if self.template_mode else "字幕样式")
         self.compositions = list(compositions or [])
         self.setMinimumSize(1180, 720)
         self.resize(1280, 800)
@@ -928,9 +930,14 @@ class StyleDialog(QDialog):
         self.saved_template = ""
         self.fields = docmod.load_fields()
 
-        self.base_template = tplmod.normalize(docmod.load_style(document.style or ""))
-        self.style_template = tplmod.apply_override(
-            copy.deepcopy(self.base_template), document.style_override)
+        self.base_template = tplmod.normalize(
+            copy.deepcopy(template) if template is not None
+            else docmod.load_style(document.style or ""))
+        self.style_template = (copy.deepcopy(self.base_template)
+                               if template is not None
+                               else tplmod.apply_override(
+                                   copy.deepcopy(self.base_template),
+                                   document.style_override))
         self.draft = self.style_template
         self.base_nameplate = tplmod.normalize(docmod.nameplate_spec())
         self.spec = docmod.nameplate_spec(document.nameplate_override)
@@ -1051,6 +1058,12 @@ class StyleDialog(QDialog):
         self.np_enabled.toggled.connect(self._refresh_shared)
         self.np_page.changed.connect(self._refresh_shared)
         self.np_page.selected.connect(self.canvas.set_selected)
+        if self.template_mode:
+            # 模板编辑只改模板本身，人名条是文档级设置，不在这里出现。
+            self.stack.removeWidget(np_page)
+            np_page.hide()
+            self.np_container.hide()
+            self.np_page = None
 
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
@@ -1096,13 +1109,18 @@ class StyleDialog(QDialog):
         self._build_list()
 
         buttons = QDialogButtonBox()
-        self.apply_button = buttons.addButton("应用", QDialogButtonBox.AcceptRole)
+        self.template_buttons = buttons
+        self.apply_button = buttons.addButton(
+            "保存模板" if self.template_mode else "应用", QDialogButtonBox.AcceptRole)
         self.reset_button = buttons.addButton("恢复默认", QDialogButtonBox.ResetRole)
         self.template_button = buttons.addButton("另存为模板…", QDialogButtonBox.ActionRole)
         buttons.addButton("取消", QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.template_button.clicked.connect(self._save_template)
+        if self.template_mode:
+            self.template_button.hide()
+            self.reset_button.hide()
         self.reset_button.clicked.connect(self._reset)
         outer.addWidget(buttons, 1, 0)
         self._refresh_shared()
@@ -1197,7 +1215,8 @@ class StyleDialog(QDialog):
         self.clip_box.clear()
         for clip in clips:
             self.clip_box.addItem(clip.get("name") or clip["id"], clip["id"])
-        self.clip_box.addItem("人名条", "nameplate")
+        if not self.template_mode:
+            self.clip_box.addItem("人名条", "nameplate")
         self.clip_box.blockSignals(False)
         self.clip_box.setCurrentIndex(max(0, min(select, self.clip_box.count() - 1)))
         self._select_clip(self.clip_box.currentIndex())
@@ -1325,6 +1344,14 @@ class StyleDialog(QDialog):
         if self.sub_page is not None:
             self.sub_page._sync()
         return self.sub_page.values() if self.sub_page is not None else {}
+
+    def full_template(self) -> dict:
+        """模板编辑模式下的完整模板（所有剪辑页先写回草稿）。"""
+        for page in self.page_for.values():
+            page._sync(global_fields=False)
+        if self.sub_page is not None:
+            self.sub_page._sync()
+        return tplmod.normalize(copy.deepcopy(self.draft))
 
     def nameplate_override(self) -> dict:
         return self.np_page.values()

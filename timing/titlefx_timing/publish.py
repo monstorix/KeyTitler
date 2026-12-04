@@ -617,14 +617,72 @@ class _Session:
             return [base]
         return names
 
-    def card_tracks(self, count: int) -> list:
-        """图文卡用的独立轨：永远在已有轨道之上，绝不落到画面轨 V1。"""
+    def _has_foreign(self, track: str, own=()) -> bool:
+        """这条轨上有没有不属于 own 的剪辑（拿不到就当作有，宁可换轨）。"""
+        own = {int(value) for value in own}
+        try:
+            clips = self.kino.clip_list(track)
+        except KinoError:
+            return True
+        return any(int(clip.get("id") or 0) not in own for clip in clips)
+
+    def highest_clip_track(self, clip_ids) -> str:
+        """这些剪辑里最高的那条轨；没有就返回空串。"""
+        wanted = {int(value) for value in clip_ids}
+        if not wanted:
+            return ""
+        for track in reversed(self.kino.video_tracks()):
+            try:
+                clips = self.kino.clip_list(track)
+            except KinoError:
+                continue
+            if any(int(clip.get("id") or 0) in wanted for clip in clips):
+                return track
+        return ""
+
+    def free_track_above(self, after: str, own=(), skip_busy: bool = True) -> str:
+        """从 after 往上找轨；skip_busy 时跳过已有别人剪辑的轨，否则取紧邻的一条。"""
+        tracks = self.kino.video_tracks()
+        index = tracks.index(after) + 1 if after in tracks else len(tracks)
+        for _attempt in range(24):
+            if not skip_busy and index < len(tracks):
+                return tracks[index]
+            for track in tracks[index:]:
+                if not self._has_foreign(track, own):
+                    return track
+            before = len(tracks)
+            self.call("track.add", type="video")
+            tracks = self.kino.video_tracks()
+            if len(tracks) <= before:
+                return ""
+            index = before
+        return ""
+
+    def card_tracks(self, count: int, own=()) -> list:
+        """图文卡用的独立轨：优先取最上面的空轨，绝不落到画面轨 V1。"""
         count = max(1, int(count))
         existing = self.kino.video_tracks()
-        while len(existing) < count + 1:
+        free = [track for track in existing
+                if track != "V1" and not self._has_foreign(track, own)]
+        while len(free) < count:
+            before = len(existing)
             self.call("track.add", type="video")
             existing = self.kino.video_tracks()
-        return existing[-count:]
+            if len(existing) <= before:
+                break
+            free = [track for track in existing
+                    if track != "V1" and not self._has_foreign(track, own)]
+        return free[-count:]
+
+    def free_track_between(self, low: str, high: str, own=()) -> str:
+        """low 与 high 之间第一条空轨；只用于“文字轨已锁定”时的底板。"""
+        tracks = self.kino.video_tracks()
+        if low not in tracks or high not in tracks:
+            return ""
+        for track in tracks[tracks.index(low) + 1:tracks.index(high)]:
+            if not self._has_foreign(track, own):
+                return track
+        return ""
 
     def validate_track_refs(self, template: dict) -> None:
         """发布前先校验模板里写死的轨道，避免删完旧剪辑才发现缺轨。"""
@@ -1600,22 +1658,52 @@ def publish_nameplates(session: _Session) -> None:
         return
     plate_source = session.clip_plate(clip, style=spec)
     pinned = bool(session.explicit_track(clip, "track"))
-    text_default = (lambda: session.track_above(1)) if plate_source \
-        else (lambda: session.nameplate_track())
-    track = session.resolve_clip_track(clip, text_default, "人名条")
+    base = document.tracks[-1] if document.tracks else "V1"
+    own = set(old)
+    # 人名条自己的旧轨不算“更高”，否则每次重发都会往上爬一条。
+    used = list(document.card_clips) + list(document.static_clips) + list(document.plate_clips)
+    top = session.highest_clip_track(used)
+    if top and base.startswith("V") and base[1:].isdigit() and top.startswith("V") \
+            and top[1:].isdigit() and int(top[1:]) > int(base[1:]):
+        base = top
+    plate_track = ""
+    if document.nameplate_track:
+        track = document.nameplate_track if document.nameplate_track in session.track_names() else ""
+        if not track:
+            session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
+            return
+        if plate_source:
+            plate_track = session.resolve_plate_track(clip, lambda: "", track, "人名条")
+            if not plate_track and not session.explicit_track(clip, "plate_track"):
+                plate_track = session.free_track_between(base, track, own)
+            if not plate_track:
+                session.report.notes.append(
+                    "人名条：文字轨已锁定，下方没有空轨放底板，本次不加底板")
+    elif pinned:
+        try:
+            track = session.require_track(session.explicit_track(clip, "track"), "人名条")
+        except KinoError:
+            session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
+            return
+        if plate_source:
+            plate_track = session.resolve_plate_track(clip, lambda: "", track, "人名条")
+            if not plate_track and not session.explicit_track(clip, "plate_track"):
+                plate_track = session.free_track_between(base, track, own)
+            if not plate_track:
+                session.report.notes.append(
+                    "人名条：文字轨已锁定，下方没有空轨放底板，本次不加底板")
+    else:
+        if plate_source:
+            plate_track = session.resolve_plate_track(
+                clip, lambda: session.free_track_above(base, own, skip_busy=False), "", "人名条")
+        track = session.resolve_clip_track(
+            clip, lambda: session.free_track_above(plate_track or base, own, skip_busy=False),
+            "人名条")
     if not track:
         session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
         return
-    if plate_source:
-        if pinned:
-            # 文字轨被锁定时不擅自猜底板轨：同轨会盖字，往下拿可能压到字幕/画面。
-            plate_track = session.resolve_plate_track(clip, lambda: "", track, "人名条")
-            if not plate_track and not session.explicit_track(clip, "plate_track"):
-                session.report.notes.append("人名条：文字轨已锁定，底板需要指定「底板轨」")
-        else:
-            plate_track = session.resolve_plate_track(
-                clip, lambda: session.track_above(0), track, "人名条")
-    else:
+    if plate_track and plate_track == track:
+        session.report.notes.append("人名条：底板轨与文字轨相同，本次不加底板")
         plate_track = ""
     bind = (text_element or {}).get("bind") or clip.get("bind") or "cue.speaker"
     lead = int(spec.get("lead_frames") or 0)
@@ -1703,8 +1791,14 @@ def publish_statics(session: _Session, template: dict) -> None:
         document.static_clips = []
         document.static_sig = ""
         return
-    track = session.track_above(0)
-    if not track:
+    base = document.tracks[-1] if document.tracks else "V1"
+    top = session.highest_clip_track(
+        list(document.card_clips) + list(document.plate_clips)
+        + list(document.nameplate_clips))
+    if top and top.startswith("V") and top[1:].isdigit() and base.startswith("V") \
+            and base[1:].isdigit() and int(top[1:]) > int(base[1:]):
+        base = top
+    if base == "V1":
         session.report.notes.append("固定文本：需要第二条视频轨，暂不生成")
         return
     first = min(cue.start for cue in timed)
@@ -1712,30 +1806,40 @@ def publish_statics(session: _Session, template: dict) -> None:
     start = int(document.anchor + first)
     duration = max(1, last - first)
     plans = []
+    cursor = base
     for index, clip in enumerate(clips):
         text_element, extras, plate = session.parts(template, clip=clip)
         if text_element is None:
             continue
         plate_source = session.clip_plate(clip, style=template)
         pinned = bool(session.explicit_track(clip, "track"))
-        if plate_source:
-            text_default = lambda: session.track_above(2 * index + 1) or track
+        plate_track = ""
+        if pinned:
+            track_for_clip = session.resolve_clip_track(clip, lambda: "", "固定文本")
+            if not track_for_clip:
+                continue
+            if plate_source:
+                plate_track = session.resolve_plate_track(
+                    clip, lambda: "", track_for_clip, "固定文本")
+                if not plate_track and not session.explicit_track(clip, "plate_track"):
+                    plate_track = session.free_track_between(base, track_for_clip, old)
+                if not plate_track:
+                    session.report.notes.append(
+                        "固定文本：文字轨已锁定，下方没有空轨放底板，本次不加底板")
         else:
-            text_default = lambda: session.track_above(index) or track
-        track_for_clip = session.resolve_clip_track(clip, text_default, "固定文本")
+            if plate_source:
+                plate_track = session.resolve_plate_track(
+                    clip, lambda: session.free_track_above(cursor, old, skip_busy=False),
+                    "", "固定文本")
+            track_for_clip = session.resolve_clip_track(
+                clip, lambda: session.free_track_above(plate_track or cursor, old,
+                                                       skip_busy=False), "固定文本")
         if not track_for_clip:
             continue
-        if plate_source:
-            if pinned:
-                plate_track = session.resolve_plate_track(clip, lambda: "", track_for_clip,
-                                                          "固定文本")
-                if not plate_track and not session.explicit_track(clip, "plate_track"):
-                    session.report.notes.append("固定文本：文字轨已锁定，底板需要指定「底板轨」")
-            else:
-                plate_track = session.resolve_plate_track(
-                    clip, lambda: session.track_above(2 * index), track_for_clip, "固定文本")
-        else:
+        if plate_track and plate_track == track_for_clip:
+            session.report.notes.append("固定文本：底板轨与文字轨相同，本次不加底板")
             plate_track = ""
+        cursor = track_for_clip
         plans.append((clip, text_element, extras, plate_source, plate_track, track_for_clip))
     if not plans:
         for clip_id in old:
@@ -2110,7 +2214,7 @@ def publish_cards(session: _Session) -> None:
                        for clip in session.kino.clip_list(name)):
                     holders.append(name)
         auto_tracks = holders[-lanes:] if len(holders) >= lanes \
-            else session.card_tracks(lanes)
+            else session.card_tracks(lanes, own)
         lane_index = _lanes([card for card in cards], lanes)
         plans = []
         for card, lane in zip(cards, lane_index):

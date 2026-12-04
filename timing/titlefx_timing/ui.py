@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QApplication,
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
-                               QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
+                               QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -1581,7 +1581,8 @@ class MainWindow(QMainWindow):
         from .templatelib import TemplateLibrary
 
         dialog = TemplateLibrary(self, self.document.style or "",
-                                 document=self.document)
+                                 document=self.document,
+                                 editor=self._edit_template_entry)
         accepted = dialog.exec() == QDialog.Accepted
         if accepted and dialog.chosen:
             if dialog.chosen != self.document.style:
@@ -1593,6 +1594,42 @@ class MainWindow(QMainWindow):
             if accepted and dialog.chosen == dialog.saved_template:
                 self._style_changed(dialog.saved_template)
         self.statusBar().showMessage(dialog.note or "模板库已更新")
+
+    def _edit_template_entry(self, entry: dict) -> str:
+        """模板库直接编辑：内置模板先另存为用户模板，用户模板原地保存。"""
+        loaded = docmod.load_template(entry["id"], entry["usage"])
+        if loaded is None:
+            return ""
+        template, _source = loaded
+        usage = entry["usage"]
+        name = str(template.get("name") or entry["id"])
+        if entry["builtin"]:
+            name, ok = QInputDialog.getText(
+                self, "编辑模板", "先另存为用户模板，名字：", text=name)
+            if not ok or not name.strip():
+                return ""
+            name = name.strip()
+        if entry["builtin"]:
+            target = (docmod.unique_template_id(name) if usage == "subtitle"
+                      else docmod.unique_card_template_id(name))
+        else:
+            target = entry["id"]
+        holder = docmod.Document()
+        if usage == "subtitle":
+            holder.style = entry["id"]
+        dialog = StyleDialog(holder, self, self._compositions(), template=template,
+                             template_mode=True)
+        if dialog.exec() != QDialog.Accepted:
+            return ""
+        full = dialog.full_template()
+        if usage == "subtitle":
+            docmod.save_template(full, target, name)
+            self._reload_styles()
+            if self.document.style == target:
+                self._style_changed(target)
+        else:
+            docmod.save_card_template(target, full, name)
+        return target
 
     def show_about(self) -> None:
         QMessageBox.about(

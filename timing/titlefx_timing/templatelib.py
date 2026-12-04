@@ -103,7 +103,7 @@ def render_template(entry: dict, size: tuple = THUMB) -> QImage:
 
 
 class TemplateLibrary(QDialog):
-    def __init__(self, parent=None, current: str = "", document=None):
+    def __init__(self, parent=None, current: str = "", document=None, editor=None):
         super().__init__(parent)
         self.setWindowTitle("模板库")
         self.setMinimumSize(760, 560)
@@ -113,6 +113,7 @@ class TemplateLibrary(QDialog):
         self.note = ""
         self.current = current
         self.document = document
+        self.editor = editor
 
         outer = QVBoxLayout(self)
         self.usage_box = QComboBox()
@@ -144,6 +145,7 @@ class TemplateLibrary(QDialog):
 
         row = QDialogButtonBox()
         self.apply_button = row.addButton("套用", QDialogButtonBox.AcceptRole)
+        self.edit_button = row.addButton("编辑…", QDialogButtonBox.ActionRole)
         self.save_button = row.addButton("另存为…", QDialogButtonBox.ActionRole)
         self.rename_button = row.addButton("重命名", QDialogButtonBox.ActionRole)
         self.delete_button = row.addButton("删除", QDialogButtonBox.ActionRole)
@@ -153,6 +155,7 @@ class TemplateLibrary(QDialog):
         row.addButton("关闭", QDialogButtonBox.RejectRole)
         row.accepted.connect(self._apply)
         row.rejected.connect(self.reject)
+        self.edit_button.clicked.connect(self._edit)
         self.save_button.clicked.connect(self._save_current)
         self.rename_button.clicked.connect(self._rename)
         self.delete_button.clicked.connect(self._delete)
@@ -224,8 +227,18 @@ class TemplateLibrary(QDialog):
         self.delete_button.setEnabled(not builtin)
         self.derive_button.setEnabled(bool(entry) and usage == "subtitle")
         self.apply_button.setText("新建卡片" if usage == "card" else "套用")
+        self.edit_button.setEnabled(entry is not None)
 
     # ---- 动作 ----
+    def _edit(self) -> None:
+        entry = self._entry()
+        if entry is None or self.editor is None:
+            return
+        saved = self.editor(entry)
+        if saved:
+            self.note = "模板已保存：%s" % saved
+            self.reload(select=saved)
+
     def _apply(self) -> None:
         entry = self._entry()
         if not entry:

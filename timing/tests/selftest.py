@@ -1953,6 +1953,49 @@ def test_template_library():
         application.processEvents()
 
 
+def test_template_edit():
+    print("模板直接编辑")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.styledlg import StyleDialog
+    from titlefx_timing.templatelib import TemplateLibrary
+
+    document = docmod.Document(fps=25.0)
+    template = docmod.load_style("broadcast")
+    dialog = StyleDialog(document, None, None, template=template, template_mode=True)
+    check("模板模式不出现人名条", dialog.np_page is None
+          and [dialog.clip_box.itemText(index) for index in range(dialog.clip_box.count())]
+          == ["字幕"],
+          (dialog.np_page, [dialog.clip_box.itemText(index)
+                            for index in range(dialog.clip_box.count())]))
+    check("模板模式不写回文档", dialog.override() == {} and not document.style_override,
+          (dialog.override(), document.style_override))
+    form = dialog.sub_page._element_forms["sub"]
+    before = form.widgets["size"].value()
+    form.widgets["size"].setValue(before + 7)
+    full = dialog.full_template()
+    sizes = [element.get("size") for element in full.get("elements") or []
+             if element.get("id") == "sub"]
+    check("保存模板能带回改动", sizes == [before + 7], (sizes, full.get("elements")))
+    check("模板模式保存按钮是保存模板",
+          "保存模板" in dialog.apply_button.text(),
+          dialog.apply_button.text())
+
+    calls = []
+    library = TemplateLibrary(None, "broadcast", document, editor=lambda entry: calls.append(entry["id"]) or "saved")
+    library.grid.setCurrentRow(0)
+    library._edit()
+    check("模板库能调起编辑回调", calls and "saved" in library.note, (calls, library.note))
+    library.close()
+    dialog.close()
+    application.processEvents()
+
+
 def test_clip_effects():
     print("剪辑特效链")
     original = docmod.load_style
@@ -3229,6 +3272,74 @@ def test_cards():
     check("卡片位置覆盖生效", report.cards == 1 and "textPosX=0.8" in sets, sets)
 
 
+def test_coexist():
+    print("字幕/人名条/图文卡同显")
+    document = make_doc("block", 2)
+    document.cues[0].kind, document.cues[0].speaker = "sync", "李四"
+    document.nameplate = True
+    card = docmod.Card(id=1, kind="static", start=0, end=80,
+                       template="lower_third",
+                       fields={"name": "张三", "title": "记者"})
+    document.cards = [card]
+    kino = FakeKino()
+    report = publish.publish(kino, document, "block")
+    tracks = [item.get("track") for item in kino.named("title.add")]
+    check("三类对象同时发布", report.cards == 1 and report.nameplates == 1
+          and not report.errors, (report.summary(), report.errors))
+    check("字幕/人名条/卡片各占一条轨",
+          tracks[-3:] == ["V2", "V3", "V4"], tracks)
+    check("卡片没有落到人名条轨", card.clip_ids and
+          all(int(value) not in {clip["id"] for clip in kino.clip_list("V3")}
+              for value in card.clip_ids), (card.clip_ids, kino.clips))
+
+    # 先有卡片、后加人名条：人名条要往上让，不能把卡片顶掉。
+    later = make_doc("block", 1)
+    later.cards = [docmod.Card(id=2, kind="static", start=0, end=80,
+                              template="lower_third",
+                              fields={"name": "张三"})]
+    kino = FakeKino()
+    publish.publish(kino, later, "block")
+    card_track = later.card_clips and [
+        track for track in kino.video_tracks()
+        if any(clip["id"] in later.card_clips for clip in kino.clip_list(track))]
+    later.cues[0].kind, later.cues[0].speaker = "sync", "李四"
+    later.nameplate = True
+    report = publish.publish(kino, later, "block")
+    nameplate_adds = [item for item in kino.named("title.add")
+                      if str(item.get("text") or "") == "李四"]
+    check("后加人名条时卡片不被挤掉",
+          report.nameplates == 1 and report.cards == 0 and card_track == ["V3"],
+          (report.summary(), card_track))
+    check("人名条让到卡片上面",
+          bool(nameplate_adds) and nameplate_adds[-1]["track"] == "V4",
+          [(item.get("track"), item.get("at")) for item in kino.named("title.add")])
+
+    # 人名条与固定文本同显：固定文本要落在人名条上面，不能撞轨。
+    original = docmod.load_style
+    style = make_style()
+    style["elements"].append({"id": "badge", "kind": "text", "role": "label",
+                              "to": "frame", "dy": 0.3, "size": 24, "color": "#ffffff"})
+    style["clips"].append({"id": "label", "name": "固定文本", "role": "label",
+                           "elements": ["badge"], "bind": "fixed:直播中",
+                           "copies": "none", "track": "above"})
+    docmod.load_style = lambda style_id: style
+    try:
+        document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+        document.insert(0, 25, 60, "一")
+        document.cues[0].kind, document.cues[0].speaker = "sync", "李四"
+        document.nameplate = True
+        kino = FakeKino()
+        report = publish.publish(kino, document, "block")
+        tracks = [item.get("track") for item in kino.named("title.add")]
+        check("人名条与固定文本不抢轨",
+              report.nameplates == 1 and report.statics == 1 and not report.errors,
+              (report.summary(), report.errors))
+        check("固定文本在人名条上面",
+              [item for item in tracks if item not in ("V2",)] == ["V3", "V4"], tracks)
+    finally:
+        docmod.load_style = original
+
+
 def test_card_pages():
     print("图文卡翻页")
     kino = FakeKino(tracks=("V1", "V2"))
@@ -3469,6 +3580,7 @@ def main():
     test_composition_plate()
     test_main_menu()
     test_template_library()
+    test_template_edit()
     test_api()
     test_settings()
     test_manuscript_dialog()
@@ -3484,6 +3596,7 @@ def main():
     test_dialog()
     test_publish_options()
     test_cards()
+    test_coexist()
     test_card_pages()
     test_card_ui()
     test_lanes()
