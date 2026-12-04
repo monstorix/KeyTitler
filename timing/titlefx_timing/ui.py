@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSizePolicy, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem,
+                               QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
@@ -169,6 +169,10 @@ class MainWindow(QMainWindow):
         self.kino = Kino()
         self.player = Player()
         self.current = -1
+        self.current_card = -1
+        self._rows: list = []
+        self._row_of_cue: dict = {}
+        self._row_of_card: dict = {}
         self._loading = False
         self.dirty = False
         self.default_len = 40        # 新开一行的默认时长（帧）
@@ -499,16 +503,35 @@ class MainWindow(QMainWindow):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.itemDoubleClicked.connect(self._table_double_clicked)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         header = self.table.horizontalHeader()
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
-        self.tabs = QTabWidget(self)
-        self.tabs.addTab(self.table, "台词")
         self.card_panel = CardPanel(self, self._cards_changed)
-        self.tabs.addTab(self.card_panel, "图文卡")
-        split.addWidget(self.tabs)
+        self.card_panel.hide()
+        area = QWidget(self)
+        area_box = QVBoxLayout(area)
+        area_box.setContentsMargins(0, 0, 0, 0)
+        area_box.setSpacing(4)
+        bar = QHBoxLayout()
+        self.card_add = QPushButton("+ 图文卡", area)
+        self.card_add.setToolTip("新建一张定时图文卡（人名条/标题条/滚动/翻页）")
+        self.card_add.clicked.connect(self.card_panel.add_card)
+        self.card_edit = QPushButton("编辑图文卡", area)
+        self.card_edit.clicked.connect(self.card_panel.edit_card)
+        self.card_delete = QPushButton("删除图文卡", area)
+        self.card_delete.clicked.connect(self.card_panel.remove_card)
+        bar.addWidget(self.card_add)
+        bar.addWidget(self.card_edit)
+        bar.addWidget(self.card_delete)
+        self.object_hint = QLabel("统一列出字幕句与图文卡，按时间排序；双击图文卡编辑。", area)
+        self.object_hint.setStyleSheet("color:#8a94a6;")
+        bar.addWidget(self.object_hint, 1)
+        area_box.addLayout(bar)
+        area_box.addWidget(self.table, 1)
+        split.addWidget(area)
 
         right = QWidget(self)
         right.setMinimumWidth(320)
@@ -841,10 +864,8 @@ class MainWindow(QMainWindow):
             self._update_template_actions()
             self._sync_language_actions()
             self.card_panel.set_document(self.document)
-            self.table.setRowCount(len(self.document.cues))
             self._apply_columns()
-            for row in range(len(self.document.cues)):
-                self._fill_row(row)
+            self._rebuild_table()
         finally:
             self._loading = False
         self.wave.set_document(self.document)
@@ -887,10 +908,49 @@ class MainWindow(QMainWindow):
         spec = self._content_spec(cue.content, cue.kind)
         return str(spec.get("label") or KIND_LABELS.get(cue.kind, ""))
 
-    def _fill_row(self, row: int) -> None:
-        cue = self.document.cues[row]
+    def _rebuild_table(self) -> None:
+        """字幕句与图文卡共用一张按时间排序的表。"""
+        objects = []
+        for index, cue in enumerate(self.document.cues):
+            objects.append((cue.start, 0, index, "cue"))
+        for index, card in enumerate(self.document.cards):
+            objects.append((card.start, 1, index, "card"))
+        objects.sort(key=lambda item: (item[0], item[1], item[2]))
+        self._rows = []
+        self._row_of_cue = {}
+        self._row_of_card = {}
+        self.table.setRowCount(len(objects))
+        loading = self._loading
+        self._loading = True
+        try:
+            for row, (_start, _order, index, kind) in enumerate(objects):
+                self._rows.append((kind, index))
+                if kind == "cue":
+                    self._row_of_cue[index] = row
+                    self._fill_row(index)
+                else:
+                    self._row_of_card[index] = row
+                    self._fill_card_row(row, index)
+        finally:
+            self._loading = loading
+
+    def select_cue(self, index: int) -> None:
+        row = self._row_of_cue.get(index)
+        if row is not None:
+            self.table.selectRow(row)
+
+    def _select_card(self, index: int) -> None:
+        row = self._row_of_card.get(index)
+        if row is not None:
+            self.table.selectRow(row)
+
+    def _fill_row(self, cue_index: int) -> None:
+        row = self._row_of_cue.get(cue_index)
+        if row is None:
+            return
+        cue = self.document.cues[cue_index]
         fps = self.document.fps
-        values = [str(row + 1), self._content_label(cue),
+        values = [str(cue_index + 1), self._content_label(cue),
                   docmod.format_tc(cue.start, fps), docmod.format_tc(cue.end, fps),
                   str(cue.duration()), str(cue.chars()), "%.1f" % cue.cps(fps),
                   cue.text.replace("\n", NEWLINE)]
@@ -898,14 +958,50 @@ class MainWindow(QMainWindow):
             item = self.table.item(row, column)
             if item is None:
                 item = QTableWidgetItem()
-                if column not in (COL_IN, COL_OUT, COL_TEXT):
-                    item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 self.table.setItem(row, column, item)
+            if column not in (COL_IN, COL_OUT, COL_TEXT):
+                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            else:
+                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
             item.setText(text)
         kind_item = self.table.item(row, COL_KIND)
         if kind_item is not None:
             kind_item.setToolTip(cue.speaker or "")
         self._tint_row(row, cue, fps)
+
+    def _fill_card_row(self, row: int, index: int) -> None:
+        card = self.document.cards[index]
+        template = docmod.load_card_template(card.template)
+        mode = str((template.get("card") or {}).get("mode") or card.kind or "")
+        pages = card.fields.get("pages") if isinstance(card.fields.get("pages"), list) else []
+        if pages:
+            summary = "%d 页 · %s" % (len(pages), card.template or "")
+        elif card.fields:
+            summary = next((str(value) for value in card.fields.values()
+                            if not isinstance(value, (list, dict)) and str(value).strip()),
+                           card.template or "")
+            summary = "%s · %s" % (card.template or "", summary[:28])
+        else:
+            summary = card.template or ""
+        fps = self.document.fps
+        values = ["卡%d" % (index + 1), "图文卡", docmod.format_tc(card.start, fps),
+                  docmod.format_tc(card.end, fps), str(card.duration()), "", "",
+                  summary.replace("\n", NEWLINE)]
+        for column, text in enumerate(values):
+            item = self.table.item(row, column)
+            if item is None:
+                item = QTableWidgetItem()
+                self.table.setItem(row, column, item)
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            item.setText(text)
+            item.setBackground(QBrush(QColor(34, 40, 51)))
+        first = self.table.item(row, 0)
+        if first is not None:
+            first.setData(Qt.UserRole, card.id)
+        last = self.table.item(row, COL_TEXT)
+        if last is not None:
+            last.setToolTip("模板 %s · 模式 %s · 轨道 %s"
+                            % (card.template or "—", mode or "—", card.track or "自动"))
 
     def _tint_row(self, row: int, cue, fps: float) -> None:
         lines = cue.text.split("\n") if cue.text else []
@@ -946,13 +1042,17 @@ class MainWindow(QMainWindow):
         if self._loading:
             return
         row, column = item.row(), item.column()
-        if row < 0 or row >= len(self.document.cues):
+        if not (0 <= row < len(self._rows)):
             return
-        cue = self.document.cues[row]
+        kind, index = self._rows[row]
+        if kind != "cue":
+            self._fill_card_row(row, index)
+            return
+        cue = self.document.cues[index]
         if column in (COL_IN, COL_OUT):
             frames = docmod.parse_time(item.text(), self.document.fps)
             if frames is None:
-                self._fill_row(row)
+                self._fill_row(index)
                 return
             self._snapshot()
             if column == COL_IN:
@@ -969,7 +1069,7 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self._loading = True
         try:
-            self._fill_row(row)
+            self._fill_row(index)
         finally:
             self._loading = False
         self.wave.set_document(self.document)
@@ -978,15 +1078,33 @@ class MainWindow(QMainWindow):
 
     def _selection_changed(self) -> None:
         rows = self.table.selectionModel().selectedRows()
-        self.current = rows[0].row() if rows else -1
-        if rows:
-            self.table.scrollToItem(self.table.item(self.current, 0))
+        row = rows[0].row() if rows else -1
+        if 0 <= row < len(self._rows):
+            kind, index = self._rows[row]
+        else:
+            kind, index = "", -1
+        if kind == "cue":
+            self.current = index
+            self.current_card = -1
+            self.card_panel.set_selected("")
+        elif kind == "card":
+            self.current = -1
+            self.current_card = index
+            card = self.document.cards[index]
+            self.card_panel.set_selected(card.id)
+        else:
+            self.current = -1
+            self.current_card = -1
+        if row >= 0:
+            self.table.scrollToItem(self.table.item(row, 0))
         self._update_cue_label()
         self._update_meta()
-        cue = self._cue()
-        # 选一句就定位到它的入点（播放中不打断：打点流程靠的就是播放）
-        if cue is not None and cue.duration() > 0 and not self.player.playing:
-            seconds = cue.start / max(self.document.fps, 1e-6)
+        target = self._cue() if self.current >= 0 else None
+        if target is None and self.current_card >= 0:
+            target = self.document.cards[self.current_card]
+        # 选一条就定位到它的入点（播放中不打断：打点流程靠的就是播放）
+        if target is not None and target.duration() > 0 and not self.player.playing:
+            seconds = target.start / max(self.document.fps, 1e-6)
             self.player.seek(seconds)
             self.wave.set_cursor(seconds)
             self.wave.set_playhead(seconds)
@@ -996,6 +1114,24 @@ class MainWindow(QMainWindow):
         """把当前句的属性填到左侧面板（不动数据）。"""
         self._meta_loading = True
         try:
+            if 0 <= self.current_card < len(self.document.cards):
+                card = self.document.cards[self.current_card]
+                for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
+                               self.motion_box):
+                    widget.setEnabled(False)
+                self.meta_title.setText("图文卡 · %d/%d"
+                                        % (self.current_card + 1, len(self.document.cards)))
+                fps = max(self.document.fps, 1e-6)
+                self.meta_time.setText("%s → %s\n%d 帧 · %.2f 秒"
+                                       % (docmod.format_tc(card.start, fps),
+                                          docmod.format_tc(card.end, fps),
+                                          card.duration(), card.duration() / fps))
+                template = docmod.load_card_template(card.template)
+                mode = str((template.get("card") or {}).get("mode") or card.kind or "")
+                self.meta_stats.setText("%s · %s\n双击这一行编辑卡片"
+                                        % (card.template or "—", mode or "—"))
+                self.speaker_edit.clear()
+                return
             has_cue = 0 <= self.current < len(self.document.cues)
             for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
                            self.motion_box):
@@ -1047,7 +1183,8 @@ class MainWindow(QMainWindow):
 
     def _meta_changed(self, *_args) -> None:
         """左侧面板改一个属性，直接落到当前句（可撤销）。"""
-        if self._meta_loading or not (0 <= self.current < len(self.document.cues)):
+        if (self._meta_loading or self.current_card >= 0
+                or not (0 <= self.current < len(self.document.cues))):
             return
         cue = self.document.cues[self.current]
         content = self.kind_box.currentData() or ""
@@ -1071,6 +1208,13 @@ class MainWindow(QMainWindow):
         self._update_meta()
 
     def _update_cue_label(self) -> None:
+        if 0 <= self.current_card < len(self.document.cards):
+            card = self.document.cards[self.current_card]
+            self.cue_label.setText("图文卡 %d · %d 帧 · %s%s"
+                                   % (self.current_card + 1, card.duration(),
+                                      card.template or "—",
+                                      "  · 已发布" if card.clip_ids else ""))
+            return
         if 0 <= self.current < len(self.document.cues):
             cue = self.document.cues[self.current]
             self.cue_label.setText("第 %d 句 · %d 帧 · %.1f 字/秒%s"
@@ -1082,6 +1226,17 @@ class MainWindow(QMainWindow):
 
     def _cards_changed(self) -> None:
         self.dirty = True
+        self._rebuild_table()
+        card_id = self.card_panel.selected_id()
+        index = next((position for position, card in enumerate(self.document.cards)
+                      if card.id == card_id), -1)
+        if index >= 0:
+            self.current = -1
+            self.current_card = index
+            self._select_card(index)
+        elif self.current_card >= 0:
+            self.current_card = -1
+            self.card_panel.set_selected("")
         self._update_title()
         self.statusBar().showMessage("图文卡已修改；发布后会按新内容重建", 5000)
 
@@ -1110,7 +1265,7 @@ class MainWindow(QMainWindow):
         self.current = min(self.current, len(self.document.cues) - 1)
         self._refresh_all()
         if 0 <= self.current < len(self.document.cues):
-            self.table.selectRow(self.current)
+            self.select_cue(self.current)
         self.statusBar().showMessage("撤销（还能撤 %d 步）" % len(self._undo))
 
     def redo(self) -> None:
@@ -1150,7 +1305,7 @@ class MainWindow(QMainWindow):
                 self.document.cues.append(docmod.Cue(text=line, style="", motion="fade"))
         self.dirty = True
         self._refresh_all()
-        self.table.selectRow(min(first + len(lines) - 1, len(self.document.cues) - 1))
+        self.select_cue(min(first + len(lines) - 1, len(self.document.cues) - 1))
         self.statusBar().showMessage("粘贴 %d 行；多出来的行是未打轴的，按回车逐句打" % len(lines))
 
     def import_manuscript(self, text: str) -> None:
@@ -1170,7 +1325,7 @@ class MainWindow(QMainWindow):
                                                  speaker=piece.speaker))
         self.dirty = True
         self._refresh_all()
-        self.table.selectRow(first)
+        self.select_cue(first)
         message = "%s：%s%s" % ("稿件", manuscript.summary(pieces),
                                "（替掉了空表）" if fresh else "（接在末尾）")
         short = sum(1 for cue in self.document.cues
@@ -1361,6 +1516,16 @@ class MainWindow(QMainWindow):
                self.document.path or "（还没保存）"))
 
     def _table_menu(self, position) -> None:
+        if self.current_card >= 0:
+            menu = QMenu(self)
+            menu.addAction("编辑这张图文卡", self.card_panel.edit_card)
+            menu.addAction("删除这张图文卡", self.card_panel.remove_card)
+            menu.addSeparator()
+            card = self.document.cards[self.current_card]
+            menu.addAction("定位到起点 (Z)",
+                           lambda: self._seeked(card.start / max(self.document.fps, 1e-6)))
+            menu.exec(self.table.viewport().mapToGlobal(position))
+            return
         if self.current < 0:
             return
         menu = QMenu(self)
@@ -1375,6 +1540,16 @@ class MainWindow(QMainWindow):
         menu.addAction("与下一句合并 (Ctrl+J)", self.merge_next)
         menu.addAction("删除这句 (Delete)", self.delete_cue)
         menu.exec(self.table.viewport().mapToGlobal(position))
+
+    def _table_double_clicked(self, item: QTableWidgetItem) -> None:
+        row = item.row()
+        if not (0 <= row < len(self._rows)):
+            return
+        kind, index = self._rows[row]
+        if kind == "card":
+            self.current_card = index
+            self.card_panel.set_selected(self.document.cards[index].id)
+            self.card_panel.edit_card()
 
     def resegment(self, all_cues: bool) -> None:
         """按「每句字数」重新断句；有时间就按字数比例分配（首片继承原剪辑）。"""
@@ -1423,7 +1598,7 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self._refresh_all()
         if self.document.cues:
-            self.table.selectRow(min(self.current, len(self.document.cues) - 1))
+            self.select_cue(min(self.current, len(self.document.cues) - 1))
         self.statusBar().showMessage(
             "重新断句：%d 句 → %d 句%s"
             % (before, len(rebuilt),
@@ -1516,7 +1691,7 @@ class MainWindow(QMainWindow):
         self.document.cues = rebuilt
         self.dirty = True
         self._refresh_all()
-        self.table.selectRow(min(self.current, len(self.document.cues) - 1))
+        self.select_cue(min(self.current, len(self.document.cues) - 1))
         note = ""
         if self.document.retired:
             note = "；%d 个旧剪辑下次发布时清理" % len(set(self.document.retired))
@@ -1530,7 +1705,7 @@ class MainWindow(QMainWindow):
         while 0 <= index < len(self.document.cues) and self.document.cues[index].kind not in SPEECH_KINDS:
             index += direction
         if 0 <= index < len(self.document.cues):
-            self.table.selectRow(index)
+            self.select_cue(index)
             self.statusBar().showMessage("跳到第 %d 句（%s）"
                                          % (index + 1,
                                             KIND_LABELS.get(self.document.cues[index].kind, "")))
@@ -1594,7 +1769,7 @@ class MainWindow(QMainWindow):
         del self.document.cues[self.current + 1]
         self.dirty = True
         self._refresh_all()
-        self.table.selectRow(self.current)
+        self.select_cue(self.current)
         self.statusBar().showMessage("已与下一句合并")
 
     # ------------------------------------------------------------------ 打点
@@ -1652,13 +1827,13 @@ class MainWindow(QMainWindow):
             self.document.insert(len(self.document.cues), open_at or self._now_frames(),
                                  (open_at or self._now_frames()) + self.default_len)
             self._refresh_all()
-            self.table.selectRow(len(self.document.cues) - 1)
+            self.select_cue(len(self.document.cues) - 1)
             return
         if open_at is not None:
             next_cue = self.document.cues[row]
             next_cue.start = max(0, open_at)
             next_cue.end = max(next_cue.start + 1, next_cue.start + self.default_len)
-        self.table.selectRow(row)
+        self.select_cue(row)
         done = sum(1 for cue in self.document.cues if cue.duration() > 0)
         self.statusBar().showMessage("第 %d/%d 句 · 已打 %d 句"
                                      % (row + 1, len(self.document.cues), done))
@@ -1686,7 +1861,7 @@ class MainWindow(QMainWindow):
         start = self._now_frames()
         self.document.insert(len(self.document.cues), start, start + self.default_len)
         self._refresh_all()
-        self.table.selectRow(len(self.document.cues) - 1)
+        self.select_cue(len(self.document.cues) - 1)
 
     def delete_cue(self) -> None:
         if not (0 <= self.current < len(self.document.cues)):
@@ -1696,7 +1871,7 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         self.current = min(self.current, len(self.document.cues) - 1)
         if self.current >= 0:
-            self.table.selectRow(self.current)
+            self.select_cue(self.current)
 
     def _cue_changed(self) -> None:
         self.dirty = True
@@ -2087,7 +2262,10 @@ class MainWindow(QMainWindow):
             self.nudge(int(self.document.fps) if mods == Qt.ShiftModifier else 1)
             return True
         if keys == Qt.Key_Delete:
-            self.delete_cue()
+            if self.current_card >= 0:
+                self.card_panel.remove_card()
+            else:
+                self.delete_cue()
             return True
         if keys == Qt.Key_P and mods == Qt.NoModifier:
             self.play_cue()

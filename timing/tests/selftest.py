@@ -3169,6 +3169,33 @@ def test_card_ui():
     document.cards = [card]
     panel.refresh()
     check("图表面板列出卡片", panel.table.rowCount() == 1, panel.table.rowCount())
+
+    from titlefx_timing.ui import MainWindow
+    window = MainWindow()
+    window.document.cues = [docmod.Cue(start=10, end=20, text="正文一句",
+                                      kind="vo", content="vo")]
+    window.document.cards = [docmod.Card(id=9, kind="static", start=0, end=60,
+                                         template="lower_third",
+                                         fields={"name": "李四", "title": "记者"})]
+    window._refresh_all()
+    check("统一列表按时间合并字幕与卡片",
+          window.table.rowCount() == 2
+          and window.table.item(0, 1).text() == "图文卡"
+          and window.table.item(1, 1).text() == "正文",
+          [window.table.item(row, 1).text() for row in range(window.table.rowCount())])
+    window.table.selectRow(0)
+    check("选中图文卡切换属性区",
+          window.current_card == 0 and window.current == -1
+          and "图文卡" in window.meta_title.text() and not window.kind_box.isEnabled(),
+          (window.current_card, window.current, window.meta_title.text()))
+    window.table.selectRow(1)
+    check("选中字幕恢复属性区",
+          window.current == 0 and window.current_card == -1
+          and window.kind_box.isEnabled(),
+          (window.current_card, window.current))
+    check("统一列表有新建图文卡入口", window.card_add.text() == "+ 图文卡")
+    window.dirty = False
+    window.close()
     check("新闻条模板带记者前缀",
           str(next((element.get("prefix") for element in
                     docmod.load_card_template("news_bar").get("elements") or []

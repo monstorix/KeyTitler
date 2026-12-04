@@ -462,6 +462,7 @@ class CardPanel(QWidget):
         super().__init__(parent)
         self.document = None
         self._on_changed = on_changed
+        self._selected_id = None
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["开始", "结束", "模板", "模式", "内容"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -517,12 +518,31 @@ class CardPanel(QWidget):
                 self.table.setItem(row, column, item)
 
     def _selected_card(self):
+        if self._selected_id is not None and self.document is not None:
+            card = self.document.card_by_id(self._selected_id)
+            if card is not None:
+                return card
         row = self.table.currentRow()
         if row < 0 or self.document is None:
             return None
         item = self.table.item(row, 0)
         card_id = item.data(Qt.UserRole) if item else None
         return self.document.card_by_id(card_id) if card_id is not None else None
+
+    def set_selected(self, card_id) -> None:
+        """由统一对象列表选中一张卡；空字符串表示取消。"""
+        self._selected_id = card_id if card_id not in ("", None) else None
+        if self._selected_id is None:
+            self.table.clearSelection()
+            return
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.data(Qt.UserRole) == self._selected_id:
+                self.table.selectRow(row)
+                return
+
+    def selected_id(self):
+        return self._selected_id
 
     def add_card(self) -> None:
         if self.document is None:
@@ -539,6 +559,7 @@ class CardPanel(QWidget):
         card = docmod.Card(id=self.document.next_card_id(), **values)
         self.document.cards.append(card)
         self.document.cards.sort(key=lambda item: (item.start, item.end, item.id))
+        self._selected_id = card.id
         self._changed()
 
     def edit_card(self) -> None:
@@ -552,6 +573,7 @@ class CardPanel(QWidget):
         for key, value in values.items():
             setattr(card, key, value)
         card.sig = ""
+        self._selected_id = card.id
         self._changed()
 
     def remove_card(self) -> None:
@@ -563,6 +585,7 @@ class CardPanel(QWidget):
         if answer != QMessageBox.Yes:
             return
         self.document.cards = [item for item in self.document.cards if item.id != card.id]
+        self._selected_id = None
         self._changed()
 
     def _changed(self) -> None:
