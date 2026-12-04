@@ -2928,6 +2928,82 @@ def test_protocol():
         os.unlink(path)
 
 
+def test_cards():
+    print("定时图文卡")
+    kino = FakeKino(tracks=("V1", "V2"))
+    document = make_doc("block", 1)
+    document.anchor = 10
+    card = docmod.Card(id=1, kind="static", start=100, end=160,
+                       template="lower_third",
+                       fields={"name": "张三", "title": "记者"})
+    document.cards = [card]
+    report = publish.publish(kino, document)
+    check("发布一张静态卡", report.cards == 1, report.summary())
+    check("卡片记下剪辑", len(card.clip_ids) == 1, card.clip_ids)
+    clip_id = card.clip_ids[0]
+    adds = [item for item in kino.named("title.add")
+            if int(item.get("at") or 0) == 110]
+    check("卡片起点 = anchor + start", len(adds) == 1, adds)
+    check("卡片时长", adds and int(adds[0].get("duration") or 0) == 60, adds)
+    stack = [item["kind"] for item in kino.layers.get(clip_id, [])]
+    check("卡片层序：底板在文字下", stack == ["shape", "text", "text"], stack)
+    check("主文本是姓名", adds and adds[0].get("text") == "张三", adds)
+    texts = [item.get("text") for item in kino.named("title.layer_add")
+             if int(item.get("clip") or 0) == clip_id]
+    check("第二层是职务", "记者" in texts, texts)
+    check("自动图文轨不在画面轨", "V1" not in document.card_clips and
+          all(card_id not in {item["id"] for item in kino.clips.get("V1", [])}
+              for card_id in card.clip_ids), kino.clips)
+
+    report = publish.publish(kino, document)
+    check("没变化的卡跳过", report.cards == 0 and len(card.clip_ids) == 1,
+          report.summary())
+    first = card.clip_ids[0]
+    check("跳过时不动剪辑", first not in {int(value) for value in kino.deleted})
+
+    card.fields["title"] = ""
+    report = publish.publish(kino, document)
+    stack = [item["kind"] for item in kino.layers.get(card.clip_ids[0], [])]
+    check("空字段不建层", report.cards == 1 and stack == ["shape", "text"], stack)
+
+    credits = docmod.Card(id=2, kind="scroll", start=200, end=500,
+                          template="credits",
+                          fields={"credits": ["导演 张三 摄影 李四 剪辑 王五 音乐 赵六",
+                                              "感谢收看"]})
+    document.cards = [credits]
+    report = publish.publish(kino, document)
+    check("发布一张滚动卡", report.cards == 1 and len(credits.clip_ids) == 1,
+          report.summary())
+    scroll_id = credits.clip_ids[0]
+    scroll_add = [item for item in kino.named("title.add")
+                  if int(item.get("clip") or 0) == 0 and
+                  int(item.get("at") or 0) == 210]
+    scroll_text = (scroll_add[0].get("text") if scroll_add else "") or ""
+    check("滚动文本按宽度折行", "\n" in scroll_text, scroll_text)
+    check("滚动文本保留第二行", "感谢收看" in scroll_text, scroll_text)
+    sets = [item.get("set") or [] for item in kino.named("title.layer_set")
+            if int(item.get("clip") or 0) == scroll_id]
+    check("滚动层打开 scroll", any("scroll=true" in items for items in sets), sets)
+
+    document.cards = []
+    report = publish.publish(kino, document)
+    check("删卡后清掉旧剪辑", not document.card_clips and
+          scroll_id in {int(value) for value in kino.deleted}, kino.deleted)
+
+    busy = docmod.Card(id=3, kind="static", start=600, end=660,
+                       template="lower_third", track="V3",
+                       fields={"name": "李四"})
+    document.cards = [busy]
+    kino.call("track.add", type="video")
+    kino.clips["V3"] = [{"id": 77, "start": 600, "duration": 60}]
+    report = publish.publish(kino, document)
+    check("卡片轨被占时只报错不中断", report.errors and not busy.clip_ids,
+          (report.errors, busy.clip_ids))
+    check("占用错误码是 track_busy",
+          any("track_busy" in error or "已经有别的剪辑" in error
+              for error in report.errors), report.errors)
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -2971,6 +3047,7 @@ def main():
     test_p0_regressions()
     test_dialog()
     test_publish_options()
+    test_cards()
     test_lanes()
     test_occupancy()
     test_timeline_read()

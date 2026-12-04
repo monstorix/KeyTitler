@@ -151,6 +151,52 @@ class Cue:
 
 
 @dataclass
+class Card:
+    """一张定时图文卡：人名条、标题条、滚动字幕、翻页公告。
+
+    与 cue 共用同一条时间线（`start/end` 是时间线帧），但不参与断句/对轴：
+    它只把模板里的 `fields` 填进去，发布成独立的一条（或几条）Title 剪辑。
+    元素 id 就是字段名；`fields` 里的列表按行拼给滚动字幕。
+    """
+
+    id: int = 0
+    kind: str = ""              # static | scroll | pages（模板里的 card.mode 优先）
+    start: int = 0
+    end: int = 0
+    template: str = ""          # templates/cards/<id>.json
+    fields: dict = field(default_factory=dict)
+    track: str = ""             # 留空 = 自动分到图文轨
+    transition: str = ""        # pages：wipe / push / cross_dissolve；static 可留空
+    clip_ids: list = field(default_factory=list)   # 上次发布生成的剪辑（发布时先删）
+    sig: str = ""               # 上次发布的结构指纹（一致就跳过重建）
+
+    def duration(self) -> int:
+        return max(0, self.end - self.start)
+
+    def to_json(self) -> dict:
+        return {"id": self.id, "kind": self.kind,
+                "start": self.start, "end": self.end,
+                "template": self.template, "fields": copy.deepcopy(self.fields),
+                "track": self.track, "transition": self.transition,
+                "clip_ids": list(self.clip_ids), "sig": self.sig}
+
+    @staticmethod
+    def from_json(data: dict) -> "Card":
+        card = Card()
+        card.id = int(data.get("id") or 0)
+        card.kind = data.get("kind") or ""
+        card.start = int(data.get("start") or 0)
+        card.end = int(data.get("end") or 0)
+        card.template = data.get("template") or ""
+        card.fields = copy.deepcopy(data.get("fields") or {})
+        card.track = data.get("track") or ""
+        card.transition = data.get("transition") or ""
+        card.clip_ids = [int(value) for value in data.get("clip_ids") or []]
+        card.sig = str(data.get("sig") or "")
+        return card
+
+
+@dataclass
 class Document:
     path: str = ""
     fps: float = 25.0
@@ -185,6 +231,9 @@ class Document:
     plate_track: str = ""           # 字幕底板腾出来的轨（发布时自动记住）
     plate_clips: list = field(default_factory=list)
     nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
+    cards: list = field(default_factory=list)      # 定时图文卡（人名条/标题条/滚动字幕/公告）
+    card_lanes: int = 2         # 并排的图文轨数量（不够会自动加轨）
+    card_clips: list = field(default_factory=list)  # 上次发布生成的卡片剪辑（用于清理）
     hidden_columns: list = field(default_factory=lambda: ["类型", "时长", "字数", "CPS"])
     latency_ms: int = 0
     cues: list = field(default_factory=list)
@@ -193,6 +242,10 @@ class Document:
     # ---- 基本 ----
     def timed(self) -> list:
         return [cue for cue in self.cues if cue.duration() > 0 and cue.text.strip()]
+
+    def timed_cards(self) -> list:
+        return sorted((card for card in self.cards if card.duration() > 0),
+                      key=lambda card: (card.start, card.end))
 
     def ensure_defaults(self, style: str) -> None:
         for cue in self.cues:
@@ -223,6 +276,9 @@ class Document:
                 "static_sig": self.static_sig,
                 "plate_track": self.plate_track, "plate_clips": list(self.plate_clips),
                 "nameplate_override": copy.deepcopy(self.nameplate_override),
+                "cards": [card.to_json() for card in self.cards],
+                "card_lanes": self.card_lanes,
+                "card_clips": list(self.card_clips),
                 "hidden_columns": list(self.hidden_columns),
                 "retired": list(self.retired),
                 "cues": [cue.to_json() for cue in self.cues]}
@@ -277,6 +333,9 @@ class Document:
         doc.plate_track = data.get("plate_track") or ""
         doc.plate_clips = [int(value) for value in data.get("plate_clips") or []]
         doc.nameplate_override = copy.deepcopy(data.get("nameplate_override") or {})
+        doc.cards = [Card.from_json(item) for item in data.get("cards") or []]
+        doc.card_lanes = max(1, int(data.get("card_lanes") or 2))
+        doc.card_clips = [int(value) for value in data.get("card_clips") or []]
         doc.hidden_columns = list(data.get("hidden_columns", ["类型", "时长", "字数", "CPS"]))
         doc.latency_ms = int(data.get("latency_ms") or 0)
         doc.cues = [Cue.from_json(item) for item in data.get("cues") or []]
@@ -324,6 +383,15 @@ class Document:
     def remove(self, index: int) -> None:
         if 0 <= index < len(self.cues):
             self.cues.pop(index)
+
+    def next_card_id(self) -> int:
+        return max([card.id for card in self.cards] + [0]) + 1
+
+    def card_by_id(self, card_id: int) -> "Card | None":
+        for card in self.cards:
+            if card.id == card_id:
+                return card
+        return None
 
     def sort_by_time(self) -> None:
         self.cues.sort(key=lambda cue: (cue.start, cue.end))
@@ -391,6 +459,40 @@ def load_style(style_id: str) -> dict:
             except (OSError, ValueError):
                 continue
     return tplmod.blank_template(style_id)
+
+
+def card_dirs() -> list:
+    """图文卡模板：插件/用户 templates 目录下的 `cards/` 子目录。"""
+    return [os.path.join(folder, "cards") for folder in _json_dirs()]
+
+
+def card_template_ids() -> list:
+    found = []
+    for folder in card_dirs():
+        if not os.path.isdir(folder):
+            continue
+        for name in os.listdir(folder):
+            if name.endswith(".json") and name[:-5] not in found:
+                found.append(name[:-5])
+    return sorted(found)
+
+
+def load_card_template(template_id: str) -> dict:
+    """读 `templates/cards/<id>.json`；找不到返回空 dict，由发布器报缺口。"""
+    name = str(template_id or "").strip()
+    if name.startswith("cards/"):
+        name = name[len("cards/"):]
+    if not name:
+        return {}
+    for folder in card_dirs():
+        path = os.path.join(folder, "%s.json" % name)
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    return tplmod.normalize(json.load(handle))
+            except (OSError, ValueError):
+                continue
+    return {}
 
 
 def template_dir() -> str:

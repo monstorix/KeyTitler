@@ -127,7 +127,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 | `7c24cd9` | 插件 v1 `motion.in=pop/typewriter` 引用未定义变量的崩溃 |
 | `24192e9` | 发布失败只恢复一次等待光标 |
 
-测试：timing 529 项、插件 50 项、桥接 38 项，全部通过。
+测试：timing 547 项、插件 50 项、桥接 38 项，全部通过（547 为 M1 图文卡之后的数）。
 
 ## P2 文档收敛（本轮）
 
@@ -161,3 +161,26 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 
 对应 `dev.kinoklip.titlefx/docs/readme.md` 配置项补 `plate_track` 与底板行为说明；
 桥接假命令从 27 项增到 38 项，插件规则自检 50 项。
+
+## M1 定时图文卡（2026-12-04）
+
+按 `docs/timed-cards-design.md` 开始实施，M1 只做模型与 static/scroll 发布：
+
+- `timing/titlefx_timing/doc.py`：新增 `Card`（`id/kind/start/end/template/fields/track/
+  transition/clip_ids/sig`）；`Document` 增 `cards`、`card_lanes`、`card_clips`，JSON
+  往返、`timed_cards()`、`next_card_id()`、`card_by_id()`；新增 `card_dirs()`、
+  `card_template_ids()`、`load_card_template()`（模板在 `templates/cards/*.json`，
+  用户模板同样可覆盖）。
+- `timing/titlefx_timing/publish.py`：新增 `publish_cards()`，排在字幕/人名条/固定文本/
+  底板之后；`static` 一张剪辑多图层（按模板顺序重排层序、空字段不建层、整卡淡入淡出），
+  `scroll` 一条长标题 + `scroll=true`（按 `card.wrap` 折行、列表字段按行拼）；独立图文轨
+  （`card_tracks` 只向上加轨，绝不落 V1），按 `card_lanes` 分道，显式 `track` 校验；
+  发布前用旧 `card_clips` 做占用检查（`track_busy` 只报错，不拖垮字幕）；签名相同且剪辑
+  还在就整卡跳过，否则删旧重建；卡从文档移除后清掉遗留剪辑；卡片异常只进
+  `Report.errors/notes`。
+- 模板：`dev.kinoklip.titlefx/templates/cards/lower_third.json`（人名条）、
+  `credits.json`（片尾滚动）。
+- 测试：`test_cards()` 覆盖静态卡起点/时长/层序/字段隐藏、二次发布跳过、滚动折行与
+  `scroll=true`、删卡清理、占用只报错；timing 547 项全过；插件 50、桥接 38 不变。
+- 未做（按计划留给 M2/M3）：`pages` 翻页与 `transition.add`、UI 编辑、四模板齐备、
+  真机滚动缓存验证。

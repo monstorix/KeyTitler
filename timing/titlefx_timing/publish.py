@@ -41,6 +41,7 @@ class Report:
     nameplates: int = 0
     statics: int = 0
     plates: int = 0
+    cards: int = 0
     skipped: int = 0
     errors: list = field(default_factory=list)
     notes: list = field(default_factory=list)
@@ -61,6 +62,8 @@ class Report:
             parts.append("%d 个固定文本" % self.statics)
         if self.plates:
             parts.append("%d 条动画底板" % self.plates)
+        if self.cards:
+            parts.append("%d 张图文卡" % self.cards)
         if self.skipped:
             parts.append("跳过 %d" % self.skipped)
         return "，".join(parts)
@@ -301,6 +304,15 @@ class _Session:
                                      % (", ".join(missing), base))
             return [base]
         return names
+
+    def card_tracks(self, count: int) -> list:
+        """图文卡用的独立轨：永远在已有轨道之上，绝不落到画面轨 V1。"""
+        count = max(1, int(count))
+        existing = self.kino.video_tracks()
+        while len(existing) < count + 1:
+            self.call("track.add", type="video")
+            existing = self.kino.video_tracks()
+        return existing[-count:]
 
     def validate_track_refs(self, template: dict) -> None:
         """发布前先校验模板里写死的轨道，避免删完旧剪辑才发现缺轨。"""
@@ -1467,6 +1479,260 @@ def publish_plate_media(session: _Session, template: dict) -> None:
             session.report.plates += 1
 
 
+def _card_text(card, element: dict) -> str:
+    """元素 id 就是字段名；也支持 `field:…` / `fixed:…` / 元素自带的文本。"""
+    value = None
+    element_id = element.get("id")
+    if element_id in (card.fields or {}):
+        value = card.fields[element_id]
+    if value is None:
+        bind = str(element.get("bind") or "")
+        if bind.startswith("field:"):
+            value = (card.fields or {}).get(bind[6:])
+        elif bind.startswith("fixed:"):
+            value = bind[6:]
+        else:
+            value = element.get("text")
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        text = "\n".join(str(item) for item in value)
+    else:
+        text = str(value)
+    if text and element.get("prefix"):
+        text = str(element["prefix"]) + text
+    return text
+
+
+def _wrap_card_text(text: str, width) -> str:
+    """按字符数折行：宿主不会自动换行，滚动字幕必须自己切。"""
+    try:
+        width = int(width or 0)
+    except (TypeError, ValueError):
+        width = 0
+    if width <= 0:
+        return text
+    lines = []
+    for raw in text.split("\n"):
+        rest = raw
+        while len(rest) > width:
+            window = rest[:width]
+            cut = width
+            for index in range(len(window) - 1, 0, -1):
+                if window[index] in "，。、；：！？,.;:!?）】」』 ":
+                    cut = index + 1
+                    break
+            lines.append(rest[:cut].rstrip())
+            rest = rest[cut:].lstrip()
+        lines.append(rest)
+    return "\n".join(lines)
+
+
+def _order_layers(session: _Session, clip_id: int, desired: list) -> None:
+    """把图层排成模板里的顺序（底 → 顶）；`title.add` 的基础层先占 0。"""
+    current = [int(item.get("layer") or 0) for item in
+               (session.call("title.layer_list", clip=clip_id).get("layers") or [])]
+    for target, layer_id in enumerate(desired):
+        if layer_id not in current:
+            continue
+        source = current.index(layer_id)
+        delta = target - source
+        if delta:
+            session.call("title.layer_move", clip=clip_id, layer=layer_id, by=delta)
+            current.insert(target, current.pop(source))
+
+
+def _apply_card_fade(session: _Session, clip_id: int, layer_ids: list,
+                     start: int, duration: int, anim: dict) -> None:
+    """卡片整体淡入/淡出；关键帧只落在剪辑内部，末端用 end-1。"""
+    if not anim or not layer_ids:
+        return
+    in_frames = max(0, int(anim.get("in_frames") or 0))
+    out_frames = max(0, int(anim.get("out_frames") or 0))
+    in_interp = str(anim.get("in_interp") or "easeOut")
+    out_interp = str(anim.get("out_interp") or "easeIn")
+    end = int(start + duration)
+    last = max(start + 1, end - 1)
+    for layer_id in layer_ids:
+        def key(at, value, interp):
+            session.call("keyframe.set", clip=clip_id, layer=layer_id,
+                         param="layerOpacity", at=int(at),
+                         value=docmod.value_text(value), interp=interp)
+        if in_frames > 0:
+            begin = min(start + in_frames, last)
+            if begin > start:
+                key(start, 0, in_interp)
+                key(begin, 100, in_interp)
+        if out_frames > 0:
+            begin = max(start + 1, end - out_frames)
+            if begin > start + in_frames and begin < last:
+                key(begin, 100, out_interp)
+                key(last, 0, out_interp)
+
+
+def _build_static_card(session: _Session, card, template: dict, track: str,
+                       start: int, duration: int) -> list:
+    spec = tplmod.clip_by_role(template, "card") or \
+        ((tplmod.clips(template) or [{}])[0])
+    elements = tplmod.clip_elements(template, spec, only_enabled=True)
+    texts = [element for element in elements if element.get("kind") != "shape"]
+    if not texts:
+        session.report.notes.append("图文卡 %d：模板里没有文本元素" % card.id)
+        return []
+    base = texts[0]
+    base_text = _card_text(card, base)
+    if not base_text:
+        session.report.notes.append("图文卡 %d：主文本为空，跳过" % card.id)
+        return []
+    result = session.call("title.add", preset=session.doc.preset, track=track,
+                          at=int(start), duration=int(duration), text=base_text,
+                          set=tplmod.text_params(base))
+    clip_id = added_clip_id(result)
+    if clip_id <= 0:
+        return []
+    layer_ids = {base.get("id"): 0}
+    for element in elements:
+        if element is base:
+            continue
+        if element.get("kind") == "shape":
+            layer = session.call("title.layer_add", clip=clip_id, kind="shape",
+                                 shape=element.get("shape", "rect"),
+                                 set=tplmod.shape_params(element))
+        else:
+            text = _card_text(card, element)
+            if not text:
+                continue
+            layer = session.call("title.layer_add", clip=clip_id, kind="text",
+                                 duplicate=0, text=text,
+                                 set=tplmod.text_params(element))
+        layer_id = int(layer.get("layer") or 0)
+        if layer_id <= 0:
+            continue
+        session.call("title.layer_set", clip=clip_id, layer=layer_id, visible=True)
+        layer_ids[element.get("id")] = layer_id
+    order = [layer_ids[element.get("id")] for element in elements
+             if element.get("id") in layer_ids]
+    _order_layers(session, clip_id, order)
+    _apply_card_fade(session, clip_id, order, start, duration,
+                     docmod.load_animation(template.get("animation")))
+    return [clip_id]
+
+
+def _build_scroll_card(session: _Session, card, template: dict, track: str,
+                       start: int, duration: int) -> list:
+    spec = tplmod.clip_by_role(template, "card") or \
+        ((tplmod.clips(template) or [{}])[0])
+    elements = tplmod.clip_elements(template, spec, only_enabled=True)
+    element = tplmod.find(elements, "credits", "") or tplmod.find(elements, "", "text")
+    if element is None:
+        session.report.notes.append("图文卡 %d：滚动模板里没有文本元素" % card.id)
+        return []
+    text = _card_text(card, element)
+    if not text:
+        session.report.notes.append("图文卡 %d：滚动文本为空，跳过" % card.id)
+        return []
+    text = _wrap_card_text(text, (template.get("card") or {}).get("wrap"))
+    result = session.call("title.add", preset=session.doc.preset, track=track,
+                          at=int(start), duration=int(duration), text=text,
+                          set=tplmod.text_params(element))
+    clip_id = added_clip_id(result)
+    if clip_id <= 0:
+        return []
+    session.call("title.layer_set", clip=clip_id, layer=0, visible=True,
+                 set=tplmod.text_params(element) + ["scroll=true"])
+    _apply_card_fade(session, clip_id, [0], start, duration,
+                     docmod.load_animation(template.get("animation")))
+    return [clip_id]
+
+
+def publish_cards(session: _Session) -> None:
+    """定时图文卡：人名条/标题条/滚动字幕。翻页（pages）留给下一期。"""
+    document = session.doc
+    cards = document.timed_cards()
+    if not cards:
+        for clip_id in document.card_clips:
+            session.delete_clip(int(clip_id))
+        document.card_clips = []
+        return
+    try:
+        lanes = max(1, min(int(document.card_lanes or 1), len(cards)))
+        # 先认领旧卡片所在轨：人名条/固定文本后来在上面加轨时，卡片不能被顶走。
+        own = {int(value) for card in cards for value in card.clip_ids}
+        holders = []
+        if own:
+            for name in session.kino.video_tracks():
+                if any(int(clip.get("id") or 0) in own
+                       for clip in session.kino.clip_list(name)):
+                    holders.append(name)
+        auto_tracks = holders[-lanes:] if len(holders) >= lanes \
+            else session.card_tracks(lanes)
+        lane_index = _lanes([card for card in cards], lanes)
+        plans = []
+        for card, lane in zip(cards, lane_index):
+            template = docmod.load_card_template(card.template)
+            if not template:
+                session.report.notes.append(
+                    "图文卡 %d：找不到模板 %s" % (card.id, card.template or "（空）"))
+                continue
+            mode = str((template.get("card") or {}).get("mode") or card.kind or "static")
+            if mode not in ("static", "scroll"):
+                session.report.notes.append(
+                    "图文卡 %d：%s 模式还没实现（本期只做 static/scroll）" % (card.id, mode))
+                continue
+            if card.track:
+                track = session.require_track(card.track, "图文卡")
+            else:
+                track = auto_tracks[lane]
+            start = max(0, int(document.anchor) + int(card.start))
+            duration = int(card.end - card.start)
+            if duration <= 0:
+                continue
+            plans.append((card, template, mode, track, start, duration))
+        if not plans:
+            return
+        ranges = {}
+        for _card, _template, _mode, track, start, duration in plans:
+            ranges.setdefault(track, []).append((start, start + duration))
+        session.check_occupancy(ranges, document.card_clips)
+        # 已不在任何卡里的旧剪辑先清掉；仍在用的按指纹决定是否重建。
+        active = {int(value) for card in cards for value in card.clip_ids}
+        for clip_id in document.card_clips:
+            if int(clip_id) not in active:
+                session.delete_clip(int(clip_id))
+        published = []
+        for card, template, mode, track, start, duration in plans:
+            sig = docmod.style_hash([template, card.fields, card.kind, card.transition,
+                                     start, duration, track])
+            if card.sig == sig and session.clips_exist(card.clip_ids, [track]):
+                published.extend(card.clip_ids)
+                session.report.skipped += 1
+                continue
+            for clip_id in card.clip_ids:
+                session.delete_clip(int(clip_id))
+            card.clip_ids = []
+            try:
+                if mode == "scroll":
+                    built = _build_scroll_card(session, card, template, track, start, duration)
+                else:
+                    built = _build_static_card(session, card, template, track, start, duration)
+            except KinoError as error:
+                built = []
+                session.report.errors.append("图文卡 %d：%s" % (card.id, error.message))
+                session.report.notes.append("图文卡 %d 发布失败，已跳过" % card.id)
+            card.clip_ids = list(built)
+            card.sig = sig if built else ""
+            published.extend(built)
+            if built:
+                session.report.cards += 1
+        document.card_clips = published
+    except KinoError as error:
+        session.report.errors.append("图文卡：%s" % error.message)
+        session.report.notes.append("图文卡发布中止，字幕不受影响")
+    except Exception as error:      # 卡片是附加功能：坏一张也不能拖垮字幕发布
+        session.report.errors.append("图文卡：%s" % error)
+        session.report.notes.append("图文卡发布中止，字幕不受影响")
+
+
 def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
             progress=None, rebuild: bool = False, force: bool = False) -> Report:
     docmod.apply_language(document.language or "zh-Hans")
@@ -1525,6 +1791,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         publish_nameplates(session)
         publish_statics(session, first_style)
         publish_plate_media(session, first_style)
+        publish_cards(session)
     except KinoError as error:
         session.report.errors.append(error.message)
         session.report.notes.append("发布中止在：%s" % error.code)

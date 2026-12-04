@@ -1,0 +1,36 @@
+{
+  "id": "cards/credits",
+  "version": 2,
+  "name": "片尾滚动字幕",
+  "template": true,
+  "card": {"mode": "scroll", "wrap": 24},
+  "layout": {"x": 0.5, "y": 0.5},
+  "elements": [
+    {
+      "id": "credits",
+      "kind": "text",
+      "role": "credits",
+      "name": "滚动文字",
+      "to": "frame",
+      "dx": 0,
+      "dy": 0,
+      "size": 30,
+      "color": "#ffffff",
+      "align": "center",
+      "anchor": "middle",
+      "lineSpacing": 30
+    }
+  ],
+  "clips": [
+    {
+      "id": "card",
+      "name": "滚动字幕",
+      "role": "card",
+      "elements": ["credits"],
+      "copies": "per_block",
+      "track": "auto"
+    }
+  ],
+  "animation": "fade",
+  "effects": []
+}

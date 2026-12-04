@@ -1,0 +1,64 @@
+{
+  "id": "cards/lower_third",
+  "version": 2,
+  "name": "人名条",
+  "template": true,
+  "card": {"mode": "static", "wrap": 0},
+  "layout": {"x": 0.5, "y": 0.5},
+  "elements": [
+    {
+      "id": "bg",
+      "kind": "shape",
+      "role": "bg",
+      "name": "底板",
+      "to": "frame",
+      "dx": 0,
+      "dy": 0.28,
+      "shape": "rounded",
+      "w": 1000,
+      "h": 180,
+      "radius": 14,
+      "fill": "#10131a",
+      "fillOpacity": 82
+    },
+    {
+      "id": "name",
+      "kind": "text",
+      "role": "name",
+      "name": "姓名",
+      "to": "frame",
+      "dx": -0.2,
+      "dy": 0.245,
+      "size": 52,
+      "bold": true,
+      "color": "#ffffff",
+      "align": "left",
+      "anchor": "left"
+    },
+    {
+      "id": "title",
+      "kind": "text",
+      "role": "title",
+      "name": "职务",
+      "to": "frame",
+      "dx": -0.2,
+      "dy": 0.325,
+      "size": 26,
+      "color": "#c8ccd4",
+      "align": "left",
+      "anchor": "left"
+    }
+  ],
+  "clips": [
+    {
+      "id": "card",
+      "name": "人名条",
+      "role": "card",
+      "elements": ["bg", "name", "title"],
+      "copies": "per_block",
+      "track": "auto"
+    }
+  ],
+  "animation": "fade",
+  "effects": []
+}
