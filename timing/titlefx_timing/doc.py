@@ -522,6 +522,36 @@ def card_template_ids() -> list:
     return sorted(found)
 
 
+def is_user_card_template(template_id: str) -> bool:
+    """只在用户目录里存在（可改名/删除）。"""
+    return os.path.isfile(os.path.join(card_template_dir(), "%s.json" % template_id))
+
+
+def template_entries(usage: str | None = None) -> list:
+    """统一模板清单：字幕样式 + 图文卡模板，供模板库一次列出。
+
+    返回 [{id, usage, name, source, builtin}]；同名时字幕与卡片各自独立。
+    """
+    entries = []
+    if usage in (None, "", "subtitle"):
+        for style_id in style_ids():
+            template = load_style(style_id)
+            builtin = not is_user_template(style_id)
+            entries.append({"id": style_id, "usage": "subtitle",
+                            "name": str(template.get("name") or style_id),
+                            "source": "plugin" if builtin else "user",
+                            "builtin": builtin})
+    if usage in (None, "", "card"):
+        for card_id in card_template_ids():
+            template = load_card_template(card_id)
+            builtin = not is_user_card_template(card_id)
+            entries.append({"id": card_id, "usage": "card",
+                            "name": str(template.get("name") or card_id),
+                            "source": "plugin" if builtin else "user",
+                            "builtin": builtin})
+    return entries
+
+
 def load_card_template(template_id: str) -> dict:
     """读 `templates/cards/<id>.json`；找不到返回空 dict，由发布器报缺口。"""
     loaded = load_template(template_id, "card")
@@ -564,6 +594,66 @@ def save_card_template(template_id: str, template: dict, name: str = "",
         json.dump(data, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     return path
+
+
+def derive_card_template(style_id: str, template_id: str, name: str = "",
+                         mode: str = "static") -> str:
+    """从字幕样式派生一份图文卡模板：继承版式/元素/配色/底板，清掉绑定与示例文本。"""
+    style = load_style(style_id)
+    clip = tplmod.clip_by_role(style, "subtitle")
+    if not clip:
+        clip = (style.get("clips") or [{}])[0]
+    resolved = {element.get("id"): element for element in tplmod.resolve(style)}
+    elements = []
+    for source in tplmod.clip_elements(style, clip, only_enabled=False):
+        element = dict(resolved.get(source.get("id"), source))
+        x = float(element.pop("x", 0.5))
+        y = float(element.pop("y", 0.5))
+        element["to"] = "frame"
+        element["dx"] = round(x - 0.5, 4)
+        element["dy"] = round(y - 0.5, 4)
+        element.pop("bind", None)
+        if element.get("kind") == "text":
+            element["text"] = ""
+        elements.append(element)
+    # 底板/背景先画：卡片发布按模板顺序排层，派生时不能把底板压到文字上面。
+    elements.sort(key=lambda element: 0 if (
+        element.get("kind") == "shape"
+        and str(element.get("role") or "") in ("plate", "bg")) else 1)
+    used = {element.get("id") for element in elements}
+    texts = [element for element in elements if element.get("kind") == "text"]
+    for index, element in enumerate(texts):
+        if index == 0 and element.get("id") not in ("name", "title", "body"):
+            candidate, suffix = "title", 2
+            while candidate in used and candidate != element.get("id"):
+                candidate = "title_%d" % suffix
+                suffix += 1
+            used.discard(element.get("id"))
+            element["id"] = candidate
+            used.add(candidate)
+    template = {
+        "version": int(style.get("version") or 2),
+        "id": "cards/%s" % template_id,
+        "name": name or template_id,
+        "usage": "card",
+        "template": True,
+        "layout": dict(style.get("layout") or {"x": 0.5, "y": 0.5}),
+        "animation": style.get("animation") or "",
+        "card": {"mode": mode, "wrap": 20},
+        "elements": elements,
+        "clips": [{
+            "id": "card",
+            "name": "图文卡",
+            "role": "card",
+            "elements": [element.get("id") for element in elements],
+            "bind": "",
+            "copies": "none",
+            "track": "auto",
+        }],
+        "effects": copy.deepcopy(style.get("effects") or []),
+    }
+    save_card_template(template_id, tplmod.normalize(template), name or template_id)
+    return template_id
 
 
 def template_dir() -> str:
@@ -619,6 +709,56 @@ def delete_template(style_id: str) -> bool:
         return False
     os.remove(path)
     return True
+
+
+def rename_card_template(template_id: str, name: str) -> bool:
+    path = os.path.join(card_template_dir(), "%s.json" % template_id)
+    if not os.path.isfile(path):
+        return False
+    data = load_card_template(template_id)
+    data["name"] = name
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return True
+
+
+def delete_card_template(template_id: str) -> bool:
+    path = os.path.join(card_template_dir(), "%s.json" % template_id)
+    if not os.path.isfile(path):
+        return False
+    os.remove(path)
+    return True
+
+
+def export_card_template(template_id: str, path: str) -> str:
+    data = load_card_template(template_id)
+    data.pop("template", None)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return path
+
+
+def import_any_template(path: str):
+    """导入字幕或卡片模板；返回 (id, usage) 或 ("", "")。"""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return "", ""
+    if not isinstance(data, dict) or not data.get("elements"):
+        return "", ""
+    data = tplmod.normalize(data)
+    usage = tplmod.infer_usage(data)
+    name = str(data.get("name") or os.path.basename(path).rsplit(".", 1)[0] or "template")
+    if usage == "card":
+        new_id = unique_card_template_id(name)
+        save_card_template(new_id, data, name)
+        return new_id, "card"
+    new_id = unique_template_id(name)
+    save_template(data, new_id, name)
+    return new_id, "subtitle"
 
 
 def export_template(style_id: str, path: str) -> str:

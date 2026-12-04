@@ -1577,20 +1577,21 @@ class MainWindow(QMainWindow):
                 if str(item.get("kind")) == "composition"]
 
     def open_library(self) -> None:
-        """模板库：缩略图、套用/另存/重命名/删除/导入导出。"""
+        """模板库：字幕样式与图文卡模板的统一入口。"""
         from .templatelib import TemplateLibrary
 
-        dialog = TemplateLibrary(self, self.document.style or "")
-        if dialog.exec() != QDialog.Accepted:
-            return
-        chosen = dialog.chosen
-        if not chosen:
-            return
-        if chosen != self.document.style:
-            self._style_changed(chosen)
+        dialog = TemplateLibrary(self, self.document.style or "",
+                                 document=self.document)
+        accepted = dialog.exec() == QDialog.Accepted
+        if accepted and dialog.chosen:
+            if dialog.chosen != self.document.style:
+                self._style_changed(dialog.chosen)
+        if accepted and dialog.chosen_card:
+            self.card_panel.add_card(dialog.chosen_card)
         if dialog.saved_template:
             self._reload_styles()
-            self._style_changed(dialog.saved_template)
+            if accepted and dialog.chosen == dialog.saved_template:
+                self._style_changed(dialog.saved_template)
         self.statusBar().showMessage(dialog.note or "模板库已更新")
 
     def show_about(self) -> None:

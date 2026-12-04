@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""模板库：缩略图网格 + 套用 / 另存 / 重命名 / 删除 / 导入导出。
+"""模板库：字幕样式与图文卡模板的统一入口。
 
 缩略图不是截图，而是用与画布同一套绘制函数把模板渲染成图，
 所以“库里看到的”和“套用后画布看到的”是同一份代码。
+
+字幕模板双击套用到文档；图文卡模板双击新建一张卡；字幕模板还可以
+“派生为图文卡”，继承版式、配色与底板，避免两套视觉各做一遍。
 """
 
 from __future__ import annotations
@@ -11,9 +14,9 @@ import os
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog,
-                               QInputDialog, QLabel, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox,
+                               QFileDialog, QHBoxLayout, QInputDialog, QLabel, QListWidget,
+                               QListWidgetItem, QMessageBox, QVBoxLayout)
 
 from . import doc as docmod
 from . import template as tplmod
@@ -21,9 +24,36 @@ from .canvas import paint_element
 
 THUMB = (176, 99)
 
+USAGE_LABEL = {"subtitle": "字幕", "card": "图文卡", "nameplate": "人名条"}
+
+# 卡片预览的示例内容：库里的缩略图不该是一片空白。
+CARD_SAMPLES = {
+    "name": "张三",
+    "reporter": "记者：李四",
+    "title": "标题示例",
+    "body": "正文示例",
+    "credits": "感谢收看\n制作名单",
+    "page_label": "1 / 3",
+    "np-text": "张三",
+}
+
+
+def _sample_text(element: dict) -> str:
+    name = str(element.get("id") or "")
+    if name in CARD_SAMPLES:
+        return CARD_SAMPLES[name]
+    bind = str(element.get("bind") or "")
+    if bind.endswith("speaker.name"):
+        return CARD_SAMPLES["name"]
+    if bind.endswith("speaker.title"):
+        return "职务"
+    if bind == "cue.text":
+        return CARD_SAMPLES["title"]
+    return str(element.get("text") or "")
+
 
 def render_style(style_id: str, size: tuple = THUMB) -> QImage:
-    """把样式渲染成缩略图：取字幕剪辑，按 16:9 画一层示例文字。"""
+    """把字幕样式渲染成缩略图：取字幕剪辑，按 16:9 画一层示例文字。"""
     width, height = size
     image = QImage(width, height, QImage.Format_ARGB32)
     image.fill(Qt.black)
@@ -41,25 +71,70 @@ def render_style(style_id: str, size: tuple = THUMB) -> QImage:
     return image
 
 
+def render_card(card_id: str, size: tuple = THUMB) -> QImage:
+    """把图文卡模板渲染成缩略图；文本元素用示例内容填充。"""
+    width, height = size
+    image = QImage(width, height, QImage.Format_ARGB32)
+    image.fill(Qt.black)
+    template = docmod.load_card_template(card_id)
+    clip = (tplmod.clip_by_role(template, "card") or
+            (tplmod.clips(template) or [{}])[0])
+    resolved = {element.get("id"): element for element in tplmod.resolve(template)}
+    elements = []
+    for source in tplmod.clip_elements(template, clip, only_enabled=False):
+        element = dict(resolved.get(source.get("id"), source))
+        if element.get("kind") == "text":
+            element["text"] = _sample_text(element)
+        elements.append(element)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.setRenderHint(QPainter.TextAntialiasing, True)
+    scale = width / 1920.0
+    for element in sorted(elements, key=lambda item: item.get("role") != "plate"):
+        paint_element(painter, (0, 0, width, height), scale, element)
+    painter.end()
+    return image
+
+
+def render_template(entry: dict, size: tuple = THUMB) -> QImage:
+    if entry.get("usage") == "card":
+        return render_card(str(entry.get("id") or ""), size)
+    return render_style(str(entry.get("id") or ""), size)
+
+
 class TemplateLibrary(QDialog):
-    def __init__(self, parent=None, current: str = ""):
+    def __init__(self, parent=None, current: str = "", document=None):
         super().__init__(parent)
         self.setWindowTitle("模板库")
-        self.setMinimumSize(720, 520)
+        self.setMinimumSize(760, 560)
         self.chosen = ""
+        self.chosen_card = ""
         self.saved_template = ""
         self.note = ""
         self.current = current
+        self.document = document
 
         outer = QVBoxLayout(self)
-        hint = QLabel("双击套用；用户模板可重命名/删除/导出。内置模板只读，可“另存为”副本再改。")
+        self.usage_box = QComboBox()
+        self.usage_box.addItem("全部模板", "")
+        self.usage_box.addItem("字幕模板", "subtitle")
+        self.usage_box.addItem("图文卡模板", "card")
+        self.usage_box.currentIndexChanged.connect(lambda _index: self.reload())
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(QLabel("用途："))
+        filter_row.addWidget(self.usage_box)
+        filter_row.addStretch(1)
+        hint = QLabel("双击：字幕模板套用到文档，图文卡模板新建一张卡。"
+                      "字幕模板可“派生为图文卡”，继承版式与配色；"
+                      "卡片模板可用“新建卡 → 存为模板”继续调整。")
         hint.setWordWrap(True)
         outer.addWidget(hint)
+        outer.addLayout(filter_row)
 
         self.grid = QListWidget(self)
         self.grid.setViewMode(QListWidget.IconMode)
         self.grid.setIconSize(QSize(*THUMB))
-        self.grid.setGridSize(QSize(THUMB[0] + 28, THUMB[1] + 54))
+        self.grid.setGridSize(QSize(THUMB[0] + 28, THUMB[1] + 62))
         self.grid.setResizeMode(QListWidget.Adjust)
         self.grid.setMovement(QListWidget.Static)
         self.grid.setSpacing(10)
@@ -68,10 +143,11 @@ class TemplateLibrary(QDialog):
         outer.addWidget(self.grid, 1)
 
         row = QDialogButtonBox()
-        apply_button = row.addButton("套用", QDialogButtonBox.AcceptRole)
+        self.apply_button = row.addButton("套用", QDialogButtonBox.AcceptRole)
         self.save_button = row.addButton("另存为…", QDialogButtonBox.ActionRole)
         self.rename_button = row.addButton("重命名", QDialogButtonBox.ActionRole)
         self.delete_button = row.addButton("删除", QDialogButtonBox.ActionRole)
+        self.derive_button = row.addButton("派生为图文卡…", QDialogButtonBox.ActionRole)
         self.export_button = row.addButton("导出…", QDialogButtonBox.ActionRole)
         self.import_button = row.addButton("导入…", QDialogButtonBox.ActionRole)
         row.addButton("关闭", QDialogButtonBox.RejectRole)
@@ -80,109 +156,178 @@ class TemplateLibrary(QDialog):
         self.save_button.clicked.connect(self._save_current)
         self.rename_button.clicked.connect(self._rename)
         self.delete_button.clicked.connect(self._delete)
+        self.derive_button.clicked.connect(self._derive)
         self.export_button.clicked.connect(self._export)
         self.import_button.clicked.connect(self._import)
         outer.addWidget(row)
         self.grid.currentItemChanged.connect(self._refresh_buttons)
+        self.usage_box.setCurrentIndex(0)
         self.reload()
 
     # ---- 列表 ----
+    def _usage_filter(self) -> str:
+        return str(self.usage_box.currentData() or "")
+
     def reload(self, select: str = "") -> None:
         self.grid.clear()
-        for style_id in docmod.style_ids():
-            template = docmod.load_style(style_id)
-            label = str(template.get("name") or style_id)
-            builtin = not docmod.is_user_template(style_id)
-            item = QListWidgetItem(QIcon(QPixmap.fromImage(render_style(style_id))),
-                                   "%s%s" % (label, "" if builtin else " · 用户"))
-            item.setData(Qt.UserRole, style_id)
-            item.setData(Qt.UserRole + 1, builtin)
-            item.setToolTip("%s（%s）" % (style_id, "内置" if builtin else "用户模板"))
+        for entry in docmod.template_entries(self._usage_filter() or None):
+            label = "%s  [%s]" % (
+                entry["name"], USAGE_LABEL.get(entry["usage"], entry["usage"]))
+            if not entry["builtin"]:
+                label += " · 用户"
+            item = QListWidgetItem(
+                QIcon(QPixmap.fromImage(render_template(entry))), label)
+            item.setData(Qt.UserRole, entry["id"])
+            item.setData(Qt.UserRole + 1, entry["builtin"])
+            item.setData(Qt.UserRole + 2, entry["usage"])
+            item.setToolTip("%s（%s%s）" % (
+                entry["id"], USAGE_LABEL.get(entry["usage"], entry["usage"]),
+                "，内置" if entry["builtin"] else "，用户模板"))
             self.grid.addItem(item)
-            if style_id == (select or self.current):
+            if entry["id"] == (select or self.current) and (
+                    not select or entry["usage"] == self._selected_usage(select)):
                 self.grid.setCurrentItem(item)
         if self.grid.currentRow() < 0 and self.grid.count():
             self.grid.setCurrentRow(0)
         self._refresh_buttons()
 
-    def _selected(self) -> str:
+    def _selected_usage(self, template_id: str = "") -> str:
         item = self.grid.currentItem()
-        return str(item.data(Qt.UserRole)) if item is not None else ""
+        if item is not None and not template_id:
+            return str(item.data(Qt.UserRole + 2) or "subtitle")
+        for entry in docmod.template_entries():
+            if entry["id"] == template_id:
+                return entry["usage"]
+        return "subtitle"
+
+    def _entry(self):
+        item = self.grid.currentItem()
+        if item is None:
+            return None
+        return {"id": str(item.data(Qt.UserRole)),
+                "builtin": bool(item.data(Qt.UserRole + 1)),
+                "usage": str(item.data(Qt.UserRole + 2) or "subtitle")}
+
+    def _selected(self) -> str:
+        entry = self._entry()
+        return entry["id"] if entry else ""
 
     def _is_builtin(self) -> bool:
-        item = self.grid.currentItem()
-        return bool(item.data(Qt.UserRole + 1)) if item is not None else True
+        entry = self._entry()
+        return bool(entry and entry["builtin"])
 
     def _refresh_buttons(self, *_args) -> None:
-        builtin = self._is_builtin()
+        entry = self._entry()
+        builtin = bool(entry and entry["builtin"]) if entry else True
+        usage = entry["usage"] if entry else "subtitle"
         self.rename_button.setEnabled(not builtin)
         self.delete_button.setEnabled(not builtin)
+        self.derive_button.setEnabled(bool(entry) and usage == "subtitle")
+        self.apply_button.setText("新建卡片" if usage == "card" else "套用")
 
     # ---- 动作 ----
     def _apply(self) -> None:
-        style_id = self._selected()
-        if not style_id:
+        entry = self._entry()
+        if not entry:
             return
-        self.chosen = style_id
+        if entry["usage"] == "card":
+            self.chosen_card = entry["id"]
+            self.chosen = ""
+        else:
+            self.chosen = entry["id"]
+            self.chosen_card = ""
         self.accept()
 
     def _save_current(self) -> None:
-        item = self.grid.currentItem()
-        if item is None:
+        entry = self._entry()
+        if not entry:
             return
-        style_id = str(item.data(Qt.UserRole))
+        template = (docmod.load_card_template(entry["id"]) if entry["usage"] == "card"
+                    else docmod.load_style(entry["id"]))
         name, ok = QInputDialog.getText(self, "另存为模板", "名称：",
-                                        text="%s 副本" % item.text())
+                                        text="%s 副本" % (template.get("name") or entry["id"]))
         if not ok or not name.strip():
             return
-        template = docmod.load_style(style_id)
-        new_id = docmod.unique_template_id(name.strip())
-        docmod.save_template(template, new_id, name.strip())
+        name = name.strip()
+        if entry["usage"] == "card":
+            new_id = docmod.unique_card_template_id(name)
+            docmod.save_card_template(new_id, template, name)
+        else:
+            new_id = docmod.unique_template_id(name)
+            docmod.save_template(template, new_id, name)
         self.saved_template = new_id
-        self.note = "已存为模板「%s」" % name.strip()
+        self.note = "已存为%s模板「%s」" % (
+            USAGE_LABEL.get(entry["usage"], ""), name)
         self.reload(select=new_id)
 
     def _rename(self) -> None:
-        style_id = self._selected()
-        if not style_id or self._is_builtin():
+        entry = self._entry()
+        if not entry or entry["builtin"]:
             return
-        template = docmod.load_style(style_id)
+        template = (docmod.load_card_template(entry["id"]) if entry["usage"] == "card"
+                    else docmod.load_style(entry["id"]))
         name, ok = QInputDialog.getText(self, "重命名模板", "名称：",
-                                        text=str(template.get("name") or style_id))
+                                        text=str(template.get("name") or entry["id"]))
         if not ok or not name.strip():
             return
-        docmod.rename_template(style_id, name.strip())
+        if entry["usage"] == "card":
+            docmod.rename_card_template(entry["id"], name.strip())
+        else:
+            docmod.rename_template(entry["id"], name.strip())
         self.note = "已重命名为「%s」" % name.strip()
-        self.reload(select=style_id)
+        self.reload(select=entry["id"])
 
     def _delete(self) -> None:
-        style_id = self._selected()
-        if not style_id or self._is_builtin():
+        entry = self._entry()
+        if not entry or entry["builtin"]:
             return
-        if QMessageBox.question(self, "删除模板", "删除「%s」？" % style_id) != QMessageBox.Yes:
+        if QMessageBox.question(self, "删除模板", "删除「%s」？" % entry["id"]) != QMessageBox.Yes:
             return
-        docmod.delete_template(style_id)
-        self.note = "已删除模板「%s」" % style_id
+        if entry["usage"] == "card":
+            docmod.delete_card_template(entry["id"])
+        else:
+            docmod.delete_template(entry["id"])
+        self.note = "已删除模板「%s」" % entry["id"]
         self.reload()
 
-    def _export(self) -> None:
-        style_id = self._selected()
-        if not style_id:
+    def _derive(self) -> None:
+        entry = self._entry()
+        if not entry or entry["usage"] != "subtitle":
             return
-        path, _filter = QFileDialog.getSaveFileName(self, "导出模板", "%s.json" % style_id,
+        name, ok = QInputDialog.getText(self, "派生为图文卡", "新模板名称：",
+                                        text="%s 图文卡" % (entry["id"]))
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        new_id = docmod.unique_card_template_id(name)
+        docmod.derive_card_template(entry["id"], new_id, name)
+        self.saved_template = new_id
+        self.note = "已从「%s」派生图文卡模板「%s」" % (entry["id"], name)
+        self.usage_box.setCurrentIndex(self.usage_box.findData("card"))
+        self.reload(select=new_id)
+
+    def _export(self) -> None:
+        entry = self._entry()
+        if not entry:
+            return
+        path, _filter = QFileDialog.getSaveFileName(self, "导出模板", "%s.json" % entry["id"],
                                                     "JSON (*.json)")
         if not path:
             return
-        docmod.export_template(style_id, path)
+        if entry["usage"] == "card":
+            docmod.export_card_template(entry["id"], path)
+        else:
+            docmod.export_template(entry["id"], path)
         self.note = "已导出到 %s" % path
 
     def _import(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(self, "导入模板", "", "JSON (*.json)")
         if not path or not os.path.isfile(path):
             return
-        style_id = docmod.import_template(path)
-        if not style_id:
+        template_id, usage = docmod.import_any_template(path)
+        if not template_id:
             QMessageBox.warning(self, "导入失败", "这个文件不是有效的模板 JSON。")
             return
-        self.note = "已导入模板「%s」" % style_id
-        self.reload(select=style_id)
+        self.note = "已导入%s模板「%s」" % (USAGE_LABEL.get(usage, ""), template_id)
+        self.usage_box.setCurrentIndex(self.usage_box.findData(usage))
+        self.reload(select=template_id)

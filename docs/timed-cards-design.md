@@ -311,7 +311,7 @@ sig = docmod.style_hash([
 | `templates/cards/credits.json` | scroll | `credits` | 居中、`lineSpacing=140`、`scroll` 由发布器打开；可选 `glow` |
 | `templates/cards/announcement.json` | pages | `bg`(满屏 shape)、`title`、`body`、`page_label` | 公告页；`bg` 用 3840×2160 过扫保证任意画幅铺满 |
 
-模板可以用现有样式对话框打开编辑（它就是一个单 clip 模板），第一版不为卡片单独做模板编辑器；`card` 元数据先手写或由“另存为卡片模板”按钮补。
+模板可以用现有样式对话框打开编辑（它就是一个单 clip 模板），第一版不为卡片单独做模板编辑器；`card` 元数据先手写或由“另存为卡片模板”按钮补。模板库已统一列出字幕与图文卡条目，并支持“从字幕样式派生图文卡”（T1/T3，2026-12-05）；库内仍不直接编辑卡片元素，需用“新建卡 → 存为模板”或派生后改 JSON/表单。
 
 ### 6.2 打轴台界面（M3 已实现）
 

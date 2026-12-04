@@ -1879,26 +1879,45 @@ def test_template_library():
     except Exception:
         print("  skip  没装 PySide6")
         return
-    from titlefx_timing.templatelib import TemplateLibrary, render_style
+    from titlefx_timing.templatelib import TemplateLibrary, render_card, render_style
 
     application = QApplication.instance() or QApplication([])
     ids = docmod.style_ids()
     check("内置模板可列出", {"broadcast", "variety", "film"} <= set(ids), ids)
+    entries = docmod.template_entries()
+    check("统一清单含字幕与图文卡",
+          {entry["usage"] for entry in entries} == {"subtitle", "card"}
+          and {"lower_third", "broadcast"} <= {entry["id"] for entry in entries},
+          entries)
     image = render_style("broadcast")
     check("缩略图能渲染", not image.isNull() and image.width() == 176,
           (image.width(), image.height()))
+    card_image = render_card("lower_third")
+    check("图文卡缩略图能渲染", not card_image.isNull() and card_image.width() == 176,
+          (card_image.width(), card_image.height()))
     dialog = TemplateLibrary(None, "broadcast")
-    check("模板库列出全部模板", dialog.grid.count() == len(docmod.style_ids()),
+    check("模板库列出全部模板", dialog.grid.count() == len(entries),
           dialog.grid.count())
+    dialog.usage_box.setCurrentIndex(dialog.usage_box.findData("card"))
+    check("模板库能只看图文卡", dialog.grid.count() == len(docmod.card_template_ids()),
+          dialog.grid.count())
+    dialog.grid.setCurrentRow(0)
+    entry = dialog._entry()
+    check("图文卡条目按用途识别", entry is not None and entry["usage"] == "card", entry)
+    dialog._apply()
+    check("图文卡条目选择后走新建卡", dialog.chosen_card == entry["id"]
+          and dialog.chosen == "", (dialog.chosen, dialog.chosen_card))
+    dialog.usage_box.setCurrentIndex(0)
 
     style_id = docmod.unique_template_id("测试模板")
+    card_id = docmod.unique_card_template_id("测试派生卡")
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_export_test.json")
     try:
         docmod.save_template(docmod.load_style("broadcast"), style_id, "测试模板")
         check("另存为生成用户模板", docmod.is_user_template(style_id)
               and style_id in docmod.style_ids(), style_id)
         dialog.reload(select=style_id)
-        check("用户模板排在库里", dialog.grid.count() == len(docmod.style_ids()),
+        check("用户模板排在库里", dialog.grid.count() == len(docmod.template_entries()),
               dialog.grid.count())
         docmod.rename_template(style_id, "改名后")
         check("重命名生效", docmod.load_style(style_id).get("name") == "改名后",
@@ -1909,12 +1928,25 @@ def test_template_library():
               bool(imported) and imported != style_id and docmod.is_user_template(imported),
               imported)
         docmod.delete_template(imported)
+        docmod.derive_card_template("broadcast", card_id, "测试派生卡")
+        derived = docmod.load_card_template(card_id)
+        check("从字幕派生图文卡",
+              derived.get("usage") == "card"
+              and (derived.get("card") or {}).get("mode") == "static"
+              and any(element.get("id") == "title" for element in derived.get("elements") or []),
+              (derived.get("usage"), (derived.get("card") or {}).get("mode")))
+        check("派生卡继承底板",
+              any(element.get("role") == "plate" for element in derived.get("elements") or []),
+              [element.get("role") for element in derived.get("elements") or []])
         docmod.delete_template(style_id)
+        docmod.delete_card_template(card_id)
         check("删除用户模板", not docmod.is_user_template(style_id), style_id)
+        check("删除用户图文卡模板", not docmod.is_user_card_template(card_id), card_id)
         check("内置模板不能删", not docmod.delete_template("broadcast"))
     finally:
         for stale in (style_id,):
             docmod.delete_template(stale)
+        docmod.delete_card_template(card_id)
         if os.path.isfile(path):
             os.unlink(path)
         dialog.close()
@@ -3364,6 +3396,28 @@ def test_card_ui():
           str(next((element.get("prefix") for element in
                     docmod.load_card_template("news_bar").get("elements") or []
                     if element.get("id") == "reporter"), "")) == "记者：")
+    news_resolved = {element["id"]: element for element in
+                     template.resolve(docmod.load_card_template("news_bar"))}
+    check("新闻条模板按绝对坐标定位",
+          abs(news_resolved["title"]["x"] - 0.42) < 1e-6
+          and abs(news_resolved["reporter"]["y"] - 0.13) < 1e-6,
+          {key: (value["x"], value["y"]) for key, value in news_resolved.items()})
+    seen = {}
+    original_dialog = cardui.CardDialog
+
+    class _FakeCardDialog:
+        def __init__(self, document, card=None, template_id="", parent=None):
+            seen["template"] = template_id
+
+        def exec(self):
+            return 0
+
+    cardui.CardDialog = _FakeCardDialog
+    try:
+        panel.add_card("news_bar")
+    finally:
+        cardui.CardDialog = original_dialog
+    check("可从模板库指定卡片模板", seen.get("template") == "news_bar", seen)
     kino = FakeKino(tracks=("V1", "V2"))
     news_doc = make_doc("block", 1)
     news_doc.anchor = 0

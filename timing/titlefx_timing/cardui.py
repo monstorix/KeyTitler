@@ -555,11 +555,12 @@ class CardPanel(QWidget):
     def selected_id(self):
         return self._selected_id
 
-    def add_card(self) -> None:
+    def add_card(self, template_id: str = "") -> None:
         if self.document is None:
             return
-        template = "lower_third" if "lower_third" in docmod.card_template_ids() else (
-            docmod.card_template_ids()[0] if docmod.card_template_ids() else "")
+        template = template_id or (
+            "lower_third" if "lower_third" in docmod.card_template_ids() else (
+                docmod.card_template_ids()[0] if docmod.card_template_ids() else ""))
         if not template:
             QMessageBox.warning(self, "没有模板", "templates/cards 下没有可用的卡片模板。")
             return
