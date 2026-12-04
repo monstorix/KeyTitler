@@ -127,7 +127,7 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 | `7c24cd9` | 插件 v1 `motion.in=pop/typewriter` 引用未定义变量的崩溃 |
 | `24192e9` | 发布失败只恢复一次等待光标 |
 
-测试：timing 547 项、插件 50 项、桥接 38 项，全部通过（547 为 M1 图文卡之后的数）。
+测试：timing 562 项、插件 50 项、桥接 38 项，全部通过（562 为 M1 图文卡之后的数）。
 
 ## P2 文档收敛（本轮）
 
@@ -181,6 +181,22 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 - 模板：`dev.kinoklip.titlefx/templates/cards/lower_third.json`（人名条）、
   `credits.json`（片尾滚动）。
 - 测试：`test_cards()` 覆盖静态卡起点/时长/层序/字段隐藏、二次发布跳过、滚动折行与
-  `scroll=true`、删卡清理、占用只报错；timing 547 项全过；插件 50、桥接 38 不变。
+  `scroll=true`、删卡清理、占用只报错；M1 后 timing 547 项全过；插件 50、桥接 38 不变。
 - 未做（按计划留给 M2/M3）：`pages` 翻页与 `transition.add`、UI 编辑、四模板齐备、
   真机滚动缓存验证。
+
+## M2 图文卡翻页（2026-12-04）
+
+- `publish.py` 新增 `_build_pages_card()`：`fields.pages` 列表拆 N 页，时长
+  `duration//N`、余数给最后一页；每页按键覆盖卡片字段，自动注入
+  `page_label`（`"2 / 5"`）、`page_index`、`page_count`；正文按模板 `card.wrap` 折行；
+  页间在第 2..N 页 `edge=head` 调 `transition.add`，类型取 `card.transition.type`
+  或模板 `card.transition`（缺省 wipe），帧数取 `card.transition.frames`（缺省 12，
+  截到 `页长-1`）；`edit_refused` 等失败只进 `notes`，该页仍发布。
+- `doc.Card.transition` 由字符串改为 `{"type": ..., "frames": ...}`，旧字符串仍可读入。
+- 模板：`dev.kinoklip.titlefx/templates/cards/announcement.json`（满屏 `bg` + `title`
+  + `body` + `page_label`，`card.mode=pages`、`wrap=22`、默认 wipe）。
+- 测试：`test_card_pages()` 覆盖三页均分、页码注入、正文折行、两条 head 转场、
+  幂等跳过、改页数重建并删旧页、转场失败不阻断；`Card.transition` JSON 往返。
+  timing 562 项全过；插件 50、桥接 38 不变。
+- 未做：滚动时长估算（等 M3 UI 一起做）、真机转场边缘/滚动缓存验证。

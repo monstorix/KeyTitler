@@ -60,6 +60,7 @@ class FakeKino:
         self.effect_id = 0
         self.generators = []
         self.layers = {}      # clip id -> [{"layer": id, "kind": "text"|"shape"}]
+        self.transition_error = ""
 
     def video_tracks(self):
         return list(self.tracks)
@@ -127,6 +128,10 @@ class FakeKino:
             self.generators.append((track, start, duration, arguments.get("generator"),
                                     list(arguments.get("set") or [])))
             return {"clip": {"id": self.clip_id}}
+        if command == "transition.add":
+            if self.transition_error:
+                raise KinoError(self.transition_error, "transition refused")
+            return {}
         if command == "effect.add":
             self.effect_id += 1
             return {"effect": {"id": self.effect_id, "type": arguments.get("type")}}
@@ -3004,6 +3009,72 @@ def test_cards():
               for error in report.errors), report.errors)
 
 
+def test_card_pages():
+    print("图文卡翻页")
+    kino = FakeKino(tracks=("V1", "V2"))
+    document = make_doc("block", 1)
+    document.anchor = 0
+    card = docmod.Card(id=1, kind="pages", start=100, end=400,
+                       template="announcement",
+                       fields={"pages": [
+                           {"title": "停水通知",
+                            "body": "因管网改造，今晚十点到明早六点停水，请提前储水。"},
+                           {"title": "影响范围", "body": "东区、南区和工业园。"},
+                           {"title": "恢复时间", "body": "明早六点，如有变化另行通知。"},
+                       ]},
+                       transition={"type": "push", "frames": 8})
+    document.cards = [card]
+    report = publish.publish(kino, document)
+    check("发布翻页卡", report.cards == 1 and len(card.clip_ids) == 3,
+          (report.summary(), card.clip_ids))
+    adds = [item for item in kino.named("title.add")
+            if int(item.get("at") or 0) in (100, 200, 300)
+            and 0 < int(item.get("duration") or 0) <= 100]
+    check("三页各一条剪辑", len(adds) == 3, [(item.get("at"), item.get("duration")) for item in adds])
+    check("每页时长均分", [int(item.get("duration") or 0) for item in adds] == [100, 100, 100],
+          adds)
+    check("第一页标题", adds and adds[0].get("text") == "停水通知", adds)
+    labels = [item.get("text") for item in kino.named("title.layer_add")
+              if int(item.get("clip") or 0) in card.clip_ids]
+    check("页码自动注入", "1 / 3" in labels and "3 / 3" in labels, labels)
+    bodies = [item.get("text") or "" for item in kino.named("title.layer_add")
+              if int(item.get("clip") or 0) == card.clip_ids[0]]
+    check("正文按 wrap 折行", any("\n" in text for text in bodies), bodies)
+    transitions = kino.named("transition.add")
+    check("页间加了两条转场", len(transitions) == 2, transitions)
+    check("转场在页头且类型正确",
+          all(item.get("edge") == "head" and item.get("type") == "push"
+              for item in transitions), transitions)
+    check("转场时长不超过页长",
+          all(int(item.get("duration") or 0) == 8 for item in transitions), transitions)
+
+    clone = docmod.Card.from_json(card.to_json())
+    check("转场参数往返", clone.transition == {"type": "push", "frames": 8},
+          clone.transition)
+
+    report = publish.publish(kino, document)
+    check("翻页卡幂等跳过", report.cards == 0 and len(card.clip_ids) == 3,
+          report.summary())
+
+    old = list(card.clip_ids)
+    card.fields["pages"] = card.fields["pages"][:2]
+    report = publish.publish(kino, document)
+    check("改页数后重建成两页", report.cards == 1 and len(card.clip_ids) == 2,
+          (report.summary(), card.clip_ids))
+    check("旧页剪辑被删", all(int(value) in {int(item) for item in kino.deleted}
+                              for value in old), kino.deleted)
+
+    kino.transition_error = "edit_refused"
+    short = docmod.Card(id=2, kind="pages", start=500, end=600,
+                        template="announcement",
+                        fields={"pages": [{"title": "第一页"}, {"title": "第二页"}]})
+    document.cards = [short]
+    report = publish.publish(kino, document)
+    check("转场失败不阻断翻页", report.cards == 1 and len(short.clip_ids) == 2,
+          (report.summary(), short.clip_ids))
+    check("转场失败有提示", any("转场" in note for note in report.notes), report.notes)
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -3048,6 +3119,7 @@ def main():
     test_dialog()
     test_publish_options()
     test_cards()
+    test_card_pages()
     test_lanes()
     test_occupancy()
     test_timeline_read()

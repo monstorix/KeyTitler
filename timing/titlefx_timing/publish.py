@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 
 from . import doc as docmod
@@ -1479,16 +1480,17 @@ def publish_plate_media(session: _Session, template: dict) -> None:
             session.report.plates += 1
 
 
-def _card_text(card, element: dict) -> str:
+def _card_text(card, element: dict, fields: dict | None = None) -> str:
     """元素 id 就是字段名；也支持 `field:…` / `fixed:…` / 元素自带的文本。"""
     value = None
+    data = card.fields if fields is None else fields
     element_id = element.get("id")
-    if element_id in (card.fields or {}):
-        value = card.fields[element_id]
+    if element_id in (data or {}):
+        value = data[element_id]
     if value is None:
         bind = str(element.get("bind") or "")
         if bind.startswith("field:"):
-            value = (card.fields or {}).get(bind[6:])
+            value = (data or {}).get(bind[6:])
         elif bind.startswith("fixed:"):
             value = bind[6:]
         else:
@@ -1571,7 +1573,8 @@ def _apply_card_fade(session: _Session, clip_id: int, layer_ids: list,
 
 
 def _build_static_card(session: _Session, card, template: dict, track: str,
-                       start: int, duration: int) -> list:
+                       start: int, duration: int, fields: dict | None = None,
+                       fade: bool = True) -> list:
     spec = tplmod.clip_by_role(template, "card") or \
         ((tplmod.clips(template) or [{}])[0])
     elements = tplmod.clip_elements(template, spec, only_enabled=True)
@@ -1579,9 +1582,14 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
     if not texts:
         session.report.notes.append("图文卡 %d：模板里没有文本元素" % card.id)
         return []
-    base = texts[0]
-    base_text = _card_text(card, base)
-    if not base_text:
+    base = None
+    base_text = ""
+    for element in texts:
+        value = _card_text(card, element, fields)
+        if value:
+            base, base_text = element, value
+            break
+    if base is None:
         session.report.notes.append("图文卡 %d：主文本为空，跳过" % card.id)
         return []
     result = session.call("title.add", preset=session.doc.preset, track=track,
@@ -1599,7 +1607,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
                                  shape=element.get("shape", "rect"),
                                  set=tplmod.shape_params(element))
         else:
-            text = _card_text(card, element)
+            text = _card_text(card, element, fields)
             if not text:
                 continue
             layer = session.call("title.layer_add", clip=clip_id, kind="text",
@@ -1613,9 +1621,69 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
     order = [layer_ids[element.get("id")] for element in elements
              if element.get("id") in layer_ids]
     _order_layers(session, clip_id, order)
-    _apply_card_fade(session, clip_id, order, start, duration,
-                     docmod.load_animation(template.get("animation")))
+    if fade:
+        _apply_card_fade(session, clip_id, order, start, duration,
+                         docmod.load_animation(template.get("animation")))
     return [clip_id]
+
+
+def _build_pages_card(session: _Session, card, template: dict, track: str,
+                      start: int, duration: int) -> list:
+    """翻页公告：一条卡拆成 N 条相邻剪辑，页间用宿主转场。"""
+    pages = (card.fields or {}).get("pages")
+    if not isinstance(pages, list) or not pages:
+        session.report.notes.append("图文卡 %d：pages 模板没有 pages 列表" % card.id)
+        return []
+    count = len(pages)
+    step = int(duration) // count
+    if step < 1:
+        session.report.notes.append("图文卡 %d：时长不够分 %d 页" % (card.id, count))
+        return []
+    base_fields = {key: value for key, value in (card.fields or {}).items()
+                   if key != "pages"}
+    config = dict(template.get("card") or {})
+    transition = card.transition if isinstance(card.transition, dict) else {}
+    kind = str(transition.get("type") or config.get("transition") or "wipe")
+    frames = max(1, int(transition.get("frames") or 12))
+    clip_ids = []
+    previous = False
+    for index, page in enumerate(pages):
+        fields = copy.deepcopy(base_fields)
+        if isinstance(page, dict):
+            fields.update(copy.deepcopy(page))
+        elif isinstance(page, str):
+            fields["body"] = page
+        fields["page_label"] = "%d / %d" % (index + 1, count)
+        fields["page_index"] = index + 1
+        fields["page_count"] = count
+        wrap = (template.get("card") or {}).get("wrap")
+        for key, value in list(fields.items()):
+            if isinstance(value, str) and key not in ("page_label", "page_index", "page_count"):
+                fields[key] = _wrap_card_text(value, wrap)
+        at = int(start) + index * step
+        length = step if index < count - 1 else max(1, int(duration) - step * (count - 1))
+        built = _build_static_card(session, card, template, track, at, length,
+                                   fields=fields, fade=False)
+        if not built:
+            session.report.notes.append(
+                "图文卡 %d：第 %d 页没有可显示文本，跳过" % (card.id, index + 1))
+            previous = False
+            continue
+        clip_ids.extend(built)
+        if previous:
+            if length <= 1:
+                session.report.notes.append(
+                    "图文卡 %d：第 %d 页太短，放不下转场" % (card.id, index + 1))
+            else:
+                try:
+                    session.call("transition.add", clip=built[0], edge="head",
+                                 type=kind, duration=min(frames, length - 1))
+                except KinoError as error:
+                    session.report.notes.append(
+                        "图文卡 %d：第 %d 页转场放不下（%s），继续"
+                        % (card.id, index + 1, error.message))
+        previous = True
+    return clip_ids
 
 
 def _build_scroll_card(session: _Session, card, template: dict, track: str,
@@ -1646,7 +1714,7 @@ def _build_scroll_card(session: _Session, card, template: dict, track: str,
 
 
 def publish_cards(session: _Session) -> None:
-    """定时图文卡：人名条/标题条/滚动字幕。翻页（pages）留给下一期。"""
+    """定时图文卡：人名条/标题条/滚动字幕/翻页公告。"""
     document = session.doc
     cards = document.timed_cards()
     if not cards:
@@ -1675,9 +1743,9 @@ def publish_cards(session: _Session) -> None:
                     "图文卡 %d：找不到模板 %s" % (card.id, card.template or "（空）"))
                 continue
             mode = str((template.get("card") or {}).get("mode") or card.kind or "static")
-            if mode not in ("static", "scroll"):
+            if mode not in ("static", "scroll", "pages"):
                 session.report.notes.append(
-                    "图文卡 %d：%s 模式还没实现（本期只做 static/scroll）" % (card.id, mode))
+                    "图文卡 %d：未知模式 %s" % (card.id, mode))
                 continue
             if card.track:
                 track = session.require_track(card.track, "图文卡")
@@ -1713,6 +1781,8 @@ def publish_cards(session: _Session) -> None:
             try:
                 if mode == "scroll":
                     built = _build_scroll_card(session, card, template, track, start, duration)
+                elif mode == "pages":
+                    built = _build_pages_card(session, card, template, track, start, duration)
                 else:
                     built = _build_static_card(session, card, template, track, start, duration)
             except KinoError as error:

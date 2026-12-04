@@ -1,8 +1,8 @@
 # 定时图文卡（Timed Cards）设计方案
 
 > 日期：2026-12-04
-> 状态：M1 已实现（模型 + static/scroll 发布 + 独立轨道/占用/幂等 + 回归），
-> pages 翻页、UI 编辑、四模板齐备留给 M2/M3。
+> 状态：M1/M2 已实现（模型 + static/scroll/pages 发布 + 转场 + 独立轨道/占用/幂等 + 回归），
+> UI 编辑与另外两套模板留给 M3。
 > 目标：在不改 Kinoklip 源码、不破坏现有“多句字幕”工作流的前提下，把**单独人名条、新闻标题条 + 记者署名、片尾滚动字幕、翻页公告**纳入同一套可发布对象。
 
 ## 0. 结论
@@ -19,9 +19,12 @@
 - 卡片按自身签名幂等：模板、字段、时间、轨道、转场任一变化才重建，未变的卡整卡跳过；
 - 只使用现有 MCP 命令，**不需要宿主新增接口**：`title.add` / `title.layer_add` / `title.layer_set` / `keyframe.set` / `effect.add` / `transition.add` / `clip.move` / `clip.delete`。
 
-**M1 落地说明（2026-12-04）**：`doc.Card` 与 `Document.cards/card_lanes/card_clips` 已加入；
-`publish_cards()` 只实现 `static`/`scroll`，模板从 `templates/cards/*.json` 读取，内置
-`lower_third` 与 `credits` 两份。测试见 `timing/tests/selftest.py` 的 `test_cards()`。
+**M1/M2 落地说明（2026-12-04）**：`doc.Card` 与 `Document.cards/card_lanes/card_clips` 已加入；
+`publish_cards()` 实现 `static`/`scroll`/`pages`，模板从 `templates/cards/*.json` 读取，内置
+`lower_third`、`credits`、`announcement` 三份。pages 按 `fields.pages` 拆页、自动注入
+`page_label`/`page_index`/`page_count`、正文按 `card.wrap` 折行、页间 `transition.add`
+（类型/帧数取 `card.transition`，缺省模板的 `card.transition` 或 wipe）。测试见
+`timing/tests/selftest.py` 的 `test_cards()` 与 `test_card_pages()`。
 
 这样复杂度集中在一个新增发布函数和一个小型编辑面板，现有 `publish_clips` / `publish_blocks` / `publish_nameplates` / `publish_statics` 不动机理。
 
@@ -344,7 +347,7 @@ sig = docmod.style_hash([
 4. **满屏背景**：模板形状按像素写死，跨 1080p/4K 用“过扫”解决；若项目画幅非 16:9，需要按项目宽高设置（发布器可注入 `canvas_width/height` 字段）。
 5. **字体**：片尾/公告的字体必须在项目可用字体里；模板里写具体字体名，缺失时宿主回退，需在 UI 提示。
 6. **上游变化**：只用公开 MCP 命令与标题参数，不碰源码；`transition.add`/`scroll` 已存在于当前工作区源码，但上游若改参数需回归（已有 `titlefx_bridge_selftest` 模式可扩展）。
-7. **不破坏现有工作流**：`cards` 为空时发布路径完全不变；卡片独立轨；不改 `publish_clips/blocks/nameplates/statics` 的判定；现有 547 项测试必须保持全绿。
+7. **不破坏现有工作流**：`cards` 为空时发布路径完全不变；卡片独立轨；不改 `publish_clips/blocks/nameplates/statics` 的判定；现有 562 项测试必须保持全绿。
 
 ---
 

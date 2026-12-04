@@ -166,7 +166,7 @@ class Card:
     template: str = ""          # templates/cards/<id>.json
     fields: dict = field(default_factory=dict)
     track: str = ""             # 留空 = 自动分到图文轨
-    transition: str = ""        # pages：wipe / push / cross_dissolve；static 可留空
+    transition: dict = field(default_factory=dict)  # pages：{"type": "wipe", "frames": 12}
     clip_ids: list = field(default_factory=list)   # 上次发布生成的剪辑（发布时先删）
     sig: str = ""               # 上次发布的结构指纹（一致就跳过重建）
 
@@ -177,7 +177,7 @@ class Card:
         return {"id": self.id, "kind": self.kind,
                 "start": self.start, "end": self.end,
                 "template": self.template, "fields": copy.deepcopy(self.fields),
-                "track": self.track, "transition": self.transition,
+                "track": self.track, "transition": copy.deepcopy(self.transition),
                 "clip_ids": list(self.clip_ids), "sig": self.sig}
 
     @staticmethod
@@ -190,7 +190,8 @@ class Card:
         card.template = data.get("template") or ""
         card.fields = copy.deepcopy(data.get("fields") or {})
         card.track = data.get("track") or ""
-        card.transition = data.get("transition") or ""
+        raw = data.get("transition")
+        card.transition = copy.deepcopy(raw) if isinstance(raw, dict) else ({"type": raw} if raw else {})
         card.clip_ids = [int(value) for value in data.get("clip_ids") or []]
         card.sig = str(data.get("sig") or "")
         return card

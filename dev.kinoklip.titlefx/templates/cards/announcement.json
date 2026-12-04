@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "name": "公告翻页",
+  "template": true,
+  "card": {"mode": "pages", "wrap": 22, "transition": "wipe"},
+  "animation": "fade",
+  "layout": {"x": 0.5, "y": 0.5},
+  "elements": [
+    {
+      "id": "bg", "kind": "shape", "role": "plate", "to": "frame",
+      "x": 0.5, "y": 0.5, "w": 3840, "h": 2160, "shape": "rect",
+      "fill": "#0b0d12", "fillOpacity": 86, "enabled": true
+    },
+    {
+      "id": "title", "kind": "text", "role": "title", "to": "frame",
+      "x": 0.5, "y": 0.62, "size": 64, "font": "Noto Sans CJK SC", "color": "#ffffff",
+      "align": "center", "bold": true, "text": "公告"
+    },
+    {
+      "id": "body", "kind": "text", "role": "body", "to": "frame",
+      "x": 0.5, "y": 0.44, "size": 34, "font": "Noto Sans CJK SC", "color": "#e6e8ee",
+      "align": "center", "lineSpacing": 150, "text": "正文"
+    },
+    {
+      "id": "page_label", "kind": "text", "role": "page_label", "to": "frame",
+      "x": 0.5, "y": 0.08, "size": 22, "font": "Noto Sans CJK SC", "color": "#9aa3b2",
+      "align": "center", "text": "1 / 1"
+    }
+  ],
+  "clips": [
+    {"id": "card", "name": "公告卡", "role": "card", "elements": ["bg", "title", "body", "page_label"]}
+  ]
+}
