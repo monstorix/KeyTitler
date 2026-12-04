@@ -3290,11 +3290,19 @@ def test_card_ui():
     resolved = {element["id"]: element for element in dialog.canvas.elements()}
     check("预览模板已解析坐标", "x" in resolved.get("name", {})
           and resolved["name"]["x"] < 0.5, resolved.get("name"))
-    dialog._canvas_moved("name", 0.8, 0.2)
-    check("预览可拖动改位置", dialog.values()["positions"].get("name", {}).get("x") == 0.8,
-          dialog.values()["positions"])
+    before = resolved["name"]
+    expected_x = float(before["x"]) + 0.1
+    expected_y = float(before["y"]) + 0.05
+    # 画布发的是相对锚点的 dx/dy，不是绝对坐标：拖 0.1 只能走 0.1，不能跳。
+    dialog._canvas_moved("name", float(before["dx"]) + 0.1,
+                         float(before["dy"]) + 0.05)
+    stored = dialog.values()["positions"].get("name", {})
+    check("拖动按相对位移换算成绝对坐标",
+          abs(stored.get("x", 0) - expected_x) < 1e-6
+          and abs(stored.get("y", 0) - expected_y) < 1e-6, stored)
     moved = {element["id"]: element for element in dialog.canvas.elements()}
-    check("拖动后预览坐标更新", abs(float(moved["name"]["x"]) - 0.8) < 1e-6, moved["name"])
+    check("拖动后预览坐标更新",
+          abs(float(moved["name"]["x"]) - expected_x) < 1e-6, moved["name"])
     check("卡片可绑定台词", dialog.cue_box.count() == 2
           and dialog.cue_box.itemData(1) == 0, dialog.cue_box.count())
     dialog.cue_box.setCurrentIndex(1)

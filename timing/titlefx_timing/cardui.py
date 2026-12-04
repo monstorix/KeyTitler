@@ -404,18 +404,29 @@ class CardDialog(QDialog):
         else:
             self.hint_label.setText("")
 
-    def _canvas_moved(self, element_id: str, x: float, y: float) -> None:
+    def _absolute_position(self, element_id: str, dx: float, dy: float) -> tuple:
+        """画布发的是相对锚点的 dx/dy；卡片覆盖存的是画面绝对坐标。"""
+        element = self.canvas.element(element_id)
+        if element is None:
+            return float(dx), float(dy)
+        parent_x = float(element["x"]) - float(element.get("dx") or 0)
+        parent_y = float(element["y"]) - float(element.get("dy") or 0)
+        return parent_x + float(dx), parent_y + float(dy)
+
+    def _canvas_moved(self, element_id: str, dx: float, dy: float) -> None:
+        x, y = self._absolute_position(element_id, dx, dy)
         position = dict(self._positions.get(str(element_id)) or {})
-        position["x"] = float(x)
-        position["y"] = float(y)
+        position["x"] = x
+        position["y"] = y
         self._positions[str(element_id)] = position
         self._update_preview()
 
     def _canvas_resized(self, element_id: str, w: int, h: int,
-                        x: float, y: float) -> None:
+                        dx: float, dy: float) -> None:
+        x, y = self._absolute_position(element_id, dx, dy)
         position = dict(self._positions.get(str(element_id)) or {})
         position.update({"w": float(w), "h": float(h),
-                         "x": float(x), "y": float(y)})
+                         "x": x, "y": y})
         self._positions[str(element_id)] = position
         self._update_preview()
 
