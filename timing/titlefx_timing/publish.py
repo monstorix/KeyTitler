@@ -22,6 +22,13 @@ from . import segmentation
 from .kino import Kino, KinoError
 
 
+MARK_PREFIX = "titlefx:"
+MARK_SUBTITLE = MARK_PREFIX + "cues"
+MARK_NAMEPLATE = MARK_PREFIX + "nameplate"
+MARK_STATIC = MARK_PREFIX + "static"
+MARK_PLATE = MARK_PREFIX + "plate"
+
+
 def added_clip_id(result: dict) -> int:
     """clip.add 返回 {"clips": [...]}，generator.add/title.add 返回 {"clip": {...}}。"""
     clip = result.get("clip") or {}
@@ -29,6 +36,127 @@ def added_clip_id(result: dict) -> int:
         clips = result.get("clips") or []
         clip = clips[0] if clips else {}
     return int(clip.get("id") or 0)
+
+
+def known_clip_ids(document) -> set:
+    """文档记录过的剪辑 id（这些不算“外部”，不重复列）。"""
+    ids = set()
+    for cue in document.cues:
+        if cue.clip:
+            ids.add(int(cue.clip))
+    for card in document.cards:
+        ids.update(int(value) for value in card.clip_ids)
+    ids.update(int(value) for value in document.card_clips)
+    ids.update(int(value) for value in document.nameplate_clips)
+    ids.update(int(value) for value in document.static_clips)
+    ids.update(int(value) for value in document.plate_clips)
+    return ids
+
+
+def scan_tool_titles(kino, document) -> list:
+    """枚举时间线上带 `titlefx:` 名字、但文档没有记录的标题剪辑。"""
+    known = known_clip_ids(document)
+    found = []
+    try:
+        tracks = kino.video_tracks()
+    except KinoError:
+        return found
+    for track in tracks:
+        try:
+            items = kino.clip_list(track)
+        except KinoError:
+            continue
+        for clip in items or []:
+            name = str(clip.get("name") or "")
+            if not name.startswith(MARK_PREFIX):
+                continue
+            clip_id = int(clip.get("id") or 0)
+            if clip_id <= 0 or clip_id in known:
+                continue
+            found.append({"id": clip_id, "name": name, "track": track,
+                          "start": int(clip.get("start") or 0),
+                          "duration": max(1, int(clip.get("duration") or 1))})
+    found.sort(key=lambda item: (item["start"], item["id"]))
+    return found
+
+
+def read_title_layers(kino, clip_id: int) -> list:
+    """可见文本层（含 id/文本）；形状层与隐藏层跳过。"""
+    try:
+        data = kino.call("title.layer_list", clip=clip_id)
+    except KinoError:
+        return []
+    layers = []
+    for item in data.get("layers") or []:
+        if item.get("kind") != "text" or not item.get("visible", True):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        layers.append({"layer": int(item.get("layer") or 0), "text": text})
+    return layers
+
+
+def _opacity_keys(kino, clip_id: int, layer: int) -> list:
+    try:
+        data = kino.call("keyframe.list", clip=clip_id, param="layerOpacity", layer=layer)
+    except KinoError:
+        return []
+    for param in data.get("parameters") or []:
+        if str(param.get("param") or "") != "layerOpacity":
+            continue
+        keys = []
+        for key in param.get("keys") or []:
+            keys.append((int(key.get("at") or 0), float(key.get("value") or 0)))
+        return sorted(keys)
+    return []
+
+
+def title_cue_specs(kino, clip: dict) -> list:
+    """把一条标题剪辑读回句子：可见文本层 + layerOpacity 关键帧。
+
+    返回绝对时间线帧的 [{start,end,text,layer}]；没有 layerOpacity 关键帧的层跳过。
+    """
+    clip_id = int(clip.get("id") or 0)
+    out = []
+    for item in read_title_layers(kino, clip_id):
+        keys = _opacity_keys(kino, clip_id, item["layer"])
+        spans = []
+        start_at = None
+        for at, value in keys:
+            if value >= 50 and start_at is None:
+                start_at = at
+            elif value < 50 and start_at is not None:
+                spans.append((start_at, max(start_at + 1, at)))
+                start_at = None
+        if not spans:
+            continue
+        for start, end in spans:
+            out.append({"start": int(start), "end": int(end),
+                        "text": item["text"], "layer": item["layer"]})
+    out.sort(key=lambda row: (row["start"], row["end"], row["layer"]))
+    # 同一层同一句可能读到重复关键帧；按 (start,end,text) 去重
+    unique = []
+    for row in out:
+        key = (row["start"], row["end"], row["text"])
+        if key not in {(item["start"], item["end"], item["text"]) for item in unique}:
+            unique.append(row)
+    return unique
+
+
+def title_card_fields(kino, clip: dict, template: dict) -> dict:
+    """把标题剪辑的可见文本层按模板顺序塞进卡片字段。"""
+    layers = read_title_layers(kino, int(clip.get("id") or 0))
+    base = tplmod.clip_by_role(tplmod.normalize(template), "card") \
+        or (tplmod.clips(tplmod.normalize(template)) or [None])[0]
+    if base is None:
+        return {}
+    elements = [item for item in tplmod.clip_elements(template, base)
+                if item.get("kind") == "text"]
+    fields = {}
+    for element, layer in zip(elements, layers):
+        fields[element["id"]] = layer["text"]
+    return fields
 
 
 @dataclass
@@ -362,7 +490,9 @@ class _Session:
         except KinoError as error:
             self.report.notes.append("动画底板：%s" % error.message)
             return 0
-        return added_clip_id(result)
+        clip_id = added_clip_id(result)
+        self.mark_clip(clip_id, MARK_PLATE)
+        return clip_id
 
     def clip_media(self, clip: dict) -> str:
         """剪辑自己的底板素材（每个输出各自设计，没有全局默认）。"""
@@ -429,7 +559,9 @@ class _Session:
             except KinoError as error:
                 self.report.notes.append("节点合成底板：%s" % error.message)
                 return 0
-            return added_clip_id(result)
+            clip_id = added_clip_id(result)
+            self.mark_clip(clip_id, MARK_PLATE)
+            return clip_id
         if plate.get("kind") != "generator":
             return self.place_media(plate.get("path") or "", track, start, duration)
         try:
@@ -455,6 +587,7 @@ class _Session:
                 self.call("keyframe.set", **arguments)
             except KinoError as error:
                 self.report.notes.append("程序化底板关键帧：%s" % error.message)
+        self.mark_clip(clip_id, MARK_PLATE)
         return clip_id
 
     def migrate_for_plate(self) -> str:
@@ -685,6 +818,7 @@ class _Session:
             self.ensure_plate_bottom(clip_id, plate_id)
             self.apply_plate_keys(clip_id, plate_id, plate or {}, style.get("animation"),
                                   start, block_start, duration)
+        self.mark_clip(clip_id, MARK_SUBTITLE)
 
     def style_changed(self, cue) -> bool:
         """样式文件内容改过（同一个 id、值变了也算）、或上次发布没记指纹。"""
@@ -821,6 +955,15 @@ class _Session:
         except KinoError as error:
             if error.code != "unknown_clip":
                 raise
+
+    def mark_clip(self, clip_id: int, label: str) -> None:
+        """给宿主剪辑写一个 `titlefx:` 名字，扫描时间线时据此认领。"""
+        if int(clip_id or 0) <= 0:
+            return
+        try:
+            self.call("clip.set", clip=[int(clip_id)], name=label)
+        except KinoError as error:
+            self.report.notes.append("剪辑 %d 的标记没写上：%s" % (clip_id, error.message))
 
     def check_occupancy(self, ranges_by_track: dict, extra_own=()) -> None:
         """目标范围里不能有别人的剪辑（不然 title.add 会把它盖掉）。"""
@@ -995,12 +1138,14 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
             if same_look and same_time and not same_shown:
                 # 只改字（或改了去标点开关）：一条 title.set，手改的特效/关键帧都留着
                 session.call("title.set", clip=cue.clip, text=shown)
+                session.mark_clip(cue.clip, MARK_SUBTITLE)
                 session.report.updated += 1
                 session.mark(cue, style, local_clip)
                 continue
             if same_look and same_shown and not same_time:
                 # 只改了时间：移动 + 改尾，不重建
                 session.move_clip(cue, old)
+                session.mark_clip(cue.clip, MARK_SUBTITLE)
                 session.report.updated += 1
                 session.mark(cue, style, local_clip)
                 continue
@@ -1023,6 +1168,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
             raise KinoError("publish", "title.add 没有返回剪辑 id")
+        session.mark_clip(clip_id, MARK_SUBTITLE)
         if text_element is not None:
             session.apply_intro_outro(clip_id, 0, docmod.load_animation(style.get("animation")),
                                       start, duration,
@@ -1181,6 +1327,7 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
             raise KinoError("publish", "title.add 没有返回剪辑 id")
+        session.mark_clip(clip_id, MARK_SUBTITLE)
         session.report.blocks += 1
         session.report.added += len(group)
         session.marker(start + block_start, "字幕块 %d" % index)
@@ -1319,6 +1466,7 @@ def publish_nameplates(session: _Session) -> None:
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
             continue
+        session.mark_clip(clip_id, MARK_NAMEPLATE)
         document.nameplate_clips.append(clip_id)
         session.report.nameplates += 1
         # 额外文本层（比如职务单独一层）：各自按自己的 bind 取字，不硬性换行
@@ -1435,6 +1583,7 @@ def publish_statics(session: _Session, template: dict) -> None:
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
             continue
+        session.mark_clip(clip_id, MARK_STATIC)
         document.static_clips.append(clip_id)
         session.report.statics += 1
         if plate_track and plate_source:
@@ -1641,6 +1790,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
     clip_id = added_clip_id(result)
     if clip_id <= 0:
         return []
+    session.mark_clip(clip_id, "%scard:%d" % (MARK_PREFIX, card.id))
     layer_ids = {base.get("id"): 0}
     for element in elements:
         if element is base:
@@ -1749,6 +1899,7 @@ def _build_scroll_card(session: _Session, card, template: dict, track: str,
     clip_id = added_clip_id(result)
     if clip_id <= 0:
         return []
+    session.mark_clip(clip_id, "%scard:%d" % (MARK_PREFIX, card.id))
     session.call("title.layer_set", clip=clip_id, layer=0, visible=True,
                  set=tplmod.text_params(element) + ["scroll=true"])
     _apply_card_fade(session, clip_id, [0], start, duration,

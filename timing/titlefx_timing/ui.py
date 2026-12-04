@@ -15,7 +15,7 @@ import time
 
 from PySide6.QtCore import QEvent, QEventLoop, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage,
-                          QKeySequence, QPainter, QPen)
+                          QCursor, QKeySequence, QPainter, QPen)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
                                QApplication,
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
@@ -170,6 +170,8 @@ class MainWindow(QMainWindow):
         self.player = Player()
         self.current = -1
         self.current_card = -1
+        self.current_external = -1
+        self._external: list = []
         self._rows: list = []
         self._row_of_cue: dict = {}
         self._row_of_card: dict = {}
@@ -823,7 +825,7 @@ class MainWindow(QMainWindow):
         if not self.preview_check.isChecked():
             self.preview.set_message("预览已关")
             return
-        if not self.kino.connected:
+        if not getattr(self.kino, "connected", True):
             self.preview.set_message("预览需要连接 Kinoklip（Local Control）")
             return
         if self.document.source != "timeline" or self.frame_count <= 0:
@@ -865,6 +867,7 @@ class MainWindow(QMainWindow):
             self._sync_language_actions()
             self.card_panel.set_document(self.document)
             self._apply_columns()
+            self._scan_external()
             self._rebuild_table()
         finally:
             self._loading = False
@@ -915,6 +918,8 @@ class MainWindow(QMainWindow):
             objects.append((cue.start, 0, index, "cue"))
         for index, card in enumerate(self.document.cards):
             objects.append((card.start, 1, index, "card"))
+        for index, clip in enumerate(self._external):
+            objects.append((clip["start"], 2, index, "external"))
         objects.sort(key=lambda item: (item[0], item[1], item[2]))
         self._rows = []
         self._row_of_cue = {}
@@ -928,9 +933,11 @@ class MainWindow(QMainWindow):
                 if kind == "cue":
                     self._row_of_cue[index] = row
                     self._fill_row(index)
-                else:
+                elif kind == "card":
                     self._row_of_card[index] = row
                     self._fill_card_row(row, index)
+                else:
+                    self._fill_external_row(row, index)
         finally:
             self._loading = loading
 
@@ -1003,6 +1010,42 @@ class MainWindow(QMainWindow):
             last.setToolTip("模板 %s · 模式 %s · 轨道 %s"
                             % (card.template or "—", mode or "—", card.track or "自动"))
 
+    def _scan_external(self) -> None:
+        """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。"""
+        self._external = []
+        if not getattr(self.kino, "connected", True):
+            return
+        try:
+            self._external = publish.scan_tool_titles(self.kino, self.document)
+        except publish.KinoError:
+            self._external = []
+
+    def _fill_external_row(self, row: int, index: int) -> None:
+        clip = self._external[index]
+        fps = max(self.document.fps, 1e-6)
+        end = clip["start"] + clip["duration"]
+        values = ["外%d" % (index + 1), "外部标题",
+                  docmod.format_tc(clip["start"], fps), docmod.format_tc(end, fps),
+                  str(clip["duration"]), "", "", clip["name"]]
+        for column, text in enumerate(values):
+            item = self.table.item(row, column)
+            if item is None:
+                item = QTableWidgetItem()
+                self.table.setItem(row, column, item)
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            item.setText(text)
+            item.setBackground(QBrush(QColor(26, 30, 39)))
+            font = item.font()
+            font.setItalic(True)
+            item.setFont(font)
+        first = self.table.item(row, 0)
+        if first is not None:
+            first.setToolTip("不在当前文档里；右键或双击接管")
+        last = self.table.item(row, COL_TEXT)
+        if last is not None:
+            last.setToolTip("%s · %s · %d 帧"
+                            % (clip["name"], clip["track"], clip["duration"]))
+
     def _tint_row(self, row: int, cue, fps: float) -> None:
         lines = cue.text.split("\n") if cue.text else []
         over_cps = cue.cps(fps) > self.document.qc_cps
@@ -1045,6 +1088,9 @@ class MainWindow(QMainWindow):
         if not (0 <= row < len(self._rows)):
             return
         kind, index = self._rows[row]
+        if kind == "external":
+            self._fill_external_row(row, index)
+            return
         if kind != "cue":
             self._fill_card_row(row, index)
             return
@@ -1086,15 +1132,23 @@ class MainWindow(QMainWindow):
         if kind == "cue":
             self.current = index
             self.current_card = -1
+            self.current_external = -1
             self.card_panel.set_selected("")
         elif kind == "card":
             self.current = -1
             self.current_card = index
+            self.current_external = -1
             card = self.document.cards[index]
             self.card_panel.set_selected(card.id)
+        elif kind == "external":
+            self.current = -1
+            self.current_card = -1
+            self.current_external = index
+            self.card_panel.set_selected("")
         else:
             self.current = -1
             self.current_card = -1
+            self.current_external = -1
         if row >= 0:
             self.table.scrollToItem(self.table.item(row, 0))
         self._update_cue_label()
@@ -1102,9 +1156,17 @@ class MainWindow(QMainWindow):
         target = self._cue() if self.current >= 0 else None
         if target is None and self.current_card >= 0:
             target = self.document.cards[self.current_card]
+        if target is None and self.current_external >= 0:
+            target = self._external[self.current_external]
         # 选一条就定位到它的入点（播放中不打断：打点流程靠的就是播放）
-        if target is not None and target.duration() > 0 and not self.player.playing:
-            seconds = target.start / max(self.document.fps, 1e-6)
+        if isinstance(target, dict):
+            start, length = int(target.get("start") or 0), int(target.get("duration") or 0)
+        elif target is not None:
+            start, length = target.start, target.duration()
+        else:
+            start, length = 0, 0
+        if target is not None and length > 0 and not self.player.playing:
+            seconds = start / max(self.document.fps, 1e-6)
             self.player.seek(seconds)
             self.wave.set_cursor(seconds)
             self.wave.set_playhead(seconds)
@@ -1130,6 +1192,22 @@ class MainWindow(QMainWindow):
                 mode = str((template.get("card") or {}).get("mode") or card.kind or "")
                 self.meta_stats.setText("%s · %s\n双击这一行编辑卡片"
                                         % (card.template or "—", mode or "—"))
+                self.speaker_edit.clear()
+                return
+            if 0 <= self.current_external < len(self._external):
+                clip = self._external[self.current_external]
+                for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
+                               self.motion_box):
+                    widget.setEnabled(False)
+                self.meta_title.setText("外部标题 · %d/%d"
+                                        % (self.current_external + 1, len(self._external)))
+                fps = max(self.document.fps, 1e-6)
+                self.meta_time.setText("%s → %s\n%d 帧 · %.2f 秒"
+                                       % (docmod.format_tc(clip["start"], fps),
+                                          docmod.format_tc(clip["start"] + clip["duration"], fps),
+                                          clip["duration"], clip["duration"] / fps))
+                self.meta_stats.setText("%s · %s\n右键或双击接管为字幕/卡片"
+                                        % (clip["name"], clip["track"]))
                 self.speaker_edit.clear()
                 return
             has_cue = 0 <= self.current < len(self.document.cues)
@@ -1183,7 +1261,7 @@ class MainWindow(QMainWindow):
 
     def _meta_changed(self, *_args) -> None:
         """左侧面板改一个属性，直接落到当前句（可撤销）。"""
-        if (self._meta_loading or self.current_card >= 0
+        if (self._meta_loading or self.current_card >= 0 or self.current_external >= 0
                 or not (0 <= self.current < len(self.document.cues))):
             return
         cue = self.document.cues[self.current]
@@ -1214,6 +1292,11 @@ class MainWindow(QMainWindow):
                                    % (self.current_card + 1, card.duration(),
                                       card.template or "—",
                                       "  · 已发布" if card.clip_ids else ""))
+            return
+        if 0 <= self.current_external < len(self._external):
+            clip = self._external[self.current_external]
+            self.cue_label.setText("外部标题 · %d 帧 · %s"
+                                   % (clip["duration"], clip["name"]))
             return
         if 0 <= self.current < len(self.document.cues):
             cue = self.document.cues[self.current]
@@ -1526,6 +1609,16 @@ class MainWindow(QMainWindow):
                            lambda: self._seeked(card.start / max(self.document.fps, 1e-6)))
             menu.exec(self.table.viewport().mapToGlobal(position))
             return
+        if self.current_external >= 0:
+            menu = QMenu(self)
+            clip = self._external[self.current_external]
+            menu.addAction("接管为字幕", lambda: self._takeover_external(False))
+            menu.addAction("接管为图文卡", lambda: self._takeover_external(True))
+            menu.addSeparator()
+            menu.addAction("定位到起点 (Z)",
+                           lambda: self._seeked(clip["start"] / max(self.document.fps, 1e-6)))
+            menu.exec(self.table.viewport().mapToGlobal(position))
+            return
         if self.current < 0:
             return
         menu = QMenu(self)
@@ -1550,6 +1643,76 @@ class MainWindow(QMainWindow):
             self.current_card = index
             self.card_panel.set_selected(self.document.cards[index].id)
             self.card_panel.edit_card()
+        elif kind == "external":
+            self.current_external = index
+            menu = QMenu(self)
+            menu.addAction("接管为字幕", lambda: self._takeover_external(False))
+            menu.addAction("接管为图文卡", lambda: self._takeover_external(True))
+            menu.exec(self.table.viewport().mapToGlobal(
+                self.table.viewport().mapFromGlobal(QCursor.pos())))
+
+    def _takeover_external(self, as_card: bool) -> None:
+        """把时间线上的外部标题读进文档，再删掉宿主原剪辑（下次发布按模板重绘）。"""
+        if not (0 <= self.current_external < len(self._external)):
+            return
+        clip = self._external[self.current_external]
+        answer = QMessageBox.question(
+            self, "接管外部标题",
+            "把「%s」读成%s？\n\n会删除宿主上的原剪辑，下次发布按当前模板重绘。"
+            % (clip["name"], "图文卡" if as_card else "字幕句"),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        anchor = int(self.document.anchor)
+        if as_card:
+            template = docmod.load_card_template("lower_third")
+            if not template:
+                self.statusBar().showMessage("找不到 lower_third 卡片模板")
+                return
+            fields = publish.title_card_fields(self.kino, clip, template)
+            if not fields:
+                self.statusBar().showMessage("这条标题没有可读的可见文字，先不接管")
+                return
+            card = docmod.Card(id=self.document.next_card_id(), kind="card",
+                               start=max(0, clip["start"] - anchor),
+                               end=max(1, clip["start"] + clip["duration"] - anchor),
+                               template="lower_third", fields=fields,
+                               track=clip["track"])
+            try:
+                self.kino.call("clip.delete", clip=[str(clip["id"])])
+            except KinoError as error:
+                self.statusBar().showMessage("删不掉宿主的旧剪辑：%s" % error.message)
+                return
+            self.document.cards.append(card)
+            self.dirty = True
+            self._refresh_all()
+            self._select_card(len(self.document.cards) - 1)
+            self.statusBar().showMessage("已接管为图文卡；下次发布会重绘")
+            return
+        specs = publish.title_cue_specs(self.kino, clip)
+        if not specs:
+            self.statusBar().showMessage("这条标题没有可读的可见文字，先不接管")
+            return
+        self._snapshot()
+        try:
+            self.kino.call("clip.delete", clip=[str(clip["id"])])
+        except KinoError as error:
+            self.statusBar().showMessage("删不掉宿主的旧剪辑：%s" % error.message)
+            return
+        added = []
+        for spec in specs:
+            cue = docmod.Cue(start=max(0, spec["start"] - anchor),
+                             end=max(1, spec["end"] - anchor),
+                             text=spec["text"], kind="vo", motion="")
+            self.document.cues.append(cue)
+            added.append(cue)
+        self.document.sort_by_time()
+        self.dirty = True
+        self._refresh_all()
+        indexes = [index for index, cue in enumerate(self.document.cues) if cue in added]
+        if indexes:
+            self.select_cue(indexes[0])
+        self.statusBar().showMessage("已接管 %d 句；下一个发布会按模板重绘" % len(added))
 
     def resegment(self, all_cues: bool) -> None:
         """按「每句字数」重新断句；有时间就按字数比例分配（首片继承原剪辑）。"""

@@ -62,6 +62,8 @@ class FakeKino:
         self.effect_id = 0
         self.generators = []
         self.layers = {}      # clip id -> [{"layer": id, "kind": "text"|"shape"}]
+        self.names = {}       # clip id -> 宿主剪辑名（titlefx: 标记）
+        self.keyframes = {}   # (clip id, layer id) -> [(at, value)]
         self.transition_error = ""
 
     def video_tracks(self):
@@ -88,7 +90,9 @@ class FakeKino:
             return {}
         if command == "title.add":
             self.clip_id += 1
-            self.layers[self.clip_id] = [{"layer": 0, "kind": "text"}]
+            self.layers[self.clip_id] = [{"layer": 0, "kind": "text",
+                                          "text": arguments.get("text", ""),
+                                          "visible": True}]
             track = arguments.get("track") or "V1"
             self.clips.setdefault(track, []).append({
                 "id": self.clip_id, "start": int(arguments.get("at") or 0),
@@ -99,7 +103,8 @@ class FakeKino:
             clip = int(arguments.get("clip") or 0)
             kind = "shape" if arguments.get("kind") == "shape" else "text"
             self.layers.setdefault(clip, [{"layer": 0, "kind": "text"}]).append(
-                {"layer": self.layer_id, "kind": kind})
+                {"layer": self.layer_id, "kind": kind,
+                 "text": arguments.get("text", ""), "visible": True})
             return {"layer": self.layer_id}
         if command == "title.layer_list":
             clip = int(arguments.get("clip") or 0)
@@ -114,6 +119,22 @@ class FakeKino:
                 target = max(0, min(source + int(arguments.get("by") or 0), len(ids) - 1))
                 items.insert(target, items.pop(source))
             return {}
+        if command == "clip.set":
+            name = str(arguments.get("name") or "")
+            if name:
+                for clip_id in arguments.get("clip") or []:
+                    self.names[int(clip_id)] = name
+                    for items in self.clips.values():
+                        for item in items:
+                            if int(item.get("id") or 0) == int(clip_id):
+                                item["name"] = name
+            return {}
+        if command == "keyframe.list":
+            clip = int(arguments.get("clip") or 0)
+            layer = int(arguments.get("layer") or 0)
+            keys = [{"at": at, "value": value}
+                    for at, value in self.keyframes.get((clip, layer), [])]
+            return {"parameters": [{"param": "layerOpacity", "keys": keys}]}
         if command == "title.layer_remove":
             clip = int(arguments.get("clip") or 0)
             layer = int(arguments.get("layer") or 0)
@@ -2079,6 +2100,53 @@ def test_occupancy():
     check("拒绝后什么都没建", not kino.named("title.add"), kino.named("title.add"))
 
 
+def test_m53_external():
+    """M5.3：标记、扫描、读回句子/卡片字段。"""
+    kino = FakeKino(tracks=("V1", "V2"))
+    kino.clips["V2"] = [{"id": 900, "start": 100, "duration": 80,
+                         "name": "titlefx:cues"}]
+    kino.layers[900] = [
+        {"layer": 0, "kind": "text", "text": "第一句", "visible": True},
+        {"layer": 1, "kind": "text", "text": "第二句", "visible": True},
+        {"layer": 2, "kind": "text", "text": "空层", "visible": True},
+        {"layer": 3, "kind": "text", "text": "隐藏", "visible": False},
+    ]
+    kino.keyframes[(900, 0)] = [(100, 100), (130, 0)]
+    kino.keyframes[(900, 1)] = [(100, 0), (130, 100), (150, 0)]
+    kino.keyframes[(900, 2)] = []
+    document = docmod.Document()
+    found = publish.scan_tool_titles(kino, document)
+    check("扫描到带标记的外部标题", len(found) == 1 and found[0]["id"] == 900)
+    specs = publish.title_cue_specs(kino, found[0])
+    check("按关键帧拆出两句", [row["text"] for row in specs] == ["第一句", "第二句"])
+    check("句子时间还原", [(row["start"], row["end"]) for row in specs]
+          == [(100, 130), (130, 150)])
+    document.cues.append(docmod.Cue(start=0, end=10, text="x", clip=900, layer=1))
+    check("文档记录过的剪辑不再当外部", publish.scan_tool_titles(kino, document) == [])
+    template = docmod.load_card_template("lower_third")
+    fields = publish.title_card_fields(kino, found[0], template)
+    check("文本层按模板填字段", fields.get("name") == "第一句"
+          and fields.get("title") == "第二句")
+    kino.call("clip.set", clip=[900], name="titlefx:card:3")
+    check("clip.set 写标记", kino.names.get(900) == "titlefx:card:3")
+
+    zero = FakeKino(tracks=("V1", "V2"))
+    zero.clips["V2"] = [{"id": 902, "start": 0, "duration": 20}]
+    zero.layers[902] = [{"layer": 0, "kind": "text", "text": "从零开始", "visible": True}]
+    zero.keyframes[(902, 0)] = [(0, 100), (20, 0)]
+    zero_specs = publish.title_cue_specs(zero, zero.clips["V2"][0])
+    check("从第 0 帧开始的句子也能读回",
+          [(row["start"], row["end"]) for row in zero_specs] == [(0, 20)])
+
+    marked = FakeKino(tracks=("V1", "V2"))
+    doc2 = docmod.Document()
+    doc2.style = "broadcast"
+    doc2.cues = [docmod.Cue(start=0, end=40, text="第一句")]
+    publish.publish(marked, doc2, mode="block")
+    check("发布给字幕剪辑打标记",
+          any(str(name).startswith("titlefx:") for name in marked.names.values()))
+
+
 def test_timeline_read():
     print("粗剪读取")
     kino = FakeKino(
@@ -3283,6 +3351,7 @@ def main():
     test_card_ui()
     test_lanes()
     test_occupancy()
+    test_m53_external()
     test_timeline_read()
     test_timeline_mix()
     test_checkup()

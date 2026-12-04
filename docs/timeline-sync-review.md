@@ -183,7 +183,10 @@ scan_tool_titles():
 
 1. M5.1 统一列表（cues+cards，行为不变）——**已完成**（2026-12-04）；
 2. M5.2 模板 `usage` + 统一加载器 + 用户目录优先——**已完成**（2026-12-04）；
-3. M5.3 `scan_tool_titles()` + 外部只读行 + 接管；
+3. M5.3 `scan_tool_titles()` + 外部只读行 + 接管——**已完成**（2026-12-04）：
+   发布写 `titlefx:cues` / `titlefx:nameplate` / `titlefx:static` /
+   `titlefx:plate` / `titlefx:card:<id>`；外部行只读，右键/双击确认后接管，
+   接管删除宿主旧剪辑，卡片按 `lower_third` 模板重绘；
 4. M5.4 轻对账；
 5. M5.5 深度读取（工程 JSON）作为可选检查。
 

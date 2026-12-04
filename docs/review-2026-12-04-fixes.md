@@ -283,3 +283,20 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   “另存为”写入时也会打标。
 - 测试：用户同名模板覆盖插件、来源判定、nameplate 不进样式列表、
   图文卡用途、另存打标；timing **593** 项全过。
+
+## M5.3 外部标题读取与接管（2026-12-04）
+
+- 发布时给本工具创建的剪辑写宿主剪辑名：字幕 `titlefx:cues`、人名条
+  `titlefx:nameplate`、固定文本 `titlefx:static`、底板 `titlefx:plate`、
+  图文卡 `titlefx:card:<id>`；写失败只进 `Report.notes`，不影响发布。
+- `publish.scan_tool_titles()` 扫所有视频轨，列出名字带 `titlefx:`、
+  但当前文档没有记录的剪辑；`title_cue_specs()` 用可见文本层 +
+  `layerOpacity` 关键帧还原每句起止（块模式一块多句），
+  `title_card_fields()` 把可见文本层按模板顺序填成卡片字段。
+- 统一列表新增只读的“外部”行（深色底、斜体）；选中时左侧显示轨道/时间/
+  名称，右键或双击可“接管为字幕/图文卡”。接管会先确认，再删除宿主原剪辑、
+  写入文档记录；卡片接管按 `lower_third` 模板重绘字段。
+- 测试：扫描去重、关键帧拆句、时间还原、文档记录后不再算外部、
+  文本层填卡片字段、`clip.set` 标记、发布打标记；timing **601** 项全过。
+- 边界：接管不可撤销（宿主剪辑已删除）；没有关键帧的标题层不当作句子；
+  轻对账仍未实现（M5.4）。
