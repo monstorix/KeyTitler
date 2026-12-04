@@ -1480,8 +1480,28 @@ def publish_plate_media(session: _Session, template: dict) -> None:
             session.report.plates += 1
 
 
-def _card_text(card, element: dict, fields: dict | None = None) -> str:
-    """元素 id 就是字段名；也支持 `field:…` / `fixed:…` / 元素自带的文本。"""
+def _cue_value(cue, key: str) -> str:
+    """把 `cue.text` / `cue.speaker[.name|.title]` 解析成字符串。"""
+    if cue is None:
+        return ""
+    if key == "text":
+        return str(cue.text or "")
+    if key == "speaker":
+        return str(cue.speaker or "")
+    if key == "kind":
+        return str(cue.kind or "")
+    if key in ("speaker.name", "speaker.title"):
+        parts = str(cue.speaker or "").split()
+        if not parts:
+            return ""
+        if key == "speaker.name":
+            return parts[-1]
+        return " ".join(parts[:-1])
+    return ""
+
+
+def _card_text(card, element: dict, fields: dict | None = None, cue=None) -> str:
+    """元素 id 就是字段名；也支持 `field:` / `fixed:` / `cue.*` / 元素自带的文本。"""
     value = None
     data = card.fields if fields is None else fields
     element_id = element.get("id")
@@ -1493,6 +1513,8 @@ def _card_text(card, element: dict, fields: dict | None = None) -> str:
             value = (data or {}).get(bind[6:])
         elif bind.startswith("fixed:"):
             value = bind[6:]
+        elif bind.startswith("cue."):
+            value = _cue_value(cue, bind[4:]) or None
         else:
             value = element.get("text")
     if value is None:
@@ -1574,7 +1596,7 @@ def _apply_card_fade(session: _Session, clip_id: int, layer_ids: list,
 
 def _build_static_card(session: _Session, card, template: dict, track: str,
                        start: int, duration: int, fields: dict | None = None,
-                       fade: bool = True) -> list:
+                       fade: bool = True, cue=None) -> list:
     spec = tplmod.clip_by_role(template, "card") or \
         ((tplmod.clips(template) or [{}])[0])
     elements = tplmod.clip_elements(template, spec, only_enabled=True)
@@ -1585,7 +1607,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
     base = None
     base_text = ""
     for element in texts:
-        value = _card_text(card, element, fields)
+        value = _card_text(card, element, fields, cue)
         if value:
             base, base_text = element, value
             break
@@ -1607,7 +1629,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
                                  shape=element.get("shape", "rect"),
                                  set=tplmod.shape_params(element))
         else:
-            text = _card_text(card, element, fields)
+            text = _card_text(card, element, fields, cue)
             if not text:
                 continue
             layer = session.call("title.layer_add", clip=clip_id, kind="text",
@@ -1628,7 +1650,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
 
 
 def _build_pages_card(session: _Session, card, template: dict, track: str,
-                      start: int, duration: int) -> list:
+                      start: int, duration: int, cue=None) -> list:
     """翻页公告：一条卡拆成 N 条相邻剪辑，页间用宿主转场。"""
     pages = (card.fields or {}).get("pages")
     if not isinstance(pages, list) or not pages:
@@ -1663,7 +1685,7 @@ def _build_pages_card(session: _Session, card, template: dict, track: str,
         at = int(start) + index * step
         length = step if index < count - 1 else max(1, int(duration) - step * (count - 1))
         built = _build_static_card(session, card, template, track, at, length,
-                                   fields=fields, fade=False)
+                                   fields=fields, fade=False, cue=cue)
         if not built:
             session.report.notes.append(
                 "图文卡 %d：第 %d 页没有可显示文本，跳过" % (card.id, index + 1))
@@ -1687,7 +1709,7 @@ def _build_pages_card(session: _Session, card, template: dict, track: str,
 
 
 def _build_scroll_card(session: _Session, card, template: dict, track: str,
-                       start: int, duration: int) -> list:
+                       start: int, duration: int, cue=None) -> list:
     spec = tplmod.clip_by_role(template, "card") or \
         ((tplmod.clips(template) or [{}])[0])
     elements = tplmod.clip_elements(template, spec, only_enabled=True)
@@ -1695,12 +1717,12 @@ def _build_scroll_card(session: _Session, card, template: dict, track: str,
     if element is None:
         session.report.notes.append("图文卡 %d：滚动模板里没有文本元素" % card.id)
         return []
-    text = _card_text(card, element)
+    text = _card_text(card, element, cue=cue)
     if not text:
         session.report.notes.append("图文卡 %d：滚动文本为空，跳过" % card.id)
         return []
     text = _wrap_card_text(text, (template.get("card") or {}).get("wrap"))
-    result = session.call("title.add", preset=session.doc.preset, track=track,
+    result = session.call("title.add", preset="title_scroll", track=track,
                           at=int(start), duration=int(duration), text=text,
                           set=tplmod.text_params(element))
     clip_id = added_clip_id(result)
@@ -1769,8 +1791,11 @@ def publish_cards(session: _Session) -> None:
                 session.delete_clip(int(clip_id))
         published = []
         for card, template, mode, track, start, duration in plans:
+            cue = None
+            if 0 <= int(card.cue) < len(document.cues):
+                cue = document.cues[int(card.cue)]
             sig = docmod.style_hash([template, card.fields, card.kind, card.transition,
-                                     start, duration, track])
+                                     card.cue, start, duration, track])
             if card.sig == sig and session.clips_exist(card.clip_ids, [track]):
                 published.extend(card.clip_ids)
                 session.report.skipped += 1
@@ -1780,11 +1805,14 @@ def publish_cards(session: _Session) -> None:
             card.clip_ids = []
             try:
                 if mode == "scroll":
-                    built = _build_scroll_card(session, card, template, track, start, duration)
+                    built = _build_scroll_card(session, card, template, track, start, duration,
+                                               cue=cue)
                 elif mode == "pages":
-                    built = _build_pages_card(session, card, template, track, start, duration)
+                    built = _build_pages_card(session, card, template, track, start, duration,
+                                              cue=cue)
                 else:
-                    built = _build_static_card(session, card, template, track, start, duration)
+                    built = _build_static_card(session, card, template, track, start, duration,
+                                               cue=cue)
             except KinoError as error:
                 built = []
                 session.report.errors.append("图文卡 %d：%s" % (card.id, error.message))

@@ -217,3 +217,26 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 - 测试：`test_card_ui()` 覆盖模板可选、字段齐全/取值、画布预览跟随字段、翻页表
   读写、面板列卡、新闻条前缀；timing 572 项全过；插件 50、桥接 38 不变。
 - 未做（M4）：时间线拖拽、卡片模板另存、卡片绑定 cue、真机滚动/转场验证。
+
+## M4 图文卡绑定与模板另存（2026-12-04）
+
+- `doc.Card` 新增 `cue`（`document.cues` 的下标，`-1` = 不绑定），JSON 往返。
+- `publish._card_text()` 支持元素级 `bind: "cue.text" / "cue.speaker" /
+  "cue.speaker.name" / "cue.speaker.title"`：字段仍优先；没有绑定时回落到元素
+  自带文本。`_build_static_card/_build_scroll_card/_build_pages_card` 都接收绑定 cue。
+- `cardui.CardDialog` 新增“绑定台词”下拉（默认“不绑定”），预览按绑定 cue 解析
+  `cue.*`；`values()` 带 `cue`。`lower_third` 的姓名/职务、`news_bar` 的标题/记者
+  分别预置 `cue.speaker.name`、`cue.speaker.title`、`cue.text`、`cue.speaker.name`。
+- `CardDialog` 新增“存为模板…”：`doc.save_card_template()` 写入
+  `~/.local/share/titlefx/templates/cards/<id>.json`（`unique_card_template_id`
+  防重名），保存后下拉立即可选；模板里的 `text` 取当前字段值作为默认示例。
+- 滚动卡改用宿主的 `title_scroll` 预设（`title.add preset="title_scroll"`），
+  Inspector 能识别为 Scroll，`scroll=true` 仍显式写入。
+- 宿主能力再比对（kinoklip `13a3361e`）：新增 `title_lower_third_*`、`title_scroll`、
+  `title_typewriter`、`title_text_box` 预设；标题支持下划线/删除线、Write On、
+  多图层；转场目录扩充（iris/motion/shape）。本实现不依赖新字段，只复用
+  `title_scroll` 预设，故不需要改 Kinoklip 源码。
+- 测试：`test_cards()` 增加 cue 绑定（姓名/职务）与 `title_scroll` 预设断言；
+  `test_card_ui()` 增加绑定下拉、预览解析、`cue` 取值、模板另存；timing **579** 项
+  全过；插件 50、桥接 38 不变。
+- 未做：卡片时间线拖拽、A/B 轨真翻页、真机滚动/转场验证。

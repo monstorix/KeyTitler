@@ -12,13 +12,13 @@ import copy
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
+                               QInputDialog, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import doc as docmod
 from . import template as tplmod
 from .canvas import CanvasEditor
-from .publish import _wrap_card_text
+from .publish import _cue_value, _wrap_card_text
 
 TRANSITIONS = ("wipe", "push", "cross_dissolve")
 
@@ -90,6 +90,12 @@ class CardDialog(QDialog):
             if index >= 0:
                 self.template_box.setCurrentIndex(index)
         self.template_box.currentIndexChanged.connect(self._on_template_changed)
+        self.save_template_button = QPushButton("存为模板…")
+        self.save_template_button.setToolTip("把当前模板另存到用户模板目录，之后可重复使用")
+        self.save_template_button.clicked.connect(self._save_template)
+        template_row = QHBoxLayout()
+        template_row.addWidget(self.template_box, 1)
+        template_row.addWidget(self.save_template_button)
 
         self.start_spin = QSpinBox()
         self.start_spin.setRange(0, 10_000_000)
@@ -105,6 +111,21 @@ class CardDialog(QDialog):
         self.track_edit = QLineEdit(card.track if card else "")
         self.track_edit.setPlaceholderText("auto 或 V4（不填=自动选最上面的空轨）")
 
+        self.cue_box = QComboBox()
+        self.cue_box.addItem("不绑定", -1)
+        for index, cue in enumerate(document.cues):
+            if not cue.text.strip():
+                continue
+            label = "%d  %s  %s" % (index + 1,
+                                    docmod.format_tc(cue.start, document.fps),
+                                    cue.text[:18])
+            self.cue_box.addItem(label, index)
+        if card and 0 <= int(card.cue) < len(document.cues):
+            at = self.cue_box.findData(int(card.cue))
+            if at >= 0:
+                self.cue_box.setCurrentIndex(at)
+        self.cue_box.currentIndexChanged.connect(self._update_preview)
+
         self.transition_box = QComboBox()
         for item in TRANSITIONS:
             self.transition_box.addItem(item, item)
@@ -113,10 +134,11 @@ class CardDialog(QDialog):
         self.frames_spin.setValue(int(((card.transition if card else {}) or {}).get("frames") or 12))
 
         form = QFormLayout()
-        form.addRow("模板", self.template_box)
+        form.addRow("模板", template_row)
         form.addRow("开始", self.start_spin)
         form.addRow("结束", self.end_spin)
         form.addRow("轨道", self.track_edit)
+        form.addRow("绑定台词", self.cue_box)
         form.addRow("转场", self.transition_box)
         form.addRow("转场时长", self.frames_spin)
 
@@ -177,6 +199,35 @@ class CardDialog(QDialog):
         self._rebuild_fields()
         self._update_transition_state()
         self._update_preview()
+
+    def _save_template(self) -> None:
+        template = self._template()
+        if not template:
+            QMessageBox.warning(self, "存为模板", "当前模板不存在，不能另存")
+            return
+        base = docmod.unique_card_template_id(
+            "card_%s" % str(self.template_box.currentData() or "copy").split("/")[-1])
+        name, ok = QInputDialog.getText(self, "存为模板", "模板 id（文件名）", text=base)
+        if not ok:
+            return
+        template_id = docmod.unique_card_template_id(name)
+        draft = copy.deepcopy(template)
+        values = self._preview_fields()
+        for element in _text_elements(draft):
+            text = _as_text(values.get(str(element.get("id")), ""))
+            if text:
+                element["text"] = text
+        try:
+            path = docmod.save_card_template(template_id, draft, name=template_id)
+        except OSError as error:
+            QMessageBox.warning(self, "存为模板", "写不了模板文件：%s" % error)
+            return
+        self.template_box.blockSignals(True)
+        self.template_box.addItem(template_id, template_id)
+        self.template_box.setCurrentIndex(self.template_box.count() - 1)
+        self.template_box.blockSignals(False)
+        self._template_id = template_id
+        QMessageBox.information(self, "存为模板", "已保存：\n%s" % path)
 
     def _update_transition_state(self) -> None:
         pages = _mode(self._template()) == "pages"
@@ -303,7 +354,30 @@ class CardDialog(QDialog):
             values["page_label"] = "1 / %d" % len(pages)
         elif self.pages_table is not None:
             values["page_label"] = "1 / 1"
+        cue = self._bound_cue()
+        if cue is not None:
+            for element in _text_elements(self._template()):
+                key = str(element.get("id"))
+                if values.get(key):
+                    continue
+                bind = str(element.get("bind") or "")
+                if bind.startswith("cue."):
+                    text = _cue_value(cue, bind[4:])
+                    if text:
+                        values[key] = text
         return values
+
+    def _bound_cue(self):
+        data = self.cue_box.currentData()
+        if data is None:
+            return None
+        try:
+            index = int(data)
+        except (TypeError, ValueError):
+            return None
+        if index < 0 or index >= len(self.document.cues):
+            return None
+        return self.document.cues[index]
 
     def _update_preview(self, *_args) -> None:
         template = self._template()
@@ -349,6 +423,7 @@ class CardDialog(QDialog):
             "fields": fields,
             "track": self.track_edit.text().strip(),
             "transition": transition,
+            "cue": int(self.cue_box.currentData() if self.cue_box.currentData() is not None else -1),
         }
 
     def accept(self) -> None:

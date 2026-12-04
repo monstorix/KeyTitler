@@ -10,8 +10,10 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -2989,6 +2991,10 @@ def test_cards():
     sets = [item.get("set") or [] for item in kino.named("title.layer_set")
             if int(item.get("clip") or 0) == scroll_id]
     check("滚动层打开 scroll", any("scroll=true" in items for items in sets), sets)
+    scroll_adds = [item for item in kino.named("title.add")
+                   if str(item.get("preset") or "") == "title_scroll"]
+    check("滚动卡用宿主的 title_scroll 预设", bool(scroll_adds),
+          [item.get("preset") for item in kino.named("title.add")])
 
     document.cards = []
     report = publish.publish(kino, document)
@@ -3007,6 +3013,20 @@ def test_cards():
     check("占用错误码是 track_busy",
           any("track_busy" in error or "已经有别的剪辑" in error
               for error in report.errors), report.errors)
+
+    document.cards = []
+    document.cues = [docmod.Cue(start=0, end=20, text="今日要闻", speaker="央视 李四")]
+    bound = docmod.Card(id=5, kind="static", start=800, end=860,
+                        template="lower_third", cue=0)
+    document.cards = [bound]
+    report = publish.publish(kino, document)
+    texts = [item.get("text") for item in kino.named("title.layer_add")
+             if int(item.get("clip") or 0) in bound.clip_ids]
+    base = [item.get("text") for item in kino.named("title.add")
+            if int(item.get("at") or 0) == 810]
+    check("绑定台词后主文本取姓名", report.cards == 1 and base == ["李四"],
+          (report.summary(), base))
+    check("绑定台词后副文本取职务", "央视" in texts, texts)
 
 
 def test_card_pages():
@@ -3084,7 +3104,7 @@ def test_card_ui():
         return
     application = QApplication.instance() or QApplication([])
     document = docmod.Document(fps=25)
-    document.cues = [docmod.Cue(start=0, end=20, text="第一句")]
+    document.cues = [docmod.Cue(start=0, end=20, text="第一句", speaker="央视 李四")]
     dialog = cardui.CardDialog(document, template_id="lower_third")
     check("卡片模板可选", dialog.template_box.currentData() == "lower_third",
           dialog.template_box.currentData())
@@ -3099,6 +3119,17 @@ def test_card_ui():
     preview = " ".join(str(element.get("text") or "")
                        for element in (dialog.canvas.draft or {}).get("elements") or [])
     check("画布预览跟随字段", "李四" in preview, preview)
+    check("卡片可绑定台词", dialog.cue_box.count() == 2
+          and dialog.cue_box.itemData(1) == 0, dialog.cue_box.count())
+    dialog.cue_box.setCurrentIndex(1)
+    dialog.field_widgets["name"].clear()
+    dialog.field_widgets["title"].clear()
+    dialog._update_preview()
+    bound_preview = " ".join(str(element.get("text") or "")
+                             for element in (dialog.canvas.draft or {}).get("elements") or [])
+    check("预览解析 cue 绑定", "李四" in bound_preview and "央视" in bound_preview,
+          bound_preview)
+    check("取值带 cue 下标", dialog.values()["cue"] == 0, dialog.values())
     dialog.close()
 
     card = docmod.Card(id=7, kind="pages", start=0, end=100, template="announcement",
@@ -3132,6 +3163,14 @@ def test_card_ui():
     layers = [item.get("text") for item in kino.named("title.layer_add")
               if int(item.get("clip") or 0) in news.clip_ids]
     check("新闻条署名前缀生效", "记者：王五" in layers, layers)
+
+    folder = tempfile.mkdtemp(prefix="titlefx-card-")
+    path = docmod.save_card_template("my_card", docmod.load_card_template("lower_third"),
+                                     name="我的卡", folder=folder)
+    with open(path, "r", encoding="utf-8") as handle:
+        saved = json.load(handle)
+    check("卡片模板可另存", saved.get("id") == "cards/my_card"
+          and saved.get("name") == "我的卡", saved.get("id"))
     panel.deleteLater()
     application.processEvents()
 

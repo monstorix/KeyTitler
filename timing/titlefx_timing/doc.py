@@ -167,6 +167,7 @@ class Card:
     fields: dict = field(default_factory=dict)
     track: str = ""             # 留空 = 自动分到图文轨
     transition: dict = field(default_factory=dict)  # pages：{"type": "wipe", "frames": 12}
+    cue: int = -1               # 绑定 document.cues 的下标（-1 = 不绑定）
     clip_ids: list = field(default_factory=list)   # 上次发布生成的剪辑（发布时先删）
     sig: str = ""               # 上次发布的结构指纹（一致就跳过重建）
 
@@ -178,6 +179,7 @@ class Card:
                 "start": self.start, "end": self.end,
                 "template": self.template, "fields": copy.deepcopy(self.fields),
                 "track": self.track, "transition": copy.deepcopy(self.transition),
+                "cue": self.cue,
                 "clip_ids": list(self.clip_ids), "sig": self.sig}
 
     @staticmethod
@@ -192,6 +194,7 @@ class Card:
         card.track = data.get("track") or ""
         raw = data.get("transition")
         card.transition = copy.deepcopy(raw) if isinstance(raw, dict) else ({"type": raw} if raw else {})
+        card.cue = int(data.get("cue") or -1)
         card.clip_ids = [int(value) for value in data.get("clip_ids") or []]
         card.sig = str(data.get("sig") or "")
         return card
@@ -494,6 +497,41 @@ def load_card_template(template_id: str) -> dict:
             except (OSError, ValueError):
                 continue
     return {}
+
+
+def card_template_dir() -> str:
+    """用户另存的卡片模板目录：`~/.local/share/titlefx/templates/cards`。"""
+    return os.path.join(TEMPLATE_DIRS[-1], "cards")
+
+
+def unique_card_template_id(base: str) -> str:
+    """把用户输入变成不冲突的模板 id（文件名）。"""
+    stem = "".join(char for char in str(base or "").strip()
+                   if char.isalnum() or char in "_-")
+    stem = stem or "card"
+    used = set(card_template_ids())
+    if stem not in used:
+        return stem
+    index = 2
+    while "%s_%d" % (stem, index) in used:
+        index += 1
+    return "%s_%d" % (stem, index)
+
+
+def save_card_template(template_id: str, template: dict, name: str = "",
+                       folder: str | None = None) -> str:
+    """把编辑中的卡片模板另存到用户目录；返回写入的路径。"""
+    target_dir = folder or card_template_dir()
+    os.makedirs(target_dir, exist_ok=True)
+    data = tplmod.normalize(copy.deepcopy(template or {}))
+    data["id"] = "cards/%s" % template_id
+    data["name"] = name or template_id
+    data["template"] = True
+    path = os.path.join(target_dir, "%s.json" % template_id)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return path
 
 
 def template_dir() -> str:
