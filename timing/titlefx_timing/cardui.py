@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 from . import doc as docmod
 from . import template as tplmod
 from .canvas import CanvasEditor
-from .publish import _cue_value, _wrap_card_text
+from .publish import _apply_card_positions, _cue_value, _wrap_card_text
 
 TRANSITIONS = ("wipe", "push", "cross_dissolve")
 
@@ -75,6 +75,7 @@ class CardDialog(QDialog):
         self._fields = copy.deepcopy((card.fields if card else {}) or {})
         self._template_id = (card.template if card and card.template else
                              template_id or "")
+        self._positions = copy.deepcopy((card.positions if card else {}) or {})
         self._result: dict | None = None
         self.setWindowTitle("编辑图文卡" if card else "新建图文卡")
         self.resize(1080, 680)
@@ -168,8 +169,8 @@ class CardDialog(QDialog):
 
         self.canvas = CanvasEditor()
         self.canvas.setMinimumWidth(460)
-        self.canvas.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.canvas.setFocusPolicy(Qt.NoFocus)
+        self.canvas.moveRequested.connect(self._canvas_moved)
+        self.canvas.resizeRequested.connect(self._canvas_resized)
         lines = [cue.text for cue in document.cues if cue.text.strip()][:1]
         self.canvas.set_lines(lines)
 
@@ -383,7 +384,7 @@ class CardDialog(QDialog):
         template = self._template()
         if not template:
             return
-        draft = copy.deepcopy(template)
+        draft = _apply_card_positions(copy.deepcopy(template), self._positions)
         values = self._preview_fields()
         for element in draft.get("elements") or []:
             if element.get("kind") != "text":
@@ -392,7 +393,7 @@ class CardDialog(QDialog):
             text = _as_text(value)
             prefix = str(element.get("prefix") or "")
             element["text"] = prefix + text
-        self.canvas.set_template(draft, _clip_id(draft))
+        self.canvas.set_template(draft, _clip_id(draft), self.canvas.selected_id)
         template_text = ""
         if "credits" in values:
             template_text = _as_text(values["credits"])
@@ -402,6 +403,21 @@ class CardDialog(QDialog):
             self.hint_label.setText(_scroll_hint(template, template_text, self.document.fps))
         else:
             self.hint_label.setText("")
+
+    def _canvas_moved(self, element_id: str, x: float, y: float) -> None:
+        position = dict(self._positions.get(str(element_id)) or {})
+        position["x"] = float(x)
+        position["y"] = float(y)
+        self._positions[str(element_id)] = position
+        self._update_preview()
+
+    def _canvas_resized(self, element_id: str, w: int, h: int,
+                        x: float, y: float) -> None:
+        position = dict(self._positions.get(str(element_id)) or {})
+        position.update({"w": float(w), "h": float(h),
+                         "x": float(x), "y": float(y)})
+        self._positions[str(element_id)] = position
+        self._update_preview()
 
     # ------------------------------------------------------------------ 结果
     def values(self) -> dict:
@@ -424,6 +440,7 @@ class CardDialog(QDialog):
             "track": self.track_edit.text().strip(),
             "transition": transition,
             "cue": int(self.cue_box.currentData() if self.cue_box.currentData() is not None else -1),
+            "positions": copy.deepcopy(self._positions),
         }
 
     def accept(self) -> None:

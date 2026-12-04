@@ -240,3 +240,15 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   `test_card_ui()` 增加绑定下拉、预览解析、`cue` 取值、模板另存；timing **579** 项
   全过；插件 50、桥接 38 不变。
 - 未做：卡片时间线拖拽、A/B 轨真翻页、真机滚动/转场验证。
+
+## M4.1 卡片位置覆盖（2026-12-04）
+
+- 之前卡片对话框的画布是只读的，而且直接把未解析的模板交给 `CanvasEditor`：
+  元素只有 `to/dx/dy`、没有 `x/y`，预览不按模板位置显示，也无法拖动。
+- `CardDialog` 改为把模板解析后再预览，画布恢复鼠标/键盘交互；拖动与缩放通过
+  `moveRequested`/`resizeRequested` 写进卡片自己的 `Card.positions`
+  （元素 id → `{x, y, w, h}`），不修改共享模板文件。
+- `publish._apply_card_positions()` 把覆盖写进模板副本：`to="frame"`，
+  `dx=x-0.5`、`dy=y-0.5`，形状再覆盖 `w/h`；位置也计入发布签名。
+- 测试：预览坐标已解析、拖动改变 `positions` 与预览、发布后 `textPosX` 跟随；
+  timing **583** 项全过。

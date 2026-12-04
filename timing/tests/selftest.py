@@ -3028,6 +3028,18 @@ def test_cards():
           (report.summary(), base))
     check("绑定台词后副文本取职务", "央视" in texts, texts)
 
+    document.cards = []
+    positioned = docmod.Card(id=6, kind="static", start=900, end=960,
+                             template="lower_third",
+                             fields={"name": "张三"},
+                             positions={"name": {"x": 0.8, "y": 0.2}})
+    document.cards = [positioned]
+    report = publish.publish(kino, document)
+    add = [item for item in kino.named("title.add")
+           if int(item.get("at") or 0) == 910]
+    sets = (add[0].get("set") if add else []) or []
+    check("卡片位置覆盖生效", report.cards == 1 and "textPosX=0.8" in sets, sets)
+
 
 def test_card_pages():
     print("图文卡翻页")
@@ -3119,6 +3131,14 @@ def test_card_ui():
     preview = " ".join(str(element.get("text") or "")
                        for element in (dialog.canvas.draft or {}).get("elements") or [])
     check("画布预览跟随字段", "李四" in preview, preview)
+    resolved = {element["id"]: element for element in dialog.canvas.elements()}
+    check("预览模板已解析坐标", "x" in resolved.get("name", {})
+          and resolved["name"]["x"] < 0.5, resolved.get("name"))
+    dialog._canvas_moved("name", 0.8, 0.2)
+    check("预览可拖动改位置", dialog.values()["positions"].get("name", {}).get("x") == 0.8,
+          dialog.values()["positions"])
+    moved = {element["id"]: element for element in dialog.canvas.elements()}
+    check("拖动后预览坐标更新", abs(float(moved["name"]["x"]) - 0.8) < 1e-6, moved["name"])
     check("卡片可绑定台词", dialog.cue_box.count() == 2
           and dialog.cue_box.itemData(1) == 0, dialog.cue_box.count())
     dialog.cue_box.setCurrentIndex(1)

@@ -1552,6 +1552,27 @@ def _wrap_card_text(text: str, width) -> str:
     return "\n".join(lines)
 
 
+def _apply_card_positions(template: dict, positions: dict | None) -> dict:
+    """把卡片自己的位置覆盖写进模板（绝对坐标，不修改共享模板文件）。"""
+    data = positions if isinstance(positions, dict) else {}
+    if not data:
+        return template
+    for element in template.get("elements") or []:
+        override = data.get(str(element.get("id")))
+        if not isinstance(override, dict):
+            continue
+        if "x" in override or "y" in override:
+            element["to"] = "frame"
+            if "x" in override:
+                element["dx"] = float(override["x"]) - 0.5
+            if "y" in override:
+                element["dy"] = float(override["y"]) - 0.5
+        for key in ("w", "h"):
+            if key in override:
+                element[key] = float(override[key])
+    return template
+
+
 def _order_layers(session: _Session, clip_id: int, desired: list) -> None:
     """把图层排成模板里的顺序（底 → 顶）；`title.add` 的基础层先占 0。"""
     current = [int(item.get("layer") or 0) for item in
@@ -1794,8 +1815,9 @@ def publish_cards(session: _Session) -> None:
             cue = None
             if 0 <= int(card.cue) < len(document.cues):
                 cue = document.cues[int(card.cue)]
+            template = _apply_card_positions(template, card.positions)
             sig = docmod.style_hash([template, card.fields, card.kind, card.transition,
-                                     card.cue, start, duration, track])
+                                     card.cue, card.positions, start, duration, track])
             if card.sig == sig and session.clips_exist(card.clip_ids, [track]):
                 published.extend(card.clip_ids)
                 session.report.skipped += 1

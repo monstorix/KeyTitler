@@ -168,6 +168,7 @@ class Card:
     track: str = ""             # 留空 = 自动分到图文轨
     transition: dict = field(default_factory=dict)  # pages：{"type": "wipe", "frames": 12}
     cue: int = -1               # 绑定 document.cues 的下标（-1 = 不绑定）
+    positions: dict = field(default_factory=dict)   # 元素 id → {x, y, w, h} 覆盖
     clip_ids: list = field(default_factory=list)   # 上次发布生成的剪辑（发布时先删）
     sig: str = ""               # 上次发布的结构指纹（一致就跳过重建）
 
@@ -180,6 +181,7 @@ class Card:
                 "template": self.template, "fields": copy.deepcopy(self.fields),
                 "track": self.track, "transition": copy.deepcopy(self.transition),
                 "cue": self.cue,
+                "positions": copy.deepcopy(self.positions),
                 "clip_ids": list(self.clip_ids), "sig": self.sig}
 
     @staticmethod
@@ -195,6 +197,7 @@ class Card:
         raw = data.get("transition")
         card.transition = copy.deepcopy(raw) if isinstance(raw, dict) else ({"type": raw} if raw else {})
         card.cue = int(data.get("cue") or -1)
+        card.positions = copy.deepcopy(data.get("positions") or {})
         card.clip_ids = [int(value) for value in data.get("clip_ids") or []]
         card.sig = str(data.get("sig") or "")
         return card
