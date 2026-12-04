@@ -243,6 +243,8 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
   编辑对话框、四套模板）、M4（卡片绑定 cue、模板另存、`title_scroll` 预设、卡片级
   位置覆盖）已完成；剩时间线拖拽、A/B 真翻页。模板融合与工作流研判见
   `docs/workflow-migration-review.md`（见 `docs/timed-cards-design.md`）。
+- 已拍板：模板统一为 v2 + `usage`，做统一对象列表；时间线已有标题的读取/接管、
+  C2 轻对账的可行性与边界见 `docs/timeline-sync-review.md`。
 
 ## 15. 接手第一步
 
