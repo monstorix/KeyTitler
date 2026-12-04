@@ -1,0 +1,479 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""定时图文卡：列表页签与编辑对话框（M3）。
+
+卡片是时间线上独立于台词表的对象：一张卡一条（或一组）Title 剪辑。
+本模块只负责编辑 `doc.Card`，发布仍由 `publish.publish_cards` 完成。
+"""
+
+from __future__ import annotations
+
+import copy
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
+
+from . import doc as docmod
+from . import template as tplmod
+from .canvas import CanvasEditor
+from .publish import _wrap_card_text
+
+TRANSITIONS = ("wipe", "push", "cross_dissolve")
+
+
+def _clip_id(template: dict) -> str:
+    for clip in template.get("clips") or []:
+        if clip.get("id"):
+            return str(clip["id"])
+    return ""
+
+
+def _clip(template: dict) -> dict:
+    for clip in template.get("clips") or []:
+        if clip.get("id") == _clip_id(template):
+            return clip
+    return {}
+
+
+def _text_elements(template: dict) -> list:
+    return [element for element in tplmod.clip_elements(template, _clip(template))
+            if element.get("kind") == "text" and element.get("enabled", True)]
+
+
+def _mode(template: dict) -> str:
+    return str((template.get("card") or {}).get("mode") or "static")
+
+
+def _as_text(value) -> str:
+    if isinstance(value, (list, tuple)):
+        return "\n".join(str(item) for item in value)
+    return str(value or "")
+
+
+def _scroll_hint(template: dict, text: str, fps: float) -> str:
+    width = int((template.get("card") or {}).get("wrap") or 0)
+    lines = 0
+    for part in str(text or "").splitlines():
+        wrapped = _wrap_card_text(part, width) if width > 0 else part
+        lines += max(1, len(wrapped.splitlines()))
+    if not lines:
+        return "滚动速度：先填一段文字，这里会给出建议时长"
+    seconds = 3.0 + 2.0 * lines
+    frames = int(round(max(1.0, fps) * seconds))
+    return "滚动速度：约 %d 行，建议至少 %d 帧（%.1f 秒）" % (lines, frames, seconds)
+
+
+class CardDialog(QDialog):
+    """一张图文卡的编辑框：模板、时间、字段、轨道、翻页转场、预览。"""
+
+    def __init__(self, document, card=None, template_id: str = "", parent=None):
+        super().__init__(parent)
+        self.document = document
+        self.card = card
+        self._fields = copy.deepcopy((card.fields if card else {}) or {})
+        self._template_id = (card.template if card and card.template else
+                             template_id or "")
+        self._result: dict | None = None
+        self.setWindowTitle("编辑图文卡" if card else "新建图文卡")
+        self.resize(1080, 680)
+
+        self.template_box = QComboBox()
+        ids = docmod.card_template_ids()
+        if self._template_id and self._template_id not in ids:
+            ids.insert(0, self._template_id)
+        for item in ids:
+            self.template_box.addItem(item, item)
+        if self._template_id:
+            index = self.template_box.findData(self._template_id)
+            if index >= 0:
+                self.template_box.setCurrentIndex(index)
+        self.template_box.currentIndexChanged.connect(self._on_template_changed)
+
+        self.start_spin = QSpinBox()
+        self.start_spin.setRange(0, 10_000_000)
+        self.start_spin.setSuffix(" 帧")
+        self.end_spin = QSpinBox()
+        self.end_spin.setRange(0, 10_000_000)
+        self.end_spin.setSuffix(" 帧")
+        start = card.start if card else 0
+        end = card.end if card else start + max(1, int(round(document.fps * 3)))
+        self.start_spin.setValue(int(start))
+        self.end_spin.setValue(int(end))
+
+        self.track_edit = QLineEdit(card.track if card else "")
+        self.track_edit.setPlaceholderText("auto 或 V4（不填=自动选最上面的空轨）")
+
+        self.transition_box = QComboBox()
+        for item in TRANSITIONS:
+            self.transition_box.addItem(item, item)
+        self.frames_spin = QSpinBox()
+        self.frames_spin.setRange(1, 60)
+        self.frames_spin.setValue(int(((card.transition if card else {}) or {}).get("frames") or 12))
+
+        form = QFormLayout()
+        form.addRow("模板", self.template_box)
+        form.addRow("开始", self.start_spin)
+        form.addRow("结束", self.end_spin)
+        form.addRow("轨道", self.track_edit)
+        form.addRow("转场", self.transition_box)
+        form.addRow("转场时长", self.frames_spin)
+
+        self.mode_label = QLabel("")
+        self.mode_label.setWordWrap(True)
+        self.fields_box = QGroupBox("卡片字段")
+        self.fields_host = QWidget(self.fields_box)
+        self.fields_layout = QFormLayout(self.fields_host)
+        self.fields_layout.setContentsMargins(0, 0, 0, 0)
+        fields_outer = QVBoxLayout(self.fields_box)
+        fields_outer.addWidget(self.mode_label)
+        fields_outer.addWidget(self.fields_host)
+
+        self.hint_label = QLabel("")
+        self.hint_label.setWordWrap(True)
+        self.hint_label.setStyleSheet("color:#8a94a6;")
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        left = QVBoxLayout()
+        left.addLayout(form)
+        left.addWidget(self.fields_box, 1)
+        left.addWidget(self.hint_label)
+        left.addWidget(buttons)
+
+        self.canvas = CanvasEditor()
+        self.canvas.setMinimumWidth(460)
+        self.canvas.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.canvas.setFocusPolicy(Qt.NoFocus)
+        lines = [cue.text for cue in document.cues if cue.text.strip()][:1]
+        self.canvas.set_lines(lines)
+
+        right = QVBoxLayout()
+        right.addWidget(QLabel("预览（只读）"))
+        right.addWidget(self.canvas, 1)
+
+        row = QHBoxLayout(self)
+        row.addLayout(left, 1)
+        row.addLayout(right, 1)
+
+        self.start_spin.valueChanged.connect(self._update_preview)
+        self.end_spin.valueChanged.connect(self._update_preview)
+        self._rebuild_fields()
+        self._update_transition_state()
+
+    # ------------------------------------------------------------------ 模板
+    def _template(self) -> dict:
+        template = docmod.load_card_template(self.template_box.currentData() or "")
+        if not template:
+            template = docmod.load_card_template(self._template_id)
+        return template
+
+    def _on_template_changed(self) -> None:
+        self._fields = self._collect_fields(quiet=True)
+        self._template_id = self.template_box.currentData() or ""
+        self._rebuild_fields()
+        self._update_transition_state()
+        self._update_preview()
+
+    def _update_transition_state(self) -> None:
+        pages = _mode(self._template()) == "pages"
+        self.transition_box.setEnabled(pages)
+        self.frames_spin.setEnabled(pages)
+
+    # ------------------------------------------------------------------ 字段
+    def _clear_fields(self) -> None:
+        while self.fields_layout.count():
+            item = self.fields_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _rebuild_fields(self) -> None:
+        self._clear_fields()
+        template = self._template()
+        mode = _mode(template)
+        elements = _text_elements(template)
+        self.field_widgets: dict = {}
+        self.pages_table: QTableWidget | None = None
+        if not template:
+            self.mode_label.setText("模板不存在，请检查 templates/cards 下的文件。")
+            return
+        if mode == "pages":
+            columns = [element for element in elements if element.get("id") != "page_label"]
+            self.mode_label.setText("翻页卡：每行一页；页码由发布器自动生成。")
+            self.pages_table = QTableWidget(0, len(columns))
+            self.pages_table.setHorizontalHeaderLabels(
+                [str(element.get("name") or element.get("id")) for element in columns])
+            self.pages_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            pages = self._fields.get("pages") if isinstance(self._fields.get("pages"), list) else []
+            pages = pages or [{}]
+            self.pages_table.setRowCount(len(pages))
+            for row, page in enumerate(pages):
+                for column, element in enumerate(columns):
+                    value = _as_text(page.get(element.get("id")))
+                    self.pages_table.setItem(row, column, QTableWidgetItem(value))
+            self.pages_table.itemChanged.connect(self._update_preview)
+            self.fields_layout.addRow(self.pages_table)
+            add = QPushButton("加一页")
+            remove = QPushButton("删一页")
+            add.clicked.connect(lambda: self.pages_table.insertRow(self.pages_table.rowCount()))
+            remove.clicked.connect(self._remove_page)
+            bar = QHBoxLayout()
+            bar.addWidget(add)
+            bar.addWidget(remove)
+            bar.addStretch(1)
+            holder = QWidget()
+            holder.setLayout(bar)
+            self.fields_layout.addRow(holder)
+            return
+        self.mode_label.setText("单条卡：每个字段一层文字；留空则不显示该层。")
+        for element in elements:
+            key = str(element.get("id") or "")
+            if not key:
+                continue
+            value = self._fields.get(key)
+            label = str(element.get("name") or key)
+            if key == "credits" or isinstance(value, list):
+                widget = QPlainTextEdit()
+                widget.setPlainText(_as_text(value))
+                widget.setMinimumHeight(150)
+                widget.textChanged.connect(self._update_preview)
+            else:
+                widget = QLineEdit(_as_text(value))
+                widget.textChanged.connect(self._update_preview)
+            self.field_widgets[key] = widget
+            self.fields_layout.addRow(label, widget)
+        if not self.field_widgets:
+            self.fields_layout.addRow(QLabel("这个模板没有可填的文字层。"))
+
+    def _remove_page(self) -> None:
+        if self.pages_table is None:
+            return
+        row = self.pages_table.currentRow()
+        if row < 0:
+            row = self.pages_table.rowCount() - 1
+        if self.pages_table.rowCount() <= 1:
+            return
+        self.pages_table.removeRow(row)
+
+    # ------------------------------------------------------------------ 预览
+    def _collect_fields(self, quiet: bool = False) -> dict:
+        values: dict = {}
+        try:
+            if self.pages_table is not None:
+                columns = [element for element in _text_elements(self._template())
+                           if element.get("id") != "page_label"]
+                pages = []
+                for row in range(self.pages_table.rowCount()):
+                    page = {}
+                    for column, element in enumerate(columns):
+                        item = self.pages_table.item(row, column)
+                        text = item.text().strip() if item else ""
+                        if text:
+                            page[str(element.get("id"))] = text
+                    if page:
+                        pages.append(page)
+                if pages:
+                    values["pages"] = pages
+                elif not quiet:
+                    raise ValueError("翻页卡至少要有 一页内容")
+            else:
+                for key, widget in self.field_widgets.items():
+                    if isinstance(widget, QPlainTextEdit):
+                        lines = [line.strip() for line in widget.toPlainText().splitlines()
+                                 if line.strip()]
+                        if lines:
+                            values[key] = lines
+                    else:
+                        text = widget.text().strip()
+                        if text:
+                            values[key] = text
+        except (RuntimeError, AttributeError):
+            return {}
+        return values
+
+    def _preview_fields(self) -> dict:
+        values = self._collect_fields(quiet=True)
+        pages = values.pop("pages", None)
+        if pages:
+            values.update(pages[0])
+            values["page_label"] = "1 / %d" % len(pages)
+        elif self.pages_table is not None:
+            values["page_label"] = "1 / 1"
+        return values
+
+    def _update_preview(self, *_args) -> None:
+        template = self._template()
+        if not template:
+            return
+        draft = copy.deepcopy(template)
+        values = self._preview_fields()
+        for element in draft.get("elements") or []:
+            if element.get("kind") != "text":
+                continue
+            value = values.get(str(element.get("id")), "")
+            text = _as_text(value)
+            prefix = str(element.get("prefix") or "")
+            element["text"] = prefix + text
+        self.canvas.set_template(draft, _clip_id(draft))
+        template_text = ""
+        if "credits" in values:
+            template_text = _as_text(values["credits"])
+        elif values:
+            template_text = _as_text(list(values.values())[0])
+        if _mode(template) == "scroll":
+            self.hint_label.setText(_scroll_hint(template, template_text, self.document.fps))
+        else:
+            self.hint_label.setText("")
+
+    # ------------------------------------------------------------------ 结果
+    def values(self) -> dict:
+        template = self._template()
+        if not template:
+            raise ValueError("模板不存在")
+        if self.end_spin.value() <= self.start_spin.value():
+            raise ValueError("结束帧必须大于开始帧")
+        fields = self._collect_fields()
+        transition = {}
+        if _mode(template) == "pages":
+            transition = {"type": self.transition_box.currentData() or "wipe",
+                          "frames": int(self.frames_spin.value())}
+        return {
+            "kind": _mode(template),
+            "start": int(self.start_spin.value()),
+            "end": int(self.end_spin.value()),
+            "template": self.template_box.currentData() or "",
+            "fields": fields,
+            "track": self.track_edit.text().strip(),
+            "transition": transition,
+        }
+
+    def accept(self) -> None:
+        try:
+            self._result = self.values()
+        except ValueError as error:
+            QMessageBox.warning(self, "还不能确定", "%s" % error)
+            return
+        super().accept()
+
+    def result_values(self) -> dict:
+        return self._result or {}
+
+
+class CardPanel(QWidget):
+    """台词表之外的“图文卡”页签。"""
+
+    def __init__(self, parent=None, on_changed=None):
+        super().__init__(parent)
+        self.document = None
+        self._on_changed = on_changed
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["开始", "结束", "模板", "模式", "内容"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        for column in range(4):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.table.itemDoubleClicked.connect(lambda _item: self.edit_card())
+
+        add = QPushButton("新建卡")
+        edit = QPushButton("编辑")
+        remove = QPushButton("删除")
+        add.clicked.connect(self.add_card)
+        edit.clicked.connect(self.edit_card)
+        remove.clicked.connect(self.remove_card)
+        bar = QHBoxLayout()
+        bar.addWidget(add)
+        bar.addWidget(edit)
+        bar.addWidget(remove)
+        bar.addStretch(1)
+        hint = QLabel("图文卡按「开始/结束」独立发布，不占用台词；翻页卡支持页间转场。")
+        hint.setStyleSheet("color:#8a94a6;")
+        hint.setWordWrap(True)
+        layout = QVBoxLayout(self)
+        layout.addLayout(bar)
+        layout.addWidget(hint)
+        layout.addWidget(self.table, 1)
+
+    def set_document(self, document) -> None:
+        self.document = document
+        self.refresh()
+
+    def refresh(self) -> None:
+        cards = self.document.timed_cards() if self.document is not None else []
+        self.table.setRowCount(len(cards))
+        for row, card in enumerate(cards):
+            template = docmod.load_card_template(card.template)
+            mode = str((template.get("card") or {}).get("mode") or card.kind or "")
+            pages = card.fields.get("pages") if isinstance(card.fields.get("pages"), list) else []
+            if pages:
+                summary = "%d 页" % len(pages)
+            else:
+                summary = next((_as_text(value) for value in (card.fields or {}).values()
+                                if _as_text(value).strip()), "")
+            values = [docmod.format_tc(card.start, self.document.fps),
+                      docmod.format_tc(card.end, self.document.fps),
+                      card.template or "—", mode, summary[:40]]
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if column == 0:
+                    item.setData(Qt.UserRole, card.id)
+                self.table.setItem(row, column, item)
+
+    def _selected_card(self):
+        row = self.table.currentRow()
+        if row < 0 or self.document is None:
+            return None
+        item = self.table.item(row, 0)
+        card_id = item.data(Qt.UserRole) if item else None
+        return self.document.card_by_id(card_id) if card_id is not None else None
+
+    def add_card(self) -> None:
+        if self.document is None:
+            return
+        template = "lower_third" if "lower_third" in docmod.card_template_ids() else (
+            docmod.card_template_ids()[0] if docmod.card_template_ids() else "")
+        if not template:
+            QMessageBox.warning(self, "没有模板", "templates/cards 下没有可用的卡片模板。")
+            return
+        dialog = CardDialog(self.document, template_id=template, parent=self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        values = dialog.result_values()
+        card = docmod.Card(id=self.document.next_card_id(), **values)
+        self.document.cards.append(card)
+        self.document.cards.sort(key=lambda item: (item.start, item.end, item.id))
+        self._changed()
+
+    def edit_card(self) -> None:
+        card = self._selected_card()
+        if card is None:
+            return
+        dialog = CardDialog(self.document, card=card, parent=self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        values = dialog.result_values()
+        for key, value in values.items():
+            setattr(card, key, value)
+        card.sig = ""
+        self._changed()
+
+    def remove_card(self) -> None:
+        card = self._selected_card()
+        if card is None or self.document is None:
+            return
+        answer = QMessageBox.question(self, "删除图文卡", "删除这张卡？下次发布会清掉它的旧剪辑。",
+                                      QMessageBox.Yes | QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        self.document.cards = [item for item in self.document.cards if item.id != card.id]
+        self._changed()
+
+    def _changed(self) -> None:
+        self.refresh()
+        if callable(self._on_changed):
+            self._on_changed()

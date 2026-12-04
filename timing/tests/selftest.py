@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from titlefx_timing import doc as docmod
-from titlefx_timing import build_label, checkup, manuscript, publish, segmentation, template, timeline
+from titlefx_timing import build_label, cardui, checkup, manuscript, publish, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
 
 try:
@@ -3075,6 +3075,67 @@ def test_card_pages():
     check("转场失败有提示", any("转场" in note for note in report.notes), report.notes)
 
 
+def test_card_ui():
+    print("图文卡界面")
+    try:
+        from PySide6.QtWidgets import QApplication, QTableWidgetItem
+    except Exception as error:
+        check("Qt 可用", False, error)
+        return
+    application = QApplication.instance() or QApplication([])
+    document = docmod.Document(fps=25)
+    document.cues = [docmod.Cue(start=0, end=20, text="第一句")]
+    dialog = cardui.CardDialog(document, template_id="lower_third")
+    check("卡片模板可选", dialog.template_box.currentData() == "lower_third",
+          dialog.template_box.currentData())
+    check("静态卡字段齐全", {"name", "title"} <= set(dialog.field_widgets), dialog.field_widgets)
+    dialog.field_widgets["name"].setText("李四")
+    dialog.field_widgets["title"].setText("记者")
+    dialog.start_spin.setValue(10)
+    dialog.end_spin.setValue(80)
+    values = dialog.values()
+    check("静态卡取值", values["fields"].get("name") == "李四"
+          and values["start"] == 10 and values["end"] == 80, values)
+    preview = " ".join(str(element.get("text") or "")
+                       for element in (dialog.canvas.draft or {}).get("elements") or [])
+    check("画布预览跟随字段", "李四" in preview, preview)
+    dialog.close()
+
+    card = docmod.Card(id=7, kind="pages", start=0, end=100, template="announcement",
+                       fields={"pages": [{"title": "A"}, {"title": "B"}]})
+    pages = cardui.CardDialog(document, card=card)
+    check("翻页表读出现有页", pages.pages_table.rowCount() == 2,
+          pages.pages_table.rowCount())
+    pages.pages_table.insertRow(2)
+    pages.pages_table.setItem(2, 0, QTableWidgetItem("C"))
+    pv = pages.values()
+    check("翻页表写回三页", len(pv["fields"].get("pages") or []) == 3, pv["fields"])
+    check("翻页卡带转场", pv["transition"].get("type") == "wipe", pv["transition"])
+    pages.close()
+
+    panel = cardui.CardPanel()
+    panel.set_document(document)
+    document.cards = [card]
+    panel.refresh()
+    check("图表面板列出卡片", panel.table.rowCount() == 1, panel.table.rowCount())
+    check("新闻条模板带记者前缀",
+          str(next((element.get("prefix") for element in
+                    docmod.load_card_template("news_bar").get("elements") or []
+                    if element.get("id") == "reporter"), "")) == "记者：")
+    kino = FakeKino(tracks=("V1", "V2"))
+    news_doc = make_doc("block", 1)
+    news_doc.anchor = 0
+    news = docmod.Card(id=8, kind="static", start=0, end=60, template="news_bar",
+                       fields={"title": "今日要闻", "reporter": "王五"})
+    news_doc.cards = [news]
+    publish.publish(kino, news_doc)
+    layers = [item.get("text") for item in kino.named("title.layer_add")
+              if int(item.get("clip") or 0) in news.clip_ids]
+    check("新闻条署名前缀生效", "记者：王五" in layers, layers)
+    panel.deleteLater()
+    application.processEvents()
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -3120,6 +3181,7 @@ def main():
     test_publish_options()
     test_cards()
     test_card_pages()
+    test_card_ui()
     test_lanes()
     test_occupancy()
     test_timeline_read()

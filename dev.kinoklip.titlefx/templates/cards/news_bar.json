@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "name": "新闻标题条",
+  "template": true,
+  "card": {"mode": "static", "wrap": 0},
+  "animation": "slide_x",
+  "layout": {"x": 0.5, "y": 0.5},
+  "elements": [
+    {
+      "id": "bg",
+      "kind": "shape",
+      "role": "bg",
+      "name": "标题底板",
+      "to": "frame",
+      "x": 0.5,
+      "y": 0.19,
+      "w": 1720,
+      "h": 220,
+      "shape": "rounded",
+      "radius": 10,
+      "fill": "#10131a",
+      "fillOpacity": 84,
+      "enabled": true
+    },
+    {
+      "id": "title",
+      "kind": "text",
+      "role": "title",
+      "name": "新闻标题",
+      "to": "frame",
+      "x": 0.42,
+      "y": 0.21,
+      "size": 46,
+      "font": "Noto Sans CJK SC",
+      "bold": true,
+      "color": "#ffffff",
+      "align": "center",
+      "anchor": "center",
+      "text": "新闻标题"
+    },
+    {
+      "id": "reporter",
+      "kind": "text",
+      "role": "reporter",
+      "name": "记者署名",
+      "to": "frame",
+      "x": 0.78,
+      "y": 0.13,
+      "size": 22,
+      "font": "Noto Sans CJK SC",
+      "color": "#9fb3c8",
+      "align": "right",
+      "anchor": "right",
+      "prefix": "记者：",
+      "text": "张三"
+    }
+  ],
+  "clips": [
+    {
+      "id": "card",
+      "name": "新闻条",
+      "role": "card",
+      "elements": ["bg", "title", "reporter"],
+      "copies": "per_block",
+      "track": "auto"
+    }
+  ],
+  "effects": []
+}

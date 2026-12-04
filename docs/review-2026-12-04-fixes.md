@@ -200,3 +200,20 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   幂等跳过、改页数重建并删旧页、转场失败不阻断；`Card.transition` JSON 往返。
   timing 562 项全过；插件 50、桥接 38 不变。
 - 未做：滚动时长估算（等 M3 UI 一起做）、真机转场边缘/滚动缓存验证。
+
+## M3 图文卡界面（2026-12-04）
+
+- 新增 `timing/titlefx_timing/cardui.py`：
+  - `CardPanel`：主区的“图文卡”页签，列出 `开始 | 结束 | 模板 | 模式 | 内容`，
+    按钮“新建卡/编辑/删除”，双击编辑；编辑后清 `card.sig`，下次发布重建。
+  - `CardDialog`：模板下拉、开始/结束、轨道、转场类型/帧数（仅 pages 可编辑）；
+    静态/滚动卡的字段按模板文字元素 id 自动生成，`credits` 用多行文本（一行一条）；
+    pages 用表格一行一页、一列一个字段，支持加页/删页，页码由发布器注入；
+    右侧只读 `CanvasEditor` 预览（字段写进模板文本层），scroll 卡显示建议时长。
+- `ui.py` 主区由裸表格改为 `QTabWidget`（台词 / 图文卡），`_refresh_all` 同步刷新
+  卡片列表；卡片编辑把文档标脏并更新窗口标题。
+- 新增 `dev.kinoklip.titlefx/templates/cards/news_bar.json`：标题 + 记者署名，
+  `reporter` 带 `prefix: "记者："`，署名为空时该层不建。
+- 测试：`test_card_ui()` 覆盖模板可选、字段齐全/取值、画布预览跟随字段、翻页表
+  读写、面板列卡、新闻条前缀；timing 572 项全过；插件 50、桥接 38 不变。
+- 未做（M4）：时间线拖拽、卡片模板另存、卡片绑定 cue、真机滚动/转场验证。

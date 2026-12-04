@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
+                               QSizePolicy, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
@@ -30,6 +30,7 @@ from . import template as tplmod
 from .audio import Player
 from .kino import Kino, KinoError
 from .preview import PreviewLabel, Previewer
+from .cardui import CardPanel
 from .styledlg import StyleDialog
 
 NEWLINE = " ⏎ "
@@ -503,7 +504,11 @@ class MainWindow(QMainWindow):
         header = self.table.horizontalHeader()
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
-        split.addWidget(self.table)
+        self.tabs = QTabWidget(self)
+        self.tabs.addTab(self.table, "台词")
+        self.card_panel = CardPanel(self, self._cards_changed)
+        self.tabs.addTab(self.card_panel, "图文卡")
+        split.addWidget(self.tabs)
 
         right = QWidget(self)
         right.setMinimumWidth(320)
@@ -835,6 +840,7 @@ class MainWindow(QMainWindow):
                 self.style_box.setCurrentIndex(index)
             self._update_template_actions()
             self._sync_language_actions()
+            self.card_panel.set_document(self.document)
             self.table.setRowCount(len(self.document.cues))
             self._apply_columns()
             for row in range(len(self.document.cues)):
@@ -1073,6 +1079,11 @@ class MainWindow(QMainWindow):
                                       "  · 已发布" if cue.clip else ""))
         else:
             self.cue_label.setText("")
+
+    def _cards_changed(self) -> None:
+        self.dirty = True
+        self._update_title()
+        self.statusBar().showMessage("图文卡已修改；发布后会按新内容重建", 5000)
 
     def _update_title(self) -> None:
         name = os.path.basename(self.document.path) if self.document.path else "未命名"
