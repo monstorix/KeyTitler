@@ -114,6 +114,28 @@ def normalize(data: dict) -> dict:
     return template
 
 
+USAGES = ("subtitle", "card", "nameplate")
+
+
+def infer_usage(template: dict) -> str:
+    """模板用途：显式 usage 优先，否则按 card 元数据/剪辑名推断。
+
+    用途决定它出现在哪个列表：subtitle 进样式下拉，card 进图文卡，
+    nameplate 是宿主的人名条模板（特殊数据，不参与样式选择）。
+    """
+    usage = str((template or {}).get("usage") or "").strip()
+    if usage in USAGES:
+        return usage
+    if (template or {}).get("card"):
+        return "card"
+    for clip in (template or {}).get("clips") or []:
+        name = str(clip.get("name") or "").strip().lower()
+        role = str(clip.get("role") or "").strip().lower()
+        if name == "nameplate" or role == "nameplate":
+            return "nameplate"
+    return "subtitle"
+
+
 def apply_override(template: dict, override: dict | None) -> dict:
     """文档级覆盖。
 

@@ -1,6 +1,7 @@
 {
   "id": "film",
   "version": 2,
+  "usage": "subtitle",
   "name": "影片",
   "description": "细字、无描边、宽字距，贴底。纪录片、片名。",
   "layout": { "x": 0.5, "y": 0.07 },

@@ -1,6 +1,7 @@
 {
   "id": "nameplate",
   "version": 2,
+  "usage": "nameplate",
   "note": "同期声/现场声的“姓名条”：单独一条视频轨上的 Title。",
   "lead_frames": 2,
   "lag_frames": 4,

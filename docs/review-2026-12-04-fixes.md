@@ -267,3 +267,19 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   新建卡片入口；timing **587** 项全过。
 - 未做（M5.3/M5.4）：扫描时间线已有标题、外部只读行、接管、轻对账；
   卡片行目前不能在表格内直接改时间，需双击进对话框。
+
+## M5.2 模板用途与统一加载（2026-12-04）
+
+- 模板多了一个 `usage`：`subtitle`（字幕样式）、`card`（图文卡）、
+  `nameplate`（人名条数据）。缺省按 `card` 元数据/剪辑名推断，
+  旧模板不用改也能被正确归类。
+- `doc.load_template(id, usage)` 成为唯一加载器：字幕样式查
+  `~/…/templates` → 插件 `styles` → 插件 `templates`；图文卡查
+  `…/templates/cards` → 插件 `templates/cards`。**用户目录在前**，
+  另存的同名模板会覆盖插件自带模板。
+- `style_ids()` 只列 `usage=subtitle` 的模板，`nameplate` 与其他用途
+  不再混进样式下拉；`load_style()`/`load_card_template()` 都走统一加载器。
+- 自带 styles/templates/cards 与 `data/nameplate.json` 补了 `usage`；
+  “另存为”写入时也会打标。
+- 测试：用户同名模板覆盖插件、来源判定、nameplate 不进样式列表、
+  图文卡用途、另存打标；timing **593** 项全过。

@@ -1,6 +1,7 @@
 {
   "id": "newsbar",
   "version": 2,
+  "usage": "subtitle",
   "name": "播控·底板条",
   "description": "白字 + 半透明圆角底板；新闻/同期声常见的“字幕条”。这是模板 JSON 的例子：复制一份改成自己的即可。",
   "template": true,

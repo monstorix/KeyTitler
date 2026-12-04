@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "usage": "card",
   "name": "公告翻页",
   "template": true,
   "card": {"mode": "pages", "wrap": 22, "transition": "wipe"},

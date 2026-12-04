@@ -441,8 +441,45 @@ def srt_stamp(frames: int, fps: float) -> str:
 
 
 def _json_dirs() -> list:
-    """样式/模板的查找路径：插件自带样式 → 插件自带模板 → 用户模板。"""
-    return [STYLE_DIR] + list(TEMPLATE_DIRS)
+    """样式/模板的查找路径：用户模板优先，其次插件样式与模板。"""
+    return [template_dir(), STYLE_DIR, TEMPLATE_DIRS[0]]
+
+
+def _template_dirs(usage: str | None = None) -> list:
+    """按用途给出查找目录；图文卡只在各自的 `cards/` 子目录里找。"""
+    if usage == "card":
+        return [os.path.join(template_dir(), "cards"),
+                os.path.join(TEMPLATE_DIRS[0], "cards")]
+    return _json_dirs()
+
+
+def load_template(template_id: str, usage: str | None = None):
+    """统一模板加载：返回 (模板, 来源) 或 None。
+
+    usage 为 subtitle/card/nameplate；不传则接受任意用途。用户目录优先，
+    因此用户另存的同名模板会覆盖插件自带模板。
+    """
+    name = str(template_id or "").strip()
+    if name.startswith("cards/"):
+        name = name[len("cards/"):]
+    if not name:
+        return None
+    for folder in _template_dirs(usage):
+        path = os.path.join(folder, "%s.json" % name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                loaded = tplmod.normalize(json.load(handle))
+        except (OSError, ValueError):
+            continue
+        actual = tplmod.infer_usage(loaded)
+        if usage is not None and actual != usage:
+            continue
+        source = "user" if os.path.dirname(path) in (
+            template_dir(), os.path.join(template_dir(), "cards")) else "plugin"
+        return loaded, source
+    return None
 
 
 def style_ids() -> list:
@@ -451,26 +488,27 @@ def style_ids() -> list:
         if not os.path.isdir(folder):
             continue
         for name in os.listdir(folder):
-            if name.endswith(".json") and name[:-5] not in found:
-                found.append(name[:-5])
+            if not name.endswith(".json"):
+                continue
+            stem = name[:-5]
+            if stem in found:
+                continue
+            loaded = load_template(stem, "subtitle")
+            if loaded is not None:
+                found.append(stem)
     return sorted(found)
 
 
 def load_style(style_id: str) -> dict:
-    for folder in _json_dirs():
-        path = os.path.join(folder, "%s.json" % style_id)
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    return tplmod.normalize(json.load(handle))
-            except (OSError, ValueError):
-                continue
+    loaded = load_template(style_id, "subtitle")
+    if loaded is not None:
+        return loaded[0]
     return tplmod.blank_template(style_id)
 
 
 def card_dirs() -> list:
     """图文卡模板：插件/用户 templates 目录下的 `cards/` 子目录。"""
-    return [os.path.join(folder, "cards") for folder in _json_dirs()]
+    return _template_dirs("card")
 
 
 def card_template_ids() -> list:
@@ -486,19 +524,9 @@ def card_template_ids() -> list:
 
 def load_card_template(template_id: str) -> dict:
     """读 `templates/cards/<id>.json`；找不到返回空 dict，由发布器报缺口。"""
-    name = str(template_id or "").strip()
-    if name.startswith("cards/"):
-        name = name[len("cards/"):]
-    if not name:
-        return {}
-    for folder in card_dirs():
-        path = os.path.join(folder, "%s.json" % name)
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    return tplmod.normalize(json.load(handle))
-            except (OSError, ValueError):
-                continue
+    loaded = load_template(template_id, "card")
+    if loaded is not None:
+        return loaded[0]
     return {}
 
 
@@ -530,6 +558,7 @@ def save_card_template(template_id: str, template: dict, name: str = "",
     data["id"] = "cards/%s" % template_id
     data["name"] = name or template_id
     data["template"] = True
+    data["usage"] = "card"
     path = os.path.join(target_dir, "%s.json" % template_id)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)
@@ -549,6 +578,7 @@ def save_template(style: dict, template_id: str, name: str = "") -> str:
     data["id"] = template_id
     data["name"] = name or template_id
     data["template"] = True
+    data["usage"] = "subtitle"
     path = os.path.join(folder, "%s.json" % template_id)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)

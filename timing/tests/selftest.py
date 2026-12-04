@@ -540,6 +540,19 @@ def test_template():
         check("模板读回来",
               template.subtitle_parts(loaded)[0]["size"] == 66 and loaded.get("template") is True,
               loaded)
+        check("另存模板标成字幕用途", loaded.get("usage") == "subtitle", loaded.get("usage"))
+        # 用户目录优先：同名模板覆盖插件自带模板
+        docmod.save_template(make_style(size=77), "broadcast")
+        check("同名用户模板覆盖插件模板",
+              docmod.load_style("broadcast")["elements"][0]["size"] == 77,
+              docmod.load_style("broadcast")["elements"][0])
+        check("同名模板来源是用户", docmod.load_template("broadcast")[1] == "user")
+        card = docmod.load_card_template("lower_third")
+        check("图文卡模板用途是 card", card.get("usage") == "card", card.get("usage"))
+        path = docmod.save_card_template("mine", card, "我的卡")
+        check("另存卡片模板标成 card",
+              docmod.load_card_template("mine").get("usage") == "card", path)
+        check("nameplate 不进样式列表", "nameplate" not in docmod.style_ids())
     finally:
         docmod.TEMPLATE_DIRS = original
         shutil.rmtree(folder, ignore_errors=True)

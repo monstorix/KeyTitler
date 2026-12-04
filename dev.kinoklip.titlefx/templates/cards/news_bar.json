@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "usage": "card",
   "name": "新闻标题条",
   "template": true,
   "card": {"mode": "static", "wrap": 0},
