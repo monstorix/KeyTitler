@@ -1035,6 +1035,13 @@ def test_dialog():
     after = form.widgets["size"].value()
     check("撤销后右栏表单同步", after == before, (before, after))
 
+    dialog.clip_box.setCurrentIndex(1)
+    check("人名条时间条标明文字与底板", "底板" in dialog.timeline.scope,
+          dialog.timeline.scope)
+    dialog.clip_box.setCurrentIndex(0)
+    check("字幕时间条标明基础文字层", "基础文字层" in dialog.timeline.scope,
+          dialog.timeline.scope)
+
     dialog.timeline.apply_frames(10, 6)
     animation = dialog.sub_page.draft.get("animation")
     check("时间条写入动效",
@@ -2185,6 +2192,17 @@ def test_template_edit():
                             for index in range(dialog.clip_box.count())]))
     check("模板模式不写回文档", dialog.override() == {} and not document.style_override,
           (dialog.override(), document.style_override))
+    card = docmod.load_card_template("lower_third")
+    card_dialog = StyleDialog(docmod.Document(fps=25.0), None, None,
+                              template=card, template_mode=True)
+    check("卡片时间条标明全部图层", "全部图层" in card_dialog.timeline.scope,
+          card_dialog.timeline.scope)
+    pages = docmod.load_card_template("announcement")
+    pages_dialog = StyleDialog(docmod.Document(fps=25.0), None, None,
+                               template=pages, template_mode=True)
+    check("翻页卡时间条标转折场且禁用",
+          "转场" in pages_dialog.timeline.scope and not pages_dialog.timeline.isEnabled(),
+          (pages_dialog.timeline.scope, pages_dialog.timeline.isEnabled()))
     form = dialog.sub_page._element_forms["sub"]
     before = form.widgets["size"].value()
     form.widgets["size"].setValue(before + 7)

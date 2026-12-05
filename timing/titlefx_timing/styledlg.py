@@ -995,12 +995,21 @@ class TemplateTimeline(QWidget):
         self.in_frames = 0
         self.out_frames = 0
         self.dragging = ""
-        self.setMinimumHeight(58)
+        self.scope = "基础文字层"
+        self.setMinimumHeight(64)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setToolTip("拖动两端调整入场/出场；模板动效仍按时长取关键帧")
 
+    def set_scope(self, text: str, enabled: bool = True) -> None:
+        """说明这条时间条作用于哪些图层，并在能力不适用时禁用。"""
+        self.scope = str(text or "")
+        self.scope_enabled = enabled
+        self.setEnabled(bool(enabled))
+        self.setToolTip("作用于：%s" % self.scope if enabled
+                        else "%s，不使用入场/出场" % self.scope)
+
     def sizeHint(self) -> QSize:
-        return QSize(420, 58)
+        return QSize(420, 68)
 
     def set_values(self, in_frames: int, out_frames: int, fps: float | None = None) -> None:
         if fps:
@@ -1034,20 +1043,34 @@ class TemplateTimeline(QWidget):
         painter.setBrush(QColor("#151922"))
         painter.drawRoundedRect(frame, 6, 6)
 
+        active = self.isEnabled()
+        painter.setPen(QColor("#e5e9f0") if active else QColor("#7b8497"))
+        font = painter.font()
+        font.setPointSize(8)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(QRectF(self.MARGIN, 3, 90, 14), Qt.AlignLeft | Qt.AlignVCenter,
+                         "剪辑动画")
+        font.setBold(False)
+        font.setPointSize(7)
+        painter.setFont(font)
+        colour = "#e2b96f" if "文字" in self.scope else (
+            "#86b8ff" if "全部" in self.scope else "#8b94a7")
+        painter.setPen(QColor(colour) if active else QColor("#5d6470"))
+        painter.drawText(QRectF(self.width() - 250 - self.MARGIN, 3, 250, 14),
+                         Qt.AlignRight | Qt.AlignVCenter, "作用于 %s" % self.scope)
+
         for step in range(7):
             x = self._x(step * 0.5)
             painter.setPen(QPen(QColor("#2d3442"), 1))
-            painter.drawLine(QPointF(x, 20), QPointF(x, self.height() - 8))
+            painter.drawLine(QPointF(x, 34), QPointF(x, self.height() - 8))
             painter.setPen(QColor("#7b8497"))
-            font = painter.font()
-            font.setPointSize(7)
-            painter.setFont(font)
-            painter.drawText(QRectF(x - 16, 4, 32, 14), Qt.AlignCenter,
+            painter.drawText(QRectF(x - 16, 18, 32, 14), Qt.AlignCenter,
                              "%.1fs" % (step * 0.5))
 
         in_x = self._x(self.in_frames / self.fps)
         out_x = self._x(self.TOTAL - self.out_frames / self.fps)
-        top = 22
+        top = 36
         bottom = self.height() - 10
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(59, 130, 246, 90))
@@ -1061,7 +1084,7 @@ class TemplateTimeline(QWidget):
             painter.setBrush(color)
             painter.drawEllipse(QPointF(x, bottom + 2), 4, 4)
 
-        painter.setPen(QColor("#c7cedb"))
+        painter.setPen(QColor("#c7cedb") if active else QColor("#7b8497"))
         font = painter.font()
         font.setPointSize(8)
         painter.setFont(font)
@@ -1264,6 +1287,7 @@ class StyleDialog(QDialog):
         self.canvas.setMinimumWidth(460)
         right_layout.addWidget(self.canvas, 1)
         self.timeline = TemplateTimeline(getattr(document, "fps", 25.0), right)
+        self._timeline_page = None
         self.timeline.changed.connect(self._timeline_changed)
         right_layout.addWidget(self.timeline)
         np_page = QWidget(self)
@@ -1530,14 +1554,28 @@ class StyleDialog(QDialog):
         self._refresh_shared()
 
     def _sync_timeline(self, page) -> None:
+        self._timeline_page = page
         anim = docmod.load_animation((page.draft or {}).get("animation"))
         anim = anim if isinstance(anim, dict) else {}
         self.timeline.set_values(int(anim.get("in_frames") or 0),
                                  int(anim.get("out_frames") or 0),
                                  getattr(self.document, "fps", 25.0))
+        if page is getattr(self, "np_page", None):
+            self.timeline.set_scope("文字层 + 底板")
+            return
+        usage = tplmod.infer_usage(self.base_template)
+        if usage == "card":
+            if tplmod.presentation_of(self.base_template) == "pages":
+                self.timeline.set_scope("翻页卡页间转场", False)
+            else:
+                self.timeline.set_scope("全部图层（文字 + 形状）")
+        elif usage == "nameplate":
+            self.timeline.set_scope("文字层 + 底板")
+        else:
+            self.timeline.set_scope("基础文字层（底板按块）")
 
     def _timeline_changed(self, in_frames: int, out_frames: int) -> None:
-        page = getattr(self, "sub_page", None)
+        page = self._timeline_page or getattr(self, "sub_page", None)
         if page is None:
             return
         page._sync()
