@@ -442,3 +442,14 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 - 修复：`shown()` 统一走 `element_text()`，块模式的 `add_cue_layer()` 把元素传入，
   否则元素的 `wrap` 永远不生效。
 - 测试：时间条写入模板/覆盖、按字数折行；自检 **769** 项全过。
+
+## P2.3 统一单条标题构建（2026-12-06）
+
+- `publish._render_title()` 收拢“建 Title → 加层 → 可见 → 底板压底/出入场 →
+  整体淡入淡出 → 效果 → 标记”。
+- 已迁移：逐条字幕（`publish_clips`）、静态图文卡（`_build_static_card`）、
+  滚动图文卡（`_build_scroll_card`）。块模式（一条剪辑多句）与人名条/固定文本
+  仍有各自的逐层逻辑，因为它们的动画落在不同层上。
+- 顺带修正逐条字幕底板的出入场基准：之前把句子起点又加了一次，现在按剪辑内
+  偏移 0 计算。
+- 自检仍 **769** 项全过。

@@ -1517,6 +1517,75 @@ def _lanes(cues: list, count: int) -> list:
     return out
 
 
+def _render_title(session: _Session, *, track: str, start: int, duration: int,
+                  elements: list, base: dict | None, base_text: str,
+                  text_of, preset: str = "", mark_label: str = "",
+                  reorder: bool = False, plate: dict | None = None,
+                  plate_animation: str = "", effects_style: dict | None = None,
+                  clip_spec: dict | None = None,
+                  fade_animation: dict | None = None,
+                  cue_animation: bool = False) -> int:
+    """建一条 Title：基础层 → 其它层 → 排序/底板 → 动效 → 标记。
+
+    字幕、人名条、图文卡最后落到的宿主对象都是同一种东西，只是取字、
+    层序和动效不同。这里收拢“建对象 + 加层 + 可见 + 压底板 + 标记”，
+    调用方只负责准备元素、文本和收尾参数。
+    """
+    base_set = tplmod.text_params(base) if base is not None else []
+    result = session.call("title.add", preset=preset or session.doc.preset,
+                          track=track, at=int(start), duration=int(duration),
+                          text=base_text, set=base_set)
+    clip_id = added_clip_id(result)
+    if clip_id <= 0:
+        return 0
+    if mark_label:
+        session.mark_clip(clip_id, mark_label)
+    layer_ids = {}
+    if base is not None:
+        layer_ids[base.get("id")] = 0
+    for element in elements:
+        if base is not None and element is base:
+            continue
+        if element.get("kind") == "shape":
+            layer = session.call("title.layer_add", clip=clip_id, kind="shape",
+                                 shape=element.get("shape", "rect"),
+                                 set=tplmod.shape_params(element))
+        else:
+            value = text_of(element)
+            if not value:
+                continue
+            layer = session.call("title.layer_add", clip=clip_id, kind="text",
+                                 duplicate=0, text=value,
+                                 set=tplmod.text_params(element))
+        layer_id = int(layer.get("layer") or 0)
+        if layer_id <= 0:
+            continue
+        session.call("title.layer_set", clip=clip_id, layer=layer_id, visible=True)
+        layer_ids[element.get("id")] = layer_id
+    order = [layer_ids[element.get("id")] for element in elements
+             if element.get("id") in layer_ids]
+    if reorder:
+        _order_layers(session, clip_id, order)
+    plate_id = layer_ids.get(plate.get("id")) if plate is not None else 0
+    if plate_id:
+        session.ensure_plate_bottom(clip_id, plate_id)
+        session.apply_plate_keys(clip_id, plate_id, plate,
+                                 plate_animation, start, 0, duration)
+    if cue_animation and base is not None:
+        session.apply_intro_outro(clip_id, 0,
+                                  docmod.load_animation(plate_animation),
+                                  start, duration,
+                                  base_x=base.get("x"), base_y=base.get("y"),
+                                  base_size=base.get("size"))
+    if fade_animation:
+        _apply_card_fade(session, clip_id, order, start, duration, fade_animation)
+    if effects_style is not None:
+        session.apply_effects(clip_id, effects_style)
+    if clip_spec is not None:
+        session.clip_effects(clip_id, clip_spec, start)
+    return clip_id
+
+
 def publish_clips(session: _Session, clip: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
@@ -1580,45 +1649,16 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
         start = document.anchor + cue.start
         duration = int(cue.duration())
         extras, plate = _extras, _plate
-        result = session.call("title.add", preset=document.preset, track=tracks[lane],
-                              at=int(start), duration=duration,
-                              text=session.shown(cue, local_clip, text_element),
-                              set=tplmod.text_params(text_element))
-        clip_id = int((result.get("clip") or {}).get("id") or 0)
+        clip_id = _render_title(
+            session, track=tracks[lane], start=start, duration=duration,
+            elements=extras, base=text_element, base_text=shown,
+            text_of=lambda element: session.element_text(
+                element, cue=cue, clip=local_clip, inherit_bind=False),
+            preset=document.preset, mark_label=MARK_SUBTITLE,
+            plate=plate, plate_animation=str(style.get("animation") or ""),
+            effects_style=style, clip_spec=local_clip, cue_animation=True)
         if clip_id <= 0:
             raise KinoError("publish", "title.add 没有返回剪辑 id")
-        session.mark_clip(clip_id, MARK_SUBTITLE)
-        if text_element is not None:
-            session.apply_intro_outro(clip_id, 0, docmod.load_animation(style.get("animation")),
-                                      start, duration,
-                                      base_x=text_element.get("x"),
-                                      base_y=text_element.get("y"),
-                                      base_size=text_element.get("size"))
-        session.apply_effects(clip_id, style)
-        session.clip_effects(clip_id, local_clip or {}, start)
-        # 逐条模式也要有模板里的其它元素（人名、固定文本、底板），不能只发主文字
-        plate_id = 0
-        for element in extras:
-            if element.get("kind") == "shape":
-                layer = session.call("title.layer_add", clip=clip_id, kind="shape",
-                                     shape=element.get("shape", "rect"),
-                                     set=tplmod.shape_params(element))
-            else:
-                text_value = session.element_text(element, cue=cue, clip=local_clip,
-                                                 inherit_bind=False)
-                if not text_value:
-                    continue
-                layer = session.call("title.layer_add", clip=clip_id, kind="text",
-                                     text=text_value, duplicate=0,
-                                     set=tplmod.text_params(element))
-                session.call("title.layer_set", clip=clip_id,
-                             layer=int(layer.get("layer") or 0), visible=True)
-            if element is plate:
-                plate_id = int(layer.get("layer") or 0)
-        if plate_id:
-            session.ensure_plate_bottom(clip_id, plate_id)
-            session.apply_plate_keys(clip_id, plate_id, plate or {},
-                                     style.get("animation"), start, cue.start, duration)
         cue.clip = clip_id
         cue.layer = 0
         cue.block = 0
@@ -2541,40 +2581,16 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
     if base is None:
         session.report.notes.append("图文卡 %d：主文本为空，跳过" % card.id)
         return []
-    result = session.call("title.add", preset=session.doc.preset, track=track,
-                          at=int(start), duration=int(duration), text=base_text,
-                          set=tplmod.text_params(base))
-    clip_id = added_clip_id(result)
-    if clip_id <= 0:
-        return []
-    session.mark_clip(clip_id, "%scard:%d" % (MARK_PREFIX, card.id))
-    layer_ids = {base.get("id"): 0}
-    for element in elements:
-        if element is base:
-            continue
-        if element.get("kind") == "shape":
-            layer = session.call("title.layer_add", clip=clip_id, kind="shape",
-                                 shape=element.get("shape", "rect"),
-                                 set=tplmod.shape_params(element))
-        else:
-            text = _card_text(card, element, fields, cue)
-            if not text:
-                continue
-            layer = session.call("title.layer_add", clip=clip_id, kind="text",
-                                 duplicate=0, text=text,
-                                 set=tplmod.text_params(element))
-        layer_id = int(layer.get("layer") or 0)
-        if layer_id <= 0:
-            continue
-        session.call("title.layer_set", clip=clip_id, layer=layer_id, visible=True)
-        layer_ids[element.get("id")] = layer_id
-    order = [layer_ids[element.get("id")] for element in elements
-             if element.get("id") in layer_ids]
-    _order_layers(session, clip_id, order)
-    if fade:
-        _apply_card_fade(session, clip_id, order, start, duration,
-                         docmod.load_animation(template.get("animation")))
-    return [clip_id]
+    clip_id = _render_title(
+        session, track=track, start=start, duration=duration,
+        elements=elements, base=base, base_text=base_text,
+        text_of=lambda element: _card_text(card, element, fields, cue),
+        preset=session.doc.preset,
+        mark_label="%scard:%d" % (MARK_PREFIX, card.id),
+        reorder=True,
+        fade_animation=(docmod.load_animation(template.get("animation"))
+                        if fade else None))
+    return [clip_id] if clip_id else []
 
 
 def _build_pages_card(session: _Session, card, template: dict, track: str,
@@ -2650,17 +2666,16 @@ def _build_scroll_card(session: _Session, card, template: dict, track: str,
         session.report.notes.append("图文卡 %d：滚动文本为空，跳过" % card.id)
         return []
     text = _wrap_card_text(text, (template.get("card") or {}).get("wrap"))
-    result = session.call("title.add", preset="title_scroll", track=track,
-                          at=int(start), duration=int(duration), text=text,
-                          set=tplmod.text_params(element))
-    clip_id = added_clip_id(result)
+    clip_id = _render_title(
+        session, track=track, start=start, duration=duration,
+        elements=[element], base=element, base_text=text,
+        text_of=lambda _element: "", preset="title_scroll",
+        mark_label="%scard:%d" % (MARK_PREFIX, card.id),
+        fade_animation=docmod.load_animation(template.get("animation")))
     if clip_id <= 0:
         return []
-    session.mark_clip(clip_id, "%scard:%d" % (MARK_PREFIX, card.id))
     session.call("title.layer_set", clip=clip_id, layer=0, visible=True,
                  set=tplmod.text_params(element) + ["scroll=true"])
-    _apply_card_fade(session, clip_id, [0], start, duration,
-                     docmod.load_animation(template.get("animation")))
     return [clip_id]
 
 
