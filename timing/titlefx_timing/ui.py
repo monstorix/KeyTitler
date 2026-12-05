@@ -32,6 +32,7 @@ from .kino import Kino, KinoError
 from .preview import PreviewLabel, Previewer
 from .cardui import CardPanel
 from .styledlg import StyleDialog
+from .takeoverdlg import TakeoverDialog
 
 NEWLINE = " ⏎ "
 COLUMNS = ["#", "类型", "入", "出", "时长", "字数", "CPS", "文本"]
@@ -372,6 +373,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_fetch_doc)
+        file_menu.addAction("从时间线接管…", self.takeover_from_timeline)
         file_menu.addAction("对账当前稿件", lambda: self.check_manuscript(False))
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
@@ -1753,6 +1755,35 @@ class MainWindow(QMainWindow):
         if indexes:
             self.select_cue(indexes[0])
         self.statusBar().showMessage("已接管 %d 句；下一个发布会按模板重绘" % len(added))
+
+    def takeover_from_timeline(self) -> None:
+        """W1：扫描 V2+ 上未记录的标题，勾选后批量接管为字幕/图文卡。"""
+        if not self._connect():
+            return
+        dialog = TakeoverDialog(self.kino, self.document, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        clips = dialog.selected_clips()
+        if not clips:
+            return
+        self._snapshot()
+        result = publish.adopt_titles(self.kino, self.document, clips,
+                                      as_card=dialog.wants_card(),
+                                      template_id=dialog.template_id())
+        if result["errors"]:
+            QMessageBox.warning(self, "从时间线接管", "\n".join(result["errors"][:12]))
+        if not result["cues"] and not result["cards"]:
+            self.statusBar().showMessage("没有接管任何标题")
+            return
+        self.dirty = True
+        self._refresh_all()
+        if result["new_cues"]:
+            self.select_cue(self.document.cues.index(result["new_cues"][0]))
+        elif result["new_cards"]:
+            self._select_card(len(self.document.cards) - 1)
+        self.statusBar().showMessage(
+            "已接管：%d 句字幕 / %d 张图文卡；下次发布会按模板重绘"
+            % (result["cues"], result["cards"]))
 
     def resegment(self, all_cues: bool) -> None:
         """按「每句字数」重新断句；有时间就按字数比例分配（首片继承原剪辑）。"""

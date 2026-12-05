@@ -55,8 +55,13 @@ def known_clip_ids(document) -> set:
     return ids
 
 
-def scan_tool_titles(kino, document) -> list:
-    """枚举时间线上带 `titlefx:` 名字、但文档没有记录的标题剪辑。"""
+def scan_titles(kino, document, marked_only: bool = False) -> list:
+    """枚举 V2+ 上、当前文档没记录的标题剪辑。
+
+    @p marked_only 为 True 时只看名字带 `titlefx:` 的（M5.3 外部行）；
+    为 False 时把用户在宿主里新建的普通 Title 也列出来（W1 批量接管用）。
+    V1 是画面轨，不扫描，避免把画面上的外部标题当字幕。
+    """
     known = known_clip_ids(document)
     found = []
     try:
@@ -64,22 +69,35 @@ def scan_tool_titles(kino, document) -> list:
     except KinoError:
         return found
     for track in tracks:
+        if track == "V1":
+            continue
         try:
             items = kino.clip_list(track)
         except KinoError:
             continue
         for clip in items or []:
+            kind = str(clip.get("kind") or "")
+            if kind and kind != "title":
+                continue
             name = str(clip.get("name") or "")
-            if not name.startswith(MARK_PREFIX):
+            marked = name.startswith(MARK_PREFIX)
+            if marked_only and not marked:
                 continue
             clip_id = int(clip.get("id") or 0)
             if clip_id <= 0 or clip_id in known:
                 continue
             found.append({"id": clip_id, "name": name, "track": track,
                           "start": int(clip.get("start") or 0),
-                          "duration": max(1, int(clip.get("duration") or 1))})
+                          "duration": max(1, int(clip.get("duration") or 1)),
+                          "marked": marked,
+                          "basis": "标记" if marked else "未标记"})
     found.sort(key=lambda item: (item["start"], item["id"]))
     return found
+
+
+def scan_tool_titles(kino, document) -> list:
+    """枚举时间线上带 `titlefx:` 名字、但文档没有记录的标题剪辑。"""
+    return scan_titles(kino, document, marked_only=True)
 
 
 def read_title_layers(kino, clip_id: int) -> list:
@@ -114,10 +132,12 @@ def _opacity_keys(kino, clip_id: int, layer: int) -> list:
     return []
 
 
-def title_cue_specs(kino, clip: dict) -> list:
+def title_cue_specs(kino, clip: dict, include_unkeyed: bool = False) -> list:
     """把一条标题剪辑读回句子：可见文本层 + layerOpacity 关键帧。
 
-    返回绝对时间线帧的 [{start,end,text,layer}]；没有 layerOpacity 关键帧的层跳过。
+    返回绝对时间线帧的 [{start,end,text,layer}]；没有 layerOpacity 关键帧的层默认跳过。
+    @p include_unkeyed 为 True 且整条剪辑一句关键帧都没有时，把每个可见文本层
+    当作“整条剪辑一句话”（宿主里刚建的单条 Title 就是这种形态，W1 接管要用）。
     """
     clip_id = int(clip.get("id") or 0)
     out = []
@@ -135,6 +155,12 @@ def title_cue_specs(kino, clip: dict) -> list:
             continue
         for start, end in spans:
             out.append({"start": int(start), "end": int(end),
+                        "text": item["text"], "layer": item["layer"]})
+    if not out and include_unkeyed:
+        start = int(clip.get("start") or 0)
+        end = start + max(1, int(clip.get("duration") or 1))
+        for item in read_title_layers(kino, clip_id):
+            out.append({"start": start, "end": end,
                         "text": item["text"], "layer": item["layer"]})
     out.sort(key=lambda row: (row["start"], row["end"], row["layer"]))
     # 同一层同一句可能读到重复关键帧；按 (start,end,text) 去重
@@ -159,6 +185,79 @@ def title_card_fields(kino, clip: dict, template: dict) -> dict:
     for element, layer in zip(elements, layers):
         fields[element["id"]] = layer["text"]
     return fields
+
+
+def adopt_titles(kino, document, clips, as_card: bool = False,
+                 template_id: str = "lower_third") -> dict:
+    """把时间线上的标题批量读进文档，再删除宿主原剪辑（下次发布按模板重绘）。
+
+    先读全部候选，再逐条“删宿主 → 写文档”；删不掉的不写文档，避免留下指向旧剪辑的记录。
+    字幕接管按 `layerOpacity` 拆句；整条没有关键帧时按整条剪辑一句处理。
+    返回 {"cues": n, "cards": n, "clips": n, "errors": [...]}。
+    """
+    anchor = int(document.anchor)
+    template = docmod.load_card_template(template_id) if as_card else None
+    if as_card and not template:
+        return {"cues": 0, "cards": 0, "clips": 0,
+                "errors": ["找不到卡片模板 %s" % template_id]}
+    plans = []
+    errors = []
+    seen = set()
+    for clip in clips or []:
+        clip_id = int((clip or {}).get("id") or 0)
+        if clip_id <= 0 or clip_id in seen:
+            continue
+        seen.add(clip_id)
+        if as_card:
+            fields = title_card_fields(kino, clip, template)
+            if not fields:
+                errors.append("「%s」没有可读文字，跳过" % (clip.get("name") or clip_id))
+                continue
+            plans.append((clip, fields))
+            continue
+        specs = title_cue_specs(kino, clip, include_unkeyed=True)
+        if not specs:
+            errors.append("「%s」没有可读文字，跳过" % (clip.get("name") or clip_id))
+            continue
+        # 同一剪辑里多层同区间（无关键帧的姓名/职务）：合并成一条多行字幕
+        grouped = {}
+        for spec in specs:
+            grouped.setdefault((spec["start"], spec["end"]), []).append(spec["text"])
+        plans.append((clip, grouped))
+    added_cues = 0
+    added_cards = 0
+    new_cues = []
+    new_cards = []
+    for clip, payload in plans:
+        try:
+            kino.call("clip.delete", clip=[str(clip["id"])])
+        except KinoError as error:
+            errors.append("「%s」删不掉：%s" % (clip.get("name") or clip["id"],
+                                              error.message))
+            continue
+        if as_card:
+            card = docmod.Card(
+                id=document.next_card_id(), kind="card",
+                start=max(0, int(clip["start"]) - anchor),
+                end=max(1, int(clip["start"]) + int(clip["duration"]) - anchor),
+                template=template_id, fields=payload,
+                track=str(clip.get("track") or ""))
+            document.cards.append(card)
+            new_cards.append(card)
+            added_cards += 1
+        else:
+            for (start, end), texts in sorted(payload.items()):
+                cue = docmod.Cue(
+                    start=max(0, int(start) - anchor),
+                    end=max(1, int(end) - anchor),
+                    text="\n".join(texts), kind="vo", motion="")
+                document.cues.append(cue)
+                new_cues.append(cue)
+                added_cues += 1
+    if not as_card and added_cues:
+        document.sort_by_time()
+    return {"cues": added_cues, "cards": added_cards, "clips": len(plans),
+            "new_cues": new_cues, "new_cards": new_cards, "errors": errors}
 
 
 def host_inventory(kino) -> dict:

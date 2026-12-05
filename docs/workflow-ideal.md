@@ -86,10 +86,22 @@ title_typewriter / title_text_box`）只是一组标题参数默认值，打轴�
 
 | 期 | 内容 | 依赖 | 估时 |
 |---|---|---|---|
-| **W1** | “从时间线接管”一键化：扫描列表 + 勾选 + 批量接管为 cue/card，`clip.list` 起止自动回填；接管前预览文本与时间 | 已有 `scan_tool_titles` / `title_cue_specs` / `title_card_fields` | 2 天 |
+| **W1** | ✅ **完成 2026-12-05**：“从时间线接管…”对话框：扫描 V2+ 未记录标题（含未标记的宿主新建 Title）+ 勾选 + 批量接管为字幕/图文卡，时间自动回填；无关键帧的单条 Title 按整条一句处理 | 已有 `scan_tool_titles` / `title_cue_specs` / `title_card_fields` + 新 `scan_titles` / `adopt_titles` | 2 天 |
 | **W2** | “当前帧新建卡/字幕”半联动：用 `frame.view` 确认当前画面 + 手工填帧号，减少来回抄时间码；接管时间线已有标题时默认按宿主时长 | 无新命令 | 1–2 天 |
 | **W3** | 模板管理收敛：统一“标题设计器”（subtitle/card/nameplate 一个入口），复杂样式作为“composition 引用”与“程序化模板”两类资产，宿主 Inspector 退为预览 | `workflow-migration-review.md` P2 | 4–5 天 |
 | **W4** | 上游建议（见 §5）落地后，解锁“真双向”：`playhead.get`、`title.get`、`clip.duplicate`、脚本参数 | 需 Kinoklip 上游 | 视上游 |
+
+### W1 落地（2026-12-05）
+
+- `publish.scan_titles()`：扫描 V2+、当前文档未记录的标题；`marked_only=False` 时连
+  **未标记的宿主新建 Title** 一起列出（V1 不扫、非 title 的剪辑不算）。
+- `publish.title_cue_specs(..., include_unkeyed=True)`：整条没有 `layerOpacity` 关键帧时，
+  把每个可见文本层当作“整条剪辑一句”，因此宿主里刚建的普通 Title 也能被读回。
+- `publish.adopt_titles()`：先读全部候选，再逐条“删宿主 → 写文档”；删不掉的不写文档。
+  字幕按关键帧拆句，同一区间多层合并成多行；图文卡按模板文本元素顺序填字段。
+- UI：`文件 → 从时间线接管…`（`takeoverdlg.py`）；带 `titlefx:` 标记的默认勾选，
+  未标记的默认不勾；可一键全选/全不选，选择“字幕/图文卡”与卡片模板。
+- 测试：`test_w1_takeover`（扫描/无关键帧/批量字幕/批量卡片）+ `test_takeover_dialog`（离屏）。
 
 ## 5. 上游建议清单（按收益排序，不主动推动）
 

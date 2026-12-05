@@ -2274,6 +2274,98 @@ def test_m53_external():
           any(str(name).startswith("titlefx:") for name in marked.names.values()))
 
 
+def test_w1_takeover():
+    """W1：扫描未标记标题、无关键帧整条一句、批量接管为字幕/卡片。"""
+    print("从时间线接管")
+    kino = FakeKino(tracks=("V1", "V2", "V3"))
+    kino.clips["V1"] = [{"id": 1, "kind": "title", "start": 0, "duration": 10,
+                         "name": "画面标题"}]
+    kino.clips["V2"] = [
+        {"id": 900, "kind": "title", "start": 100, "duration": 80, "name": "titlefx:cues"},
+        {"id": 901, "kind": "title", "start": 300, "duration": 50, "name": "Basic Title"},
+        {"id": 902, "kind": "media", "start": 400, "duration": 50, "name": "素材"},
+    ]
+    kino.layers[900] = [
+        {"layer": 0, "kind": "text", "text": "第一句", "visible": True},
+        {"layer": 1, "kind": "text", "text": "第二句", "visible": True},
+    ]
+    kino.keyframes[(900, 0)] = [(100, 100), (130, 0)]
+    kino.keyframes[(900, 1)] = [(130, 100), (150, 0)]
+    kino.layers[901] = [{"layer": 0, "kind": "text", "text": "刚建的一条", "visible": True}]
+    document = docmod.Document()
+    found = publish.scan_titles(kino, document)
+    check("扫描包含未标记标题", {row["id"] for row in found} == {900, 901}, found)
+    check("V1 不扫描", all(row["id"] != 1 for row in found), found)
+    check("媒体剪辑不算标题", all(row["id"] != 902 for row in found), found)
+    unkeyed = next(row for row in found if row["id"] == 901)
+    check("默认不把无关键帧当句子", publish.title_cue_specs(kino, unkeyed) == [])
+    check("无关键帧按整条一句",
+          [(row["start"], row["end"], row["text"]) for row in
+           publish.title_cue_specs(kino, unkeyed, include_unkeyed=True)]
+          == [(300, 350, "刚建的一条")])
+
+    result = publish.adopt_titles(kino, document, found, as_card=False)
+    check("字幕接管三句", result["cues"] == 3, result)
+    check("接管后删宿主剪辑", sorted(kino.deleted) == ["900", "901"], kino.deleted)
+    check("接管文本与时间",
+          [(cue.start, cue.end, cue.text) for cue in document.cues]
+          == [(100, 130, "第一句"), (130, 150, "第二句"), (300, 350, "刚建的一条")],
+          [(cue.start, cue.end, cue.text) for cue in document.cues])
+
+    kino2 = FakeKino(tracks=("V1", "V2"))
+    kino2.clips["V2"] = [{"id": 910, "kind": "title", "start": 0, "duration": 60,
+                          "name": "姓名条"}]
+    kino2.layers[910] = [
+        {"layer": 0, "kind": "text", "text": "张三", "visible": True},
+        {"layer": 1, "kind": "text", "text": "经理", "visible": True},
+    ]
+    doc2 = docmod.Document()
+    found2 = publish.scan_titles(kino2, doc2)
+    result2 = publish.adopt_titles(kino2, doc2, found2, as_card=True,
+                                   template_id="lower_third")
+    check("卡片接管一张", result2["cards"] == 1, result2)
+    check("卡片字段按模板顺序",
+          doc2.cards[0].fields.get("name") == "张三"
+          and doc2.cards[0].fields.get("title") == "经理", doc2.cards[0].fields)
+    check("卡片时间回填", doc2.cards[0].start == 0 and doc2.cards[0].end == 60,
+          (doc2.cards[0].start, doc2.cards[0].end))
+
+
+def test_takeover_dialog():
+    print("接管对话框")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.takeoverdlg import TakeoverDialog
+
+    kino = FakeKino(tracks=("V1", "V2", "V3"))
+    kino.clips["V2"] = [
+        {"id": 900, "kind": "title", "start": 100, "duration": 80, "name": "titlefx:cues"},
+        {"id": 901, "kind": "title", "start": 300, "duration": 50, "name": "Basic Title"},
+    ]
+    kino.layers[900] = [{"layer": 0, "kind": "text", "text": "第一句", "visible": True}]
+    kino.keyframes[(900, 0)] = [(100, 100), (130, 0)]
+    kino.layers[901] = [{"layer": 0, "kind": "text", "text": "刚建的一条", "visible": True}]
+    dialog = TakeoverDialog(kino, docmod.Document())
+    check("对话框列出候选", dialog.table.rowCount() == 2, dialog.table.rowCount())
+    check("标记默认勾选", dialog.table.item(0, 0).checkState() == Qt.Checked,
+          dialog.table.item(0, 0).checkState())
+    check("未标记默认不勾", dialog.table.item(1, 0).checkState() == Qt.Unchecked,
+          dialog.table.item(1, 0).checkState())
+    check("默认接管字幕", not dialog.wants_card())
+    dialog._set_all(True)
+    check("全选后两条", len(dialog.selected_clips()) == 2, dialog.selected_clips())
+    dialog.as_card.setChecked(True)
+    check("卡片模板可选", dialog.template_id() == "lower_third", dialog.template_id())
+    dialog.close()
+    application.processEvents()
+
+
 def test_m54_reconcile():
     """M5.4：轻对账只比可读字段，应用时不动块模式文本。"""
     kino = FakeKino(tracks=("V1", "V2"))
@@ -3655,6 +3747,8 @@ def main():
     test_lanes()
     test_occupancy()
     test_m53_external()
+    test_w1_takeover()
+    test_takeover_dialog()
     test_m54_reconcile()
     test_timeline_read()
     test_timeline_mix()
