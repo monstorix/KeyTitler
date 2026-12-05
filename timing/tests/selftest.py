@@ -2554,14 +2554,29 @@ def test_view_filter_and_card_band():
     check("inspector 改字段落到卡片",
           window.document.cards[0].fields.get("name") == "王五",
           window.document.cards[0].fields)
+    check("工具栏按模式分组字幕上下文",
+          window.style_box.parent() is window.timing_context
+          and window.mode_box.parent() is window.timing_context,
+          (window.style_box.parent(), window.mode_box.parent()))
     window.set_workspace_mode("graphics")
     check("图文模式切卡片视图与发布文案",
           window.view_filter == "card" and "图文卡" in window.act_publish.text(),
           (window.view_filter, window.act_publish.text()))
+    check("图文模式显示卡片上下文、隐藏字幕上下文",
+          window.timing_context.isHidden() and not window.graphics_context.isHidden()
+          and window.more_button.isHidden()
+          and window.card_preset_box.count() >= 1,
+          (window.timing_context.isHidden(), window.graphics_context.isHidden(),
+           window.more_button.isHidden(), window.card_preset_box.count()))
     window.set_workspace_mode("timing")
     check("打轴模式切字幕视图与发布文案",
           window.view_filter == "cue" and "字幕" in window.act_publish.text(),
           (window.view_filter, window.act_publish.text()))
+    check("打轴模式恢复字幕上下文",
+          not window.timing_context.isHidden() and window.graphics_context.isHidden()
+          and not window.more_button.isHidden(),
+          (window.timing_context.isHidden(), window.graphics_context.isHidden(),
+           window.more_button.isHidden()))
     window.dirty = False
     window.close()
     application.processEvents()

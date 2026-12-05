@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **710** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **713** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   710 项无界面自检（FakeKino）
+  tests/selftest.py                   713 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -171,7 +171,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 710 项，全绿才提交
+python3 -B tests/selftest.py           # 713 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -276,7 +276,10 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 - **主界面 C/D1**（2026-12-05）：工具栏「打轴 / 图文」模式与按类型发布
   （`publish.publish(..., scope=subtitle|card|all)`）；左栏统一 inspector：字幕改句属性，
   卡片改模板/时间/轨道/绑定/转场/字段；翻页与高级项仍走 `CardDialog`。
-  D2（`QAbstractTableModel` / delegate 重写）未做。见 `docs/main-ui-review.md`。
+  D2（`QAbstractTableModel` / delegate 重写）未做。
+- **工具栏重排**（2026-12-05）：输入 → 打轴/图文任务 → 当前上下文（字幕模板/排布 或 卡片模板/新建卡片/模板库）
+  → 发布 → 更多；字幕专用工具在图文模式隐藏，发布按钮文案随模式与数量变化。
+  见 `docs/main-ui-review.md` §10。
 - 模板融合（T1/T3）：模板库已统一列出字幕与图文卡，支持用途筛选、图文卡缩略图、
   “新建卡片”入口，以及从字幕样式“派生为图文卡”（继承版式/配色/底板）；
   用户卡片模板在 `~/.local/share/titlefx/templates/cards/`。
@@ -290,7 +293,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 710 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 713 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

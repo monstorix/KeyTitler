@@ -340,31 +340,25 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_timeline)
         bar.addAction(self.act_fetch_doc)
         bar.addSeparator()
-        bar.addWidget(QLabel(" 模式 "))
         self.mode_box = QComboBox()
         self.mode_box.addItem("块（一段一剪辑）", "block")
         self.mode_box.addItem("逐条（一句一剪辑）", "clips")
         self.mode_box.currentIndexChanged.connect(self._mode_changed)
-        bar.addWidget(self.mode_box)
-        bar.addWidget(QLabel(" 样式 "))
         self.style_box = QComboBox()
         self.style_box.setMinimumWidth(140)
-        self.style_box.setToolTip("当前模板；下拉即切换（发布时生效）")
+        self.style_box.setToolTip("当前字幕模板；下拉即切换（发布时生效）")
         for style_id in docmod.style_ids() or ["broadcast"]:
             self.style_box.addItem(self._style_label(style_id), style_id)
         self.style_box.currentIndexChanged.connect(
             lambda index: self._style_changed(self.style_box.itemData(index) or ""))
-        bar.addWidget(self.style_box)
         self.style_edit = QPushButton()
         self.style_edit.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_FileDialogContentsView))
-        self.style_edit.setToolTip("编辑当前模板（画布）")
+        self.style_edit.setToolTip("编辑当前字幕模板（画布）")
         self.style_edit.clicked.connect(self.edit_style)
-        bar.addWidget(self.style_edit)
         self.style_library = QPushButton()
         self.style_library.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_DirOpenIcon))
-        self.style_library.setToolTip("模板库：套用 / 另存 / 重命名 / 删除 / 导入导出")
+        self.style_library.setToolTip("模板库：字幕 / 图文卡 / 人名条")
         self.style_library.clicked.connect(self.open_library)
-        bar.addWidget(self.style_library)
         self.preview_check = QAction("预览画面", self)
         self.preview_check.setCheckable(True)
         self.preview_check.setChecked(True)
@@ -407,12 +401,54 @@ class MainWindow(QMainWindow):
         self.act_publish_all.triggered.connect(
             lambda _checked=False: self.do_publish(False, "all"))
 
+        bar.addAction(self.act_workspace_timing)
+        bar.addAction(self.act_workspace_graphics)
+        bar.addSeparator()
+
+        self.timing_context = QWidget(self)
+        timing_layout = QHBoxLayout(self.timing_context)
+        timing_layout.setContentsMargins(0, 0, 0, 0)
+        timing_layout.setSpacing(4)
+        timing_layout.addWidget(QLabel(" 字幕模板 "))
+        timing_layout.addWidget(self.style_box)
+        timing_layout.addWidget(self.style_edit)
+        timing_layout.addWidget(self.style_library)
+        timing_layout.addWidget(QLabel(" 字幕排布 "))
+        timing_layout.addWidget(self.mode_box)
+        bar.addWidget(self.timing_context)
+
+        self.graphics_context = QWidget(self)
+        graphics_layout = QHBoxLayout(self.graphics_context)
+        graphics_layout.setContentsMargins(0, 0, 0, 0)
+        graphics_layout.setSpacing(4)
+        self.card_preset_box = QComboBox()
+        self.card_preset_box.setMinimumWidth(150)
+        self.card_preset_box.setToolTip("新建图文卡的默认模板；下拉即记住")
+        for entry in docmod.template_entries("card"):
+            self.card_preset_box.addItem(entry["name"], entry["id"])
+        if not self.card_preset_box.count():
+            self.card_preset_box.addItem("（无卡片模板）", "")
+        self.card_new_button = QPushButton("新建卡片")
+        self.card_new_button.setIcon(themed_icon("list-add", "document-new"))
+        self.card_new_button.setToolTip("以当前播放头为起点，按左侧模板新建一张图文卡")
+        self.card_new_button.clicked.connect(
+            lambda _checked=False: self.card_panel.add_card(
+                self.card_preset_box.currentData() or ""))
+        self.card_library_button = QPushButton()
+        self.card_library_button.setIcon(
+            self.style().standardIcon(self.style().StandardPixmap.SP_DirOpenIcon))
+        self.card_library_button.setToolTip("模板库：字幕 / 图文卡 / 人名条")
+        self.card_library_button.clicked.connect(self.open_library)
+        graphics_layout.addWidget(QLabel(" 卡片模板 "))
+        graphics_layout.addWidget(self.card_preset_box)
+        graphics_layout.addWidget(self.card_new_button)
+        graphics_layout.addWidget(self.card_library_button)
+        bar.addWidget(self.graphics_context)
+        self.graphics_context.hide()
+
         spacer = QWidget(self)
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
-        bar.addSeparator()
-        bar.addAction(self.act_workspace_timing)
-        bar.addAction(self.act_workspace_graphics)
         bar.addSeparator()
         bar.addAction(self.act_publish)
         more = QToolButton(self)
@@ -426,6 +462,7 @@ class MainWindow(QMainWindow):
                        self.act_rebuild):
             more_menu.addAction(action)
         more.setMenu(more_menu)
+        self.more_button = more
         bar.addWidget(more)
 
         self.kino_label = QToolButton(self)
@@ -1945,6 +1982,7 @@ class MainWindow(QMainWindow):
             self._reload_styles()
             if accepted and dialog.chosen == dialog.saved_template:
                 self._style_changed(dialog.saved_template)
+        self._reload_card_presets()
         self.statusBar().showMessage(dialog.note or "模板库已更新")
 
     def _edit_template_entry(self, entry: dict) -> str:
@@ -2758,6 +2796,9 @@ class MainWindow(QMainWindow):
         self.workspace_mode = mode
         self.act_workspace_timing.setChecked(mode == "timing")
         self.act_workspace_graphics.setChecked(mode == "graphics")
+        self.timing_context.setVisible(mode == "timing")
+        self.graphics_context.setVisible(mode == "graphics")
+        self.more_button.setVisible(mode == "timing")
         key = "cue" if mode == "timing" else "card"
         index = self.view_box.findData(key)
         if index >= 0 and self.view_filter != key:
