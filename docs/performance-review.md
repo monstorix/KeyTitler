@@ -20,7 +20,7 @@
 - `paintEvent()` 平时只 `drawPixmap` + 播放头/光标两条线；
 - `set_playhead()` / `set_cursor()` 对 1e-4 秒内的重复值直接返回；
 - 缓存判定用逻辑尺寸 `_bg_for`，不再用 `QPixmap.size()` 与控件尺寸比较（HiDPI 下前者是设备像素，会永远不相等）；
-- HiDPI：按 `devicePixelRatioF()` 建图，`setDevicePixelRatio()` + `painter.scale()`，不糊。
+- HiDPI：按 `devicePixelRatioF()` 建图并 `setDevicePixelRatio()`；QPainter 已按逻辑像素自动缩放，**不再**手动 `painter.scale()`（否则会二次缩放、波形被裁到下半屏）。缓存键包含 DPR，跨屏切换会重建。
 
 实测（离屏，2000 句）：首帧背景 **36 ms**，之后每次走带 **0.118 ms**。2× DPR 下连续 3 次 `render()` 只重建 1 次。
 
@@ -91,5 +91,5 @@
 
 - `cd timing && QT_QPA_PLATFORM=offscreen HOME=/tmp/tfx-home python3 -B tests/selftest.py`：**802 项全过**。
 - 性能回归用例在 `tests/selftest.py::test_perf_guards` 与 `test_player_stop_and_limit`：峰值列值、背景缓存不因走带失效、`set_document` 失效、扫描 TTL、音频缓存路径、暂停不等 `ffplay`、播完不跳 0。
-- 离屏 HiDPI 验证：`QT_SCALE_FACTOR=2` 连续 3 次 render 只重建 1 次背景。
+- 离屏 HiDPI 验证：`QT_SCALE_FACTOR=2` 连续 3 次 render 只重建 1 次背景；200% 下波形垂直居中且铺满宽度。
 - `ffplay` 实测：3 秒 WAV 播放位置按 0.2 s 递增，`stop()` 15 ms。

@@ -79,6 +79,7 @@ class Waveform(QWidget):
         self.setMinimumWidth(200)
         self.setMouseTracking(True)
         self._bg = None
+        self._bg_for = None
         self._drag = None          # (cue index, "start"|"end")
         self._hover_edge = None
 
@@ -277,9 +278,10 @@ class Waveform(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event) -> None:
-        if self._bg is None or self._bg_for != (self.width(), self.height()):
+        ratio = max(1.0, self.devicePixelRatioF())
+        if self._bg is None or self._bg_for != (self.width(), self.height(), ratio):
             self._bg = self._build_background()
-            self._bg_for = (self.width(), self.height())
+            self._bg_for = (self.width(), self.height(), ratio)
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self._bg)
         height = self.height()
@@ -296,8 +298,9 @@ class Waveform(QWidget):
         pixmap = QPixmap(int(self.width() * ratio), int(self.height() * ratio))
         pixmap.setDevicePixelRatio(ratio)
         pixmap.fill(QColor(24, 26, 30))
+        # QPainter on a pixmap with devicePixelRatio already works in logical
+        # pixels; scaling here would apply the ratio twice and clip the drawing.
         painter = QPainter(pixmap)
-        painter.scale(ratio, ratio)
         width = self.width()
         height = self.height()
         mid = height / 2.0
