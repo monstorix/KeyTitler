@@ -952,8 +952,8 @@ class StyleDialog(QDialog):
                                    copy.deepcopy(self.base_template),
                                    document.style_override))
         self.draft = self.style_template
-        self.base_nameplate = tplmod.normalize(docmod.nameplate_spec())
-        self.spec = docmod.nameplate_spec(document.nameplate_override)
+        self.base_nameplate = tplmod.normalize(docmod.nameplate_spec_for(document))
+        self.spec = docmod.nameplate_spec_for(document)
         self.page_for: dict = {}
         self.sub_page = None
         self.initial_structure = self._structure()
@@ -962,6 +962,13 @@ class StyleDialog(QDialog):
             self.card_form = FieldForm("卡片元数据", self.fields.get("card") or [],
                                        self.draft.get("card") or {}, self, columns=2)
             self.card_form.changed.connect(self._refresh_shared)
+        self.nameplate_form = None
+        if self.usage == "nameplate" and self.template_mode:
+            self.nameplate_form = FieldForm(
+                "人名条规则",
+                (self.fields.get("extras") or {}).get("nameplate") or [],
+                self.draft, self, columns=2)
+            self.nameplate_form.changed.connect(self._refresh_shared)
         self.asset = tplmod.template_asset(self.draft)
         self.designer_hint = QLabel("")
         self.designer_hint.setWordWrap(True)
@@ -1082,6 +1089,11 @@ class StyleDialog(QDialog):
                                               "type": "text"}],
                                 compositions=self.compositions,
                                 baseline=self.base_nameplate)
+        self.np_rules_form = FieldForm(
+            "合并规则",
+            (self.fields.get("extras") or {}).get("nameplate") or [],
+            self.spec, np_page, columns=2)
+        np_layout.addWidget(self.np_rules_form)
         np_layout.addWidget(self.np_page, 1)
         self.stack.addWidget(np_page)
         self.np_container = np_page
@@ -1126,6 +1138,8 @@ class StyleDialog(QDialog):
         properties_layout.addWidget(self.designer_hint)
         if self.card_form is not None:
             properties_layout.addWidget(self.card_form)
+        if self.nameplate_form is not None:
+            properties_layout.addWidget(self.nameplate_form)
         properties_layout.addLayout(actions)
         properties_layout.addWidget(self.clip_warning)
         properties_layout.addWidget(self.stack, 1)
@@ -1231,7 +1245,7 @@ class StyleDialog(QDialog):
         page = self.page_for.get(clip["id"])
         if page is None:
             clip_fields = (self.fields.get("clip_card")
-                           if self.usage == "card" else None)
+                           if self.usage in ("card", "nameplate") else None)
             page = ClipPage(self.draft, clip["id"], self.fields,
                             self.sample_lines, self, share=True,
                             clip_fields=clip_fields,
@@ -1392,10 +1406,22 @@ class StyleDialog(QDialog):
             card.update(self.card_form.values())
             self.draft["card"] = card
             self.draft["usage"] = "card"
+        if self.nameplate_form is not None:
+            self.draft.update(self.nameplate_form.values())
+            self.draft["usage"] = "nameplate"
         return tplmod.normalize(copy.deepcopy(self.draft))
 
     def nameplate_override(self) -> dict:
-        return self.np_page.values()
+        values = self.np_page.values() if self.np_page is not None else {}
+        if self.np_rules_form is not None:
+            changed = {key: value for key, value in self.np_rules_form.values().items()
+                       if self.spec.get(key) != value}
+            if changed:
+                if isinstance(values.get("template"), dict):
+                    values["template"].update(changed)
+                else:
+                    values.update(changed)
+        return values
 
     def _reset(self) -> None:
         self.reset = True
@@ -1415,6 +1441,11 @@ class StyleDialog(QDialog):
             merged["id"] = "cards/%s" % candidate
             merged["usage"] = "card"
             docmod.save_card_template(candidate, merged, name)
+        elif self.usage == "nameplate":
+            candidate = docmod.unique_nameplate_template_id(slug)
+            merged["id"] = candidate
+            merged["usage"] = "nameplate"
+            docmod.save_nameplate_template(candidate, merged, name)
         else:
             existing = set(docmod.style_ids())
             candidate = slug

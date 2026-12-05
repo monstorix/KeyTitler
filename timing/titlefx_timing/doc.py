@@ -231,6 +231,7 @@ class Document:
     style_override: dict = field(default_factory=dict)   # 文档级样式覆盖（对话框改的项）
     nameplate: bool = False         # 同期声/现场声旁边加“姓名条”
     nameplate_track: str = ""       # 留空 = 自动选一条非字幕轨
+    nameplate_template: str = ""    # 空=内置 data/nameplate.json；否则用户/插件 templates/nameplates/<id>
     nameplate_clips: list = field(default_factory=list)   # 上次生成的人名条剪辑（发布时先删）
     nameplate_sig: str = ""         # 上次人名条的结构指纹（一致就原地跳过，不反复重建）
     static_clips: list = field(default_factory=list)      # 固定文本剪辑（绑 fixed:…、不复制）
@@ -279,6 +280,7 @@ class Document:
                 "clean_punctuation": self.clean_punctuation,
                 "style_override": dict(self.style_override),
                 "nameplate": self.nameplate, "nameplate_track": self.nameplate_track,
+                "nameplate_template": self.nameplate_template,
                 "nameplate_clips": list(self.nameplate_clips),
                 "nameplate_sig": self.nameplate_sig,
                 "static_clips": list(self.static_clips),
@@ -337,6 +339,7 @@ class Document:
         doc.style_override = dict(data.get("style_override") or {})
         doc.nameplate = bool(data.get("nameplate", False))
         doc.nameplate_track = data.get("nameplate_track") or ""
+        doc.nameplate_template = str(data.get("nameplate_template") or "")
         doc.nameplate_clips = [int(value) for value in data.get("nameplate_clips") or []]
         doc.nameplate_sig = str(data.get("nameplate_sig") or "")
         doc.static_clips = [int(value) for value in data.get("static_clips") or []]
@@ -452,10 +455,13 @@ def _json_dirs() -> list:
 
 
 def _template_dirs(usage: str | None = None) -> list:
-    """按用途给出查找目录；图文卡只在各自的 `cards/` 子目录里找。"""
+    """按用途给出查找目录；图文卡/人名条只在各自的子目录里找。"""
     if usage == "card":
         return [os.path.join(template_dir(), "cards"),
                 os.path.join(TEMPLATE_DIRS[0], "cards")]
+    if usage == "nameplate":
+        return [os.path.join(template_dir(), "nameplates"),
+                os.path.join(TEMPLATE_DIRS[0], "nameplates")]
     return _json_dirs()
 
 
@@ -469,6 +475,23 @@ def load_template(template_id: str, usage: str | None = None):
     if name.startswith("cards/"):
         name = name[len("cards/"):]
     if not name:
+        return None
+    if usage == "nameplate":
+        for folder in _template_dirs("nameplate"):
+            path = os.path.join(folder, "%s.json" % name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    loaded = tplmod.normalize(json.load(handle))
+            except (OSError, ValueError):
+                continue
+            if tplmod.infer_usage(loaded) != "nameplate":
+                continue
+            source = "user" if os.path.dirname(path).startswith(template_dir()) else "plugin"
+            return loaded, source
+        if name in ("", "default"):
+            return tplmod.normalize(load_nameplate()), "plugin"
         return None
     for folder in _template_dirs(usage):
         path = os.path.join(folder, "%s.json" % name)
@@ -557,6 +580,15 @@ def template_entries(usage: str | None = None) -> list:
                             "source": "plugin" if builtin else "user",
                             "builtin": builtin,
                             "asset": tplmod.template_asset(template)})
+    if usage in (None, "", "nameplate"):
+        for nameplate_id in nameplate_template_ids():
+            template = load_nameplate_template(nameplate_id)
+            builtin = nameplate_id == "default" and not is_user_nameplate_template(nameplate_id)
+            entries.append({"id": nameplate_id, "usage": "nameplate",
+                            "name": str(template.get("name") or nameplate_id),
+                            "source": "plugin" if builtin else "user",
+                            "builtin": builtin,
+                            "asset": tplmod.template_asset(template)})
     return entries
 
 
@@ -602,6 +634,99 @@ def save_card_template(template_id: str, template: dict, name: str = "",
         json.dump(data, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     return path
+
+
+def nameplate_template_dir() -> str:
+    """用户人名条模板目录：`~/.local/share/titlefx/templates/nameplates`。"""
+    return os.path.join(TEMPLATE_DIRS[-1], "nameplates")
+
+
+def nameplate_template_ids() -> list:
+    """内置 `default` + 用户/插件 `templates/nameplates/*.json`。"""
+    found = []
+    for folder in _template_dirs("nameplate"):
+        if not os.path.isdir(folder):
+            continue
+        for name in os.listdir(folder):
+            if name.endswith(".json") and name[:-5] not in found:
+                found.append(name[:-5])
+    found = [name for name in found if name != "default"]
+    return ["default"] + sorted(found)
+
+
+def is_user_nameplate_template(template_id: str) -> bool:
+    return os.path.isfile(os.path.join(nameplate_template_dir(),
+                                       "%s.json" % template_id))
+
+
+def load_nameplate_template(template_id: str = "default") -> dict:
+    """读人名条模板；`default` 找不到用户覆盖时回落到 `data/nameplate.json`。"""
+    name = str(template_id or "default").strip() or "default"
+    for folder in _template_dirs("nameplate"):
+        path = os.path.join(folder, "%s.json" % name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                loaded = tplmod.normalize(json.load(handle))
+        except (OSError, ValueError):
+            continue
+        if tplmod.infer_usage(loaded) == "nameplate":
+            return loaded
+    if name == "default":
+        return tplmod.normalize(load_nameplate())
+    return {}
+
+
+def unique_nameplate_template_id(base: str) -> str:
+    stem = "".join(char for char in str(base or "").strip()
+                   if char.isalnum() or char in "_-")
+    stem = stem or "nameplate"
+    used = set(nameplate_template_ids())
+    if stem not in used:
+        return stem
+    index = 2
+    while "%s_%d" % (stem, index) in used:
+        index += 1
+    return "%s_%d" % (stem, index)
+
+
+def save_nameplate_template(template_id: str, template: dict, name: str = "",
+                            folder: str | None = None) -> str:
+    """把人名条模板另存到用户目录；返回写入路径。"""
+    target_dir = folder or nameplate_template_dir()
+    os.makedirs(target_dir, exist_ok=True)
+    data = tplmod.normalize(copy.deepcopy(template or {}))
+    data["id"] = template_id
+    data["name"] = name or template_id
+    data["template"] = True
+    data["usage"] = "nameplate"
+    path = os.path.join(target_dir, "%s.json" % template_id)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return path
+
+
+def rename_nameplate_template(template_id: str, name: str) -> bool:
+    if not is_user_nameplate_template(template_id):
+        return False
+    template = load_nameplate_template(template_id)
+    if not template:
+        return False
+    save_nameplate_template(template_id, template, name)
+    return True
+
+
+def delete_nameplate_template(template_id: str) -> bool:
+    path = os.path.join(nameplate_template_dir(), "%s.json" % template_id)
+    if not os.path.isfile(path):
+        return False
+    try:
+        os.unlink(path)
+    except OSError:
+        return False
+    return True
 
 
 def derive_card_template(style_id: str, template_id: str, name: str = "",
@@ -794,14 +919,64 @@ def import_template(path: str) -> str:
     return new_id
 
 
+def convert_template_usage(template: dict, usage: str) -> dict:
+    """把一份模板复制成另一种用途；不改原文件。
+
+    字幕/图文卡/人名条共享 elements/clips，但 copies/bind/track 与元数据语义不同：
+    转换只改这些“用法字段”，视觉元素原样保留。
+    """
+    data = tplmod.normalize(copy.deepcopy(template or {}))
+    usage = usage if usage in ("subtitle", "card", "nameplate") else "subtitle"
+    data["usage"] = usage
+    if usage != "card":
+        data.pop("card", None)
+    else:
+        data["card"] = dict({"mode": "static", "wrap": 0},
+                            **(data.get("card") or {}))
+    if usage == "nameplate":
+        data.setdefault("lead_frames", 2)
+        data.setdefault("lag_frames", 4)
+        data.setdefault("merge_gap_frames", 50)
+    for clip in data.get("clips") or []:
+        if usage == "card":
+            clip["copies"] = "per_block"
+            clip["bind"] = "cue.text"
+        elif usage == "nameplate":
+            clip["copies"] = "merged"
+            clip["bind"] = "cue.speaker"
+            clip["track"] = "above"
+        else:
+            clip["copies"] = "per_block"
+            clip["bind"] = "cue.text"
+            clip["track"] = "auto"
+    return data
+
+
 def load_nameplate() -> dict:
     """人名条规则：提前/延后帧、合并间隔与样式。"""
     return rulemod.load("nameplate", {})
 
 
-def nameplate_spec(override: dict | None = None) -> dict:
-    """人名条模板（已补齐缺省值）+ 文档级覆盖。"""
-    return tplmod.apply_override(tplmod.normalize(rulemod.load("nameplate", {})), override)
+def nameplate_spec(override: dict | None = None, template_id: str = "") -> dict:
+    """人名条模板（已补齐缺省值）+ 文档级覆盖。
+
+    `template_id` 为空/`default` 时用内置 `data/nameplate.json`；
+    其他 id 从 `templates/nameplates/` 读取（用户目录优先）。
+    """
+    if template_id and template_id != "default":
+        template = load_nameplate_template(template_id)
+    else:
+        template = load_nameplate()
+    if not template:
+        template = load_nameplate()      # 模板文件被删/换机：回落内置，不让发布拿到空模板
+    return tplmod.apply_override(tplmod.normalize(template), override)
+
+
+def nameplate_spec_for(document) -> dict:
+    """按文档当前选择的人名条模板取 spec；发布器和设计器共用。"""
+    override = getattr(document, "nameplate_override", {}) or {}
+    template = getattr(document, "nameplate_template", "") or ""
+    return nameplate_spec(override, template) if template else nameplate_spec(override)
 
 
 def language_ids() -> list:

@@ -1601,6 +1601,13 @@ class MainWindow(QMainWindow):
                 self._style_changed(dialog.chosen)
         if accepted and dialog.chosen_card:
             self.card_panel.add_card(dialog.chosen_card)
+        if accepted and dialog.chosen_nameplate:
+            self.document.nameplate_template = (
+                "" if dialog.chosen_nameplate == "default" else dialog.chosen_nameplate)
+            self.document.nameplate = True
+            self.document.nameplate_override = {}
+            self.dirty = True
+            self._refresh_all()
         if dialog.saved_template:
             self._reload_styles()
             if accepted and dialog.chosen == dialog.saved_template:
@@ -1622,8 +1629,12 @@ class MainWindow(QMainWindow):
                 return ""
             name = name.strip()
         if entry["builtin"]:
-            target = (docmod.unique_template_id(name) if usage == "subtitle"
-                      else docmod.unique_card_template_id(name))
+            if usage == "subtitle":
+                target = docmod.unique_template_id(name)
+            elif usage == "nameplate":
+                target = docmod.unique_nameplate_template_id(name)
+            else:
+                target = docmod.unique_card_template_id(name)
         else:
             target = entry["id"]
         holder = docmod.Document()
@@ -1639,6 +1650,8 @@ class MainWindow(QMainWindow):
             self._reload_styles()
             if self.document.style == target:
                 self._style_changed(target)
+        elif usage == "nameplate":
+            docmod.save_nameplate_template(target, full, name)
         else:
             docmod.save_card_template(target, full, name)
         return target

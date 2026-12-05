@@ -89,7 +89,7 @@ title_typewriter / title_text_box`）只是一组标题参数默认值，打轴�
 | **W1** | ✅ **完成 2026-12-05**：“从时间线接管…”对话框：扫描 V2+ 未记录标题（含未标记的宿主新建 Title）+ 勾选 + 批量接管为字幕/图文卡，时间自动回填；无关键帧的单条 Title 按整条一句处理 | 已有 `scan_tool_titles` / `title_cue_specs` / `title_card_fields` + 新 `scan_titles` / `adopt_titles` | 2 天 |
 | **W2** | ✅ **完成 2026-12-05**：“当前帧新建卡/字幕”半联动：以打轴台播放头为起点新建，卡片对话框用 `frame.view` 看开始帧；菜单/按钮入口 | 无新命令 | 1–2 天 |
 | **W3** | ✅ **完成 2026-12-05**：模板管理收敛为「标题设计器」（字幕/图文卡共用，人名条仍在同一设计器的页签里）；卡片元数据进设计器；模板库按「程序化模板 / 合成引用」标注与筛选；宿主 Inspector 退为预览 | `workflow-migration-review.md` P2 | 4–5 天 |
-| **W4** | 上游建议（见 §5）落地后，解锁“真双向”：`playhead.get`、`title.get`、`clip.duplicate`、脚本参数 | 需 Kinoklip 上游 | 视上游 |
+| **W4** | **暂缓（2026-12-05 决定）**：上游仍在迭代，不主动推动；`playhead.get`、`title.get`、`clip.duplicate`、脚本参数等落地后再启动 | 需 Kinoklip 上游 | 视上游 |
 
 ### W1 落地（2026-12-05）
 
@@ -123,6 +123,17 @@ title_typewriter / title_text_box`）只是一组标题参数默认值，打轴�
 - `TitleDesigner` 作为统一入口别名，旧 `StyleDialog` 调用保持不变。
 - 测试：`test_w3_designer`（标题/卡片元数据/卡片剪辑字段/资产识别/模板库筛选/卡片编辑入口）。
 
+### W3.1 边界补齐（2026-12-05）
+
+- 人名条成为独立模板：内置 `data/nameplate.json` 记为 `default`，用户模板落
+  `~/.local/share/titlefx/templates/nameplates/<id>.json`；`Document.nameplate_template`
+  随文档保存，发布走 `nameplate_spec_for(document)`。
+- 人名条规则（提前/延后/合并间隔）进设计器；文档模式下编辑文档覆盖，模板模式下写模板本体。
+- 模板库新增「人名条模板」筛选；「套用人名条」把模板写进当前文档并清空旧覆盖。
+- 新增「改为其他用途…」：复制模板并改写 `usage` 与 `copies/bind/track`，
+  不原地改原文件；字幕↔图文卡↔人名条都可复制。
+- 测试：`test_nameplate_template`（模板读写/文档持久化/设计器规则/模板库套用/跨用途转换）。
+
 ## 5. 上游建议清单（按收益排序，不主动推动）
 
 1. `playhead.get`（读当前帧）——让“当前帧新建/吸附到帧”不再手抄。
@@ -134,6 +145,9 @@ title_typewriter / title_text_box`）只是一组标题参数默认值，打轴�
 
 在这些落地之前，W1–W3 已经能把“宿主建 → 打轴台拉取/编辑/打轴/发布”的主链路走通，
 代价只是“宿主里的样式改不回、要按模板重绘”与“时间不能从播放头直接取”。
+
+> 2026-12-05 明确：上述上游能力**不主动推动、不在本地模拟**。上游仍在迭代，
+> 现在绕工程文件或猜选择集，等接口一变更得还债；W4 保持未启动。经验记录见 HANDOVER。
 
 ## 6. 边界与不变量（不破）
 

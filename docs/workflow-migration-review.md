@@ -183,7 +183,11 @@ def template_ids(usage) -> list[str]                    # 模板库/下拉用
 - 资产分类：`template_asset()` 把引用 `composition` 的模板标为「合成引用」，
   其余为「程序化模板」；模板库新增资产筛选与徽标，设计器顶部同步标注。
 - 宿主 Inspector 只作预览：视觉改在标题设计器，卡片对话框只负责时间、字段、转场实例值。
-- 未做：统一对象列表（P3）、nameplate 独立模板目录与规则编辑、跨 usage 一键另存（当前仍走派生/另存）。
+- 人名条独立模板（W3.1）：`data/nameplate.json` = `default`，用户模板在
+  `templates/nameplates/<id>.json`；`Document.nameplate_template` 随文档保存，
+  规则（提前/延后/合并间隔）进设计器。
+- 跨 usage：模板库「改为其他用途…」复制并改写 `usage/copies/bind/track`，不原地改。
+- 未做：统一对象列表（P3）；主界面“打轴列表混插卡片”的评估见 `docs/main-ui-review.md`。
 
 ---
 

@@ -1938,9 +1938,9 @@ def test_template_library():
     ids = docmod.style_ids()
     check("内置模板可列出", {"broadcast", "variety", "film"} <= set(ids), ids)
     entries = docmod.template_entries()
-    check("统一清单含字幕与图文卡",
-          {entry["usage"] for entry in entries} == {"subtitle", "card"}
-          and {"lower_third", "broadcast"} <= {entry["id"] for entry in entries},
+    check("统一清单含字幕、图文卡与人名条",
+          {entry["usage"] for entry in entries} == {"subtitle", "card", "nameplate"}
+          and {"lower_third", "broadcast", "default"} <= {entry["id"] for entry in entries},
           entries)
     image = render_style("broadcast")
     check("缩略图能渲染", not image.isNull() and image.width() == 176,
@@ -2151,6 +2151,112 @@ def test_w3_designer():
         if library is not None:
             library.close()
         docmod.delete_card_template(comp_id)
+    application.processEvents()
+
+
+def test_nameplate_template():
+    print("人名条模板")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.styledlg import StyleDialog
+    from titlefx_timing.templatelib import TemplateLibrary
+
+    default = docmod.load_nameplate_template("default")
+    check("内置人名条模板可读",
+          default.get("usage") == "nameplate"
+          and default.get("name") == "内置人名条"
+          and template.template_asset(default) == "procedural",
+          (default.get("usage"), default.get("name")))
+    check("默认人名条 spec 可读", docmod.nameplate_spec_for(docmod.Document())
+          .get("clips", [{}])[0].get("copies") == "merged")
+
+    np_id = docmod.unique_nameplate_template_id("_w3_np")
+    np_template = copy.deepcopy(default)
+    np_template["lead_frames"] = 7
+    np_template["elements"][0]["size"] = 44
+    try:
+        docmod.save_nameplate_template(np_id, np_template, "W3 人名条")
+        loaded = docmod.load_nameplate_template(np_id)
+        check("人名条模板另存可读",
+              loaded.get("lead_frames") == 7
+              and loaded.get("elements")[0].get("size") == 44,
+              (loaded.get("lead_frames"), loaded.get("elements")[0].get("size")))
+        document = docmod.Document(fps=25.0)
+        document.nameplate_template = np_id
+        spec = docmod.nameplate_spec_for(document)
+        check("文档选中人名条模板后生效",
+              spec.get("lead_frames") == 7
+              and spec["elements"][0].get("size") == 44,
+              (spec.get("lead_frames"), spec["elements"][0].get("size")))
+        document.nameplate_template = "_missing_nameplate"
+        fallback = docmod.nameplate_spec_for(document)
+        check("缺失人名条模板回落内置",
+              fallback.get("usage") == "nameplate" and fallback.get("clips"),
+              (fallback.get("usage"), fallback.get("clips")))
+        document.nameplate_template = np_id
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "_nameplate_test.json")
+        try:
+            document.save(path)
+            restored = docmod.Document.load(path)
+            check("人名条模板随文档保存",
+                  restored.nameplate_template == np_id, restored.nameplate_template)
+        finally:
+            if os.path.isfile(path):
+                os.unlink(path)
+
+        dialog = StyleDialog(document, None, None, template=loaded,
+                             template_mode=True, usage="nameplate")
+        check("人名条模板进统一设计器",
+              dialog.windowTitle() == "标题设计器 · 人名条模板",
+              dialog.windowTitle())
+        check("人名条规则可编辑",
+              dialog.nameplate_form is not None
+              and "lead_frames" in dialog.nameplate_form.widgets,
+              dialog.nameplate_form)
+        check("人名条模板剪辑不显示复制方式",
+              "copies" not in dialog.sub_page.clip_form.widgets,
+              list(dialog.sub_page.clip_form.widgets))
+        dialog.nameplate_form.widgets["lead_frames"].setValue(9)
+        full = dialog.full_template()
+        check("人名条规则写回模板",
+              full.get("usage") == "nameplate" and full.get("lead_frames") == 9,
+              (full.get("usage"), full.get("lead_frames")))
+        dialog.close()
+
+        library = TemplateLibrary(None)
+        library.usage_box.setCurrentIndex(library.usage_box.findData("nameplate"))
+        ids = [library.grid.item(index).data(0x0100)
+               for index in range(library.grid.count())]
+        check("模板库列出人名条模板", np_id in ids and "default" in ids, ids)
+        library.grid.setCurrentRow(0)
+        library._apply()
+        check("人名条模板选择走套用", library.chosen_nameplate
+              and not library.chosen and not library.chosen_card,
+              (library.chosen, library.chosen_card, library.chosen_nameplate))
+        library.close()
+    finally:
+        docmod.delete_nameplate_template(np_id)
+
+    converted = docmod.convert_template_usage(docmod.load_style("broadcast"),
+                                              "nameplate")
+    check("字幕模板可转为usage=nameplate",
+          converted.get("usage") == "nameplate"
+          and converted["clips"][0].get("copies") == "merged"
+          and converted["clips"][0].get("bind") == "cue.speaker"
+          and converted.get("lead_frames") == 2,
+          (converted.get("usage"), converted["clips"][0]))
+    back = docmod.convert_template_usage(docmod.load_card_template("lower_third"),
+                                         "subtitle")
+    check("图文卡模板可转为usage=subtitle",
+          back.get("usage") == "subtitle" and "card" not in back,
+          (back.get("usage"), back.get("card")))
     application.processEvents()
 
 
@@ -3890,6 +3996,7 @@ def main():
     test_template_library()
     test_template_edit()
     test_w3_designer()
+    test_nameplate_template()
     test_api()
     test_settings()
     test_manuscript_dialog()

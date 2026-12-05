@@ -2,7 +2,8 @@
 
 > 本文原为“左栏 clips、右栏合成预览”的设计稿。实现时改成**两栏**：左栏属性、右栏画布，
 > 输出剪辑用左栏顶部的下拉切换。2026-12-05 起，同一对话框统一为「标题设计器」：
-> 字幕模板、图文卡模板都从这里编辑，人名条仍是文档模式下的一个页签。
+> 字幕模板、图文卡模板、人名条模板都从这里编辑；人名条在文档模式下是页签，
+> 模板模式下可单独编辑规则与元素。
 > 下面是**现状**；没实现的设计项已明确标注，不再当作已完成。
 >
 > 代码：`timing/titlefx_timing/styledlg.py`、`template.py`、`publish.py`。
@@ -96,10 +97,12 @@
 | 用途 | `usage = subtitle / card / nameplate`；标题栏与顶部徽标显示“字幕模板 / 图文卡模板 / 字幕与人名条” |
 | 图文卡 | 左栏新增「卡片元数据」（模式/每行字数/页间转场），`full_template()` 写回 `template["card"]`；剪辑表单不显示 `copies` |
 | 资产 | `template.template_asset()`：有 `composition` 引用 = 合成引用，否则程序化模板；模板库可筛选、可看徽标 |
-| 保存 | 模板模式「保存模板」按 usage 存到 `styles/` 或 `templates/cards/`；内置模板从卡片对话框编辑时先另存为用户模板 |
+| 保存 | 模板模式「保存模板」按 usage 存到 `styles/`、`templates/cards/` 或 `templates/nameplates/`；内置模板从卡片对话框编辑时先另存为用户模板 |
+| 人名条 | `default` = 内置 `data/nameplate.json`；用户模板在 `templates/nameplates/`；规则（提前/延后/合并间隔）在模板模式左栏 |
+| 跨用途 | 模板库「改为其他用途…」复制并改写 `usage/copies/bind/track`，原文件不动 |
 | Inspector | 只作预览；视觉改动一律回标题设计器，卡片对话框只改时间/字段/转场实例值 |
 
-未做：统一对象列表（P3）、nameplate 独立模板目录与规则编辑、跨 usage 一键“另存为”。
+未做：统一对象列表（P3）；主界面混插卡片的评估见 `docs/main-ui-review.md`。
 
 ## 7. 验收（当前口径）
 

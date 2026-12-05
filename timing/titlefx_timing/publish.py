@@ -1746,7 +1746,7 @@ def publish_nameplates(session: _Session) -> None:
     会丢；时间、说话人、样式或轨道任一变化才重建。
     """
     document = session.doc
-    spec = docmod.nameplate_spec(document.nameplate_override)
+    spec = docmod.nameplate_spec_for(document)
     clip = tplmod.clip_by_role(spec, "nameplate") or {}
     text_element, extras, plate = session.parts(spec, "nameplate")
     anim = docmod.load_animation(spec.get("animation"))
@@ -2583,7 +2583,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     has_speaker = any(cue.kind in ("sync", "live") and cue.speaker.strip()
                       and cue.duration() > 0 for cue in document.cues)
     if document.nameplate and has_speaker:
-        session.validate_track_refs(docmod.nameplate_spec(document.nameplate_override))
+        session.validate_track_refs(docmod.nameplate_spec_for(document))
     # copies 是唯一真源，必须先于 force 判断：否则“块 → 逐条”切换时会沿用
     # 旧 mode 算出 force=False，旧块剪辑不删，新逐条剪辑叠上去变重影。
     first_style = session.style(document.cues[0].style) if document.cues else {}

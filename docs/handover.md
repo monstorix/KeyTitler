@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **678** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **692** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   678 项无界面自检（FakeKino）
+  tests/selftest.py                   692 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -171,7 +171,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 678 项，全绿才提交
+python3 -B tests/selftest.py           # 692 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -198,6 +198,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | `docs/timeline-sync-review.md` | 时间线已有标题的读取/接管/轻对账（M5.1–M5.4） |
 | `docs/workflow-migration-review.md` | 模板融合（usage）+ 工作流研判（模式化/统一列表/宿主联动） |
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
+| `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（2026-12-05，未实施） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
 | `docs/review-2026-12-04-fixes.md` | P0/P1/P2 修正记录与 M1–M6 落地记录 |
 
@@ -216,6 +217,10 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 6. **画布与发布同源**：同一份 `resolve()`/绘制函数，底板压底必须两边一致。
 7. **图标不造资源**：主题优先、标准图标兜底。
 8. **token 不进日志/仓库**：只读环境或本地文件，错误信息打码。
+9. **上游能力暂缓（2026-12-05 明确）**：`playhead.get` / `title.get` / `clip.duplicate` /
+   `comp.*` / `transport.*` / 批量撤销分组等，上游仍在迭代，不主动推动、不在本地模拟；
+   W4 保持未启动。经验：用“当前帧新建 + 时间线批量接管”覆盖半联动需求，
+   不靠猜选择集或改工程 JSON 绕过。
 
 ## 13. 踩坑清单（按出现过的问题）
 
@@ -263,6 +268,9 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 - **W3 统一标题设计器**（2026-12-05 已完成）：`StyleDialog` 统一为「标题设计器」，字幕/图文卡共用；
   图文卡模板可直接编辑卡片元数据（模式/字数/转场）；模板库按「程序化/合成引用」筛选与标注；
   `CardDialog` 新增「编辑模板…」；宿主 Inspector 只作预览。见 `docs/workflow-ideal.md`。
+- **W3.1 边界补齐**（2026-12-05）：人名条独立模板（`templates/nameplates/`，`default` 为内置），
+  `Document.nameplate_template` 随文档保存，规则进设计器；模板库「改为其他用途…」支持
+  字幕/图文卡/人名条跨用途复制。见 `docs/workflow-ideal.md`。
 - 模板融合（T1/T3）：模板库已统一列出字幕与图文卡，支持用途筛选、图文卡缩略图、
   “新建卡片”入口，以及从字幕样式“派生为图文卡”（继承版式/配色/底板）；
   用户卡片模板在 `~/.local/share/titlefx/templates/cards/`。
@@ -276,7 +284,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 678 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 692 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；
