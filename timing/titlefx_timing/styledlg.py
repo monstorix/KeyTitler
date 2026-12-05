@@ -447,7 +447,7 @@ class ClipPage(QWidget):
 
     def __init__(self, template: dict, clip_id: str, fields: dict, lines=(), parent=None,
                  clip_fields: list | None = None, share: bool = False, compositions=(),
-                 baseline: dict | None = None):
+                 baseline: dict | None = None, snapshot=None):
         super().__init__(parent)
         self.fields = fields
         self.draft = template if share else tplmod.normalize(copy.deepcopy(template))
@@ -460,6 +460,7 @@ class ClipPage(QWidget):
         self.original_structure = self.structure()
         self._element_forms: dict = {}
         self._form_defaults: dict = {}
+        self.snapshot = snapshot or (lambda: None)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -815,6 +816,7 @@ class ClipPage(QWidget):
     # ---- 增删/排序 ----
     def add_element(self, kind: str) -> None:
         self._flush()
+        self.snapshot()
         self._warn("")
         used = {element["id"] for element in self.draft.get("elements") or []}
         index = 1
@@ -831,6 +833,7 @@ class ClipPage(QWidget):
 
     def remove_element(self) -> None:
         self._flush()
+        self.snapshot()
         row = self.list.currentRow()
         ids = self.element_ids()
         if row < 0 or row >= len(ids):
@@ -1088,7 +1091,8 @@ class StyleDialog(QDialog):
                                              {"key": "media", "label": "动画底板",
                                               "type": "text"}],
                                 compositions=self.compositions,
-                                baseline=self.base_nameplate)
+                                baseline=self.base_nameplate,
+                                snapshot=lambda: self.canvas.snapshot())
         self.np_rules_form = FieldForm(
             "合并规则",
             (self.fields.get("extras") or {}).get("nameplate") or [],
@@ -1208,12 +1212,14 @@ class StyleDialog(QDialog):
         self.canvas.update()
 
     def _canvas_text(self, element_id: str, text: str) -> None:
+        self.canvas.snapshot()
         page = self.current_page()
         if page is not None:
             page.set_element_text(element_id, text)
         self.canvas.update()
 
     def _canvas_create(self, element: dict) -> None:
+        self.canvas.snapshot()
         page = self.current_page()
         if page is not None:
             page.add_element_dict(element)
@@ -1228,6 +1234,7 @@ class StyleDialog(QDialog):
         self._refresh_shared()
 
     def _canvas_delete(self, element_id: str) -> None:
+        self.canvas.snapshot()
         page = self.current_page()
         if page is not None:
             page.remove_by_id(element_id)
@@ -1250,7 +1257,8 @@ class StyleDialog(QDialog):
                             self.sample_lines, self, share=True,
                             clip_fields=clip_fields,
                             compositions=self.compositions,
-                            baseline=self.base_template)
+                            baseline=self.base_template,
+                            snapshot=lambda: self.canvas.snapshot())
             page.changed.connect(self._refresh_shared)
             page.selected.connect(self.canvas.set_selected)
             self.stack.addWidget(page)

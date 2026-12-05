@@ -215,6 +215,11 @@ class CanvasEditor(QWidget):
         self._emit_undo_state()
         self.update()
 
+    def snapshot(self) -> None:
+        """外部改了草稿（加/删图层、改字）前压一份，供撤销。"""
+        if self.draft:
+            self._snapshot()
+
     def set_selected(self, element_id: str) -> None:
         if element_id == self.selected_id:
             return
