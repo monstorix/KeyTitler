@@ -546,7 +546,8 @@ def template_entries(usage: str | None = None) -> list:
             entries.append({"id": style_id, "usage": "subtitle",
                             "name": str(template.get("name") or style_id),
                             "source": "plugin" if builtin else "user",
-                            "builtin": builtin})
+                            "builtin": builtin,
+                            "asset": tplmod.template_asset(template)})
     if usage in (None, "", "card"):
         for card_id in card_template_ids():
             template = load_card_template(card_id)
@@ -554,7 +555,8 @@ def template_entries(usage: str | None = None) -> list:
             entries.append({"id": card_id, "usage": "card",
                             "name": str(template.get("name") or card_id),
                             "source": "plugin" if builtin else "user",
-                            "builtin": builtin})
+                            "builtin": builtin,
+                            "asset": tplmod.template_asset(template)})
     return entries
 
 

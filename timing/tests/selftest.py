@@ -855,7 +855,8 @@ def test_dialog():
     check("右栏切到人名条", dialog.stack.currentWidget() is dialog.np_container,
           type(dialog.stack.currentWidget()).__name__)
     check("人名条页不带旧预览控件", not hasattr(dialog.np_page, "preview"))
-    check("标题不带版本号", dialog.windowTitle() == "字幕样式", dialog.windowTitle())
+    check("标题走统一设计器", dialog.windowTitle() == "标题设计器 · 字幕与人名条",
+          dialog.windowTitle())
     dialog.clip_box.setCurrentIndex(0)
     check("右栏切回字幕", dialog.stack.currentWidget() is dialog.sub_page,
           type(dialog.stack.currentWidget()).__name__)
@@ -2048,6 +2049,111 @@ def test_template_edit():
     application.processEvents()
 
 
+def test_w3_designer():
+    print("统一标题设计器")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.styledlg import StyleDialog, TitleDesigner
+    from titlefx_timing.templatelib import TemplateLibrary
+
+    check("TitleDesigner 是统一入口", TitleDesigner is StyleDialog)
+    document = docmod.Document(fps=25.0)
+    card = docmod.load_card_template("lower_third")
+    dialog = StyleDialog(document, None, None, template=card,
+                         template_mode=True, usage="card")
+    check("图文卡模板进统一设计器",
+          dialog.windowTitle() == "标题设计器 · 图文卡模板", dialog.windowTitle())
+    check("有卡片元数据表单",
+          dialog.card_form is not None and "mode" in dialog.card_form.widgets,
+          dialog.card_form)
+    check("卡片剪辑不显示复制方式",
+          "copies" not in dialog.sub_page.clip_form.widgets,
+          list(dialog.sub_page.clip_form.widgets))
+    mode_box = dialog.card_form.widgets["mode"]
+    mode_box.setCurrentIndex(mode_box.findData("pages"))
+    full = dialog.full_template()
+    check("卡片模式写回模板",
+          full.get("usage") == "card" and (full.get("card") or {}).get("mode") == "pages",
+          (full.get("usage"), full.get("card")))
+    check("设计器标出资产类型", "程序化模板" in dialog.designer_hint.text(),
+          dialog.designer_hint.text())
+    dialog.close()
+
+    comp = copy.deepcopy(card)
+    comp["clips"][0]["composition"] = "Node A"
+    check("合成引用识别", template.template_asset(comp) == "composition",
+          template.template_asset(comp))
+    comp_dialog = StyleDialog(document, None, None, template=comp,
+                              template_mode=True, usage="card")
+    check("设计器标出合成引用", "合成引用" in comp_dialog.designer_hint.text(),
+          comp_dialog.designer_hint.text())
+    comp_dialog.close()
+
+    card_dialog = cardui.CardDialog(document, template_id="lower_third")
+    check("卡片对话框有编辑模板入口",
+          card_dialog.edit_template_button.text() == "编辑模板…",
+          card_dialog.edit_template_button.text())
+    card_dialog.close()
+
+    user_id = docmod.unique_card_template_id("_w3_user")
+    from titlefx_timing import styledlg
+    original_designer = styledlg.TitleDesigner
+
+    class _FakeDesigner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def exec(self):
+            return 1
+
+        def full_template(self):
+            changed = copy.deepcopy(card)
+            changed["card"] = dict(changed.get("card") or {}, mode="pages")
+            return changed
+
+    try:
+        docmod.save_card_template(user_id, card, "W3 用户卡")
+        user_dialog = cardui.CardDialog(document, template_id=user_id)
+        styledlg.TitleDesigner = _FakeDesigner
+        user_dialog._edit_template()
+        styledlg.TitleDesigner = original_designer
+        check("卡片对话框保存模板后切换",
+              user_dialog.template_box.currentData() == user_id
+              and (docmod.load_card_template(user_id).get("card") or {}).get("mode")
+              == "pages",
+              (user_dialog.template_box.currentData(),
+               (docmod.load_card_template(user_id).get("card") or {}).get("mode")))
+        user_dialog.close()
+    finally:
+        styledlg.TitleDesigner = original_designer
+        docmod.delete_card_template(user_id)
+
+    comp_id = docmod.unique_card_template_id("_w3_comp")
+    library = None
+    try:
+        docmod.save_card_template(comp_id, comp, "W3 合成")
+        library = TemplateLibrary(None)
+        library.asset_box.setCurrentIndex(
+            library.asset_box.findData("composition"))
+        ids = [library.grid.item(index).data(Qt.UserRole)
+               for index in range(library.grid.count())]
+        check("模板库按合成资产筛选", comp_id in ids, ids)
+        labels = [library.grid.item(index).text()
+                  for index in range(library.grid.count())]
+        check("合成资产带徽标", any("合成" in text for text in labels), labels)
+    finally:
+        if library is not None:
+            library.close()
+        docmod.delete_card_template(comp_id)
+    application.processEvents()
+
+
 def test_clip_effects():
     print("剪辑特效链")
     original = docmod.load_style
@@ -2312,7 +2418,7 @@ def test_w2_current_frame():
 
     class _FakeCardDialog:
         def __init__(self, document, card=None, template_id="", parent=None,
-                     start_frame=None, kino=None):
+                     start_frame=None, kino=None, compositions=None):
             seen["start"] = start_frame
 
         def exec(self):
@@ -3717,7 +3823,7 @@ def test_card_ui():
 
     class _FakeCardDialog:
         def __init__(self, document, card=None, template_id="", parent=None,
-                     start_frame=None, kino=None):
+                     start_frame=None, kino=None, compositions=None):
             seen["template"] = template_id
             seen["start_frame"] = start_frame
 
@@ -3783,6 +3889,7 @@ def main():
     test_main_menu()
     test_template_library()
     test_template_edit()
+    test_w3_designer()
     test_api()
     test_settings()
     test_manuscript_dialog()

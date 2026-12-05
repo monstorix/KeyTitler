@@ -16,6 +16,22 @@
       "tooltip": "仅在有动画/合成底板时生效；填同一条轨可让多个剪辑共享底板轨" },
     { "key": "media", "label": "动画底板", "type": "text" }
   ],
+  "clip_card": [
+    { "key": "name", "label": "名称", "type": "text" },
+    { "key": "track", "label": "轨道", "type": "text",
+      "placeholder": "auto / above / V4",
+      "tooltip": "auto=按角色自动选轨；V4=指定轨（必须已存在，缺轨会拒绝发布）" },
+    { "key": "plate_track", "label": "底板轨", "type": "text",
+      "placeholder": "auto / V2",
+      "tooltip": "仅在有动画/合成底板时生效；填同一条轨可让多个剪辑共享底板轨" }
+  ],
+  "card": [
+    { "key": "mode", "label": "模式", "type": "combo",
+      "options": [["单条", "static"], ["滚动", "scroll"], ["翻页", "pages"]] },
+    { "key": "wrap", "label": "每行字数", "type": "int", "min": 0, "max": 200 },
+    { "key": "transition", "label": "页间转场", "type": "combo",
+      "options": [["擦除", "wipe"], ["推移", "push"], ["叠化", "cross_dissolve"]] }
+  ],
   "layout": [
     { "key": "x", "label": "组位置 X", "type": "float", "min": -1, "max": 2, "step": 0.005, "decimals": 3 },
     { "key": "y", "label": "组位置 Y", "type": "float", "min": -1, "max": 2, "step": 0.005, "decimals": 3 }

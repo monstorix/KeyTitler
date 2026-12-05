@@ -71,11 +71,12 @@ class CardDialog(QDialog):
     """一张图文卡的编辑框：模板、时间、字段、轨道、翻页转场、预览。"""
 
     def __init__(self, document, card=None, template_id: str = "", parent=None,
-                 start_frame: int | None = None, kino=None):
+                 start_frame: int | None = None, kino=None, compositions=()):
         super().__init__(parent)
         self.document = document
         self.card = card
         self.kino = kino
+        self.compositions = list(compositions or ())
         self._start_frame = (max(0, int(start_frame))
                              if start_frame is not None else None)
         self._fields = copy.deepcopy((card.fields if card else {}) or {})
@@ -100,8 +101,12 @@ class CardDialog(QDialog):
         self.save_template_button = QPushButton("存为模板…")
         self.save_template_button.setToolTip("把当前模板另存到用户模板目录，之后可重复使用")
         self.save_template_button.clicked.connect(self._save_template)
+        self.edit_template_button = QPushButton("编辑模板…")
+        self.edit_template_button.setToolTip("在统一标题设计器里改视觉；这里只填时间和字段")
+        self.edit_template_button.clicked.connect(self._edit_template)
         template_row = QHBoxLayout()
         template_row.addWidget(self.template_box, 1)
+        template_row.addWidget(self.edit_template_button)
         template_row.addWidget(self.save_template_button)
 
         self.start_spin = QSpinBox()
@@ -287,6 +292,40 @@ class CardDialog(QDialog):
         self.template_box.blockSignals(False)
         self._template_id = template_id
         QMessageBox.information(self, "存为模板", "已保存：\n%s" % path)
+
+    def _edit_template(self) -> None:
+        """把卡片模板送进统一标题设计器；内置模板先另存为用户模板。"""
+        template_id = self.template_box.currentData() or self._template_id
+        template = docmod.load_card_template(template_id)
+        if not template:
+            QMessageBox.warning(self, "编辑模板", "当前卡片模板不存在。")
+            return
+        from .styledlg import TitleDesigner
+
+        builtin = not docmod.is_user_card_template(template_id)
+        name = str(template.get("name") or template_id)
+        target = template_id
+        if builtin:
+            name, ok = QInputDialog.getText(
+                self, "编辑模板", "内置模板先另存为用户模板，名字：", text=name)
+            if not ok or not name.strip():
+                return
+            name = name.strip()
+            target = docmod.unique_card_template_id(name)
+        dialog = TitleDesigner(self.document, self, compositions=self.compositions,
+                               template=template, template_mode=True, usage="card")
+        if dialog.exec() != QDialog.Accepted:
+            return
+        docmod.save_card_template(target, dialog.full_template(), name)
+        self.template_box.blockSignals(True)
+        if self.template_box.findData(target) < 0:
+            self.template_box.addItem(target, target)
+        self.template_box.setCurrentIndex(self.template_box.findData(target))
+        self.template_box.blockSignals(False)
+        self._template_id = target
+        self._rebuild_fields()
+        self._update_transition_state()
+        self._update_preview()
 
     def _update_transition_state(self) -> None:
         pages = _mode(self._template()) == "pages"
@@ -534,6 +573,7 @@ class CardPanel(QWidget):
         self._selected_id = None
         self.kino = None
         self.current_frame = None
+        self.compositions = ()
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["开始", "结束", "模板", "模式", "内容"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -631,7 +671,8 @@ class CardPanel(QWidget):
             except Exception:
                 start_frame = None
         dialog = CardDialog(self.document, template_id=template, parent=self,
-                            start_frame=start_frame, kino=self.kino)
+                            start_frame=start_frame, kino=self.kino,
+                            compositions=self._composition_list())
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.result_values()
@@ -652,7 +693,8 @@ class CardPanel(QWidget):
             except Exception:
                 start_frame = None
         dialog = CardDialog(self.document, card=card, parent=self,
-                            start_frame=start_frame, kino=self.kino)
+                            start_frame=start_frame, kino=self.kino,
+                            compositions=self._composition_list())
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.result_values()
@@ -673,6 +715,15 @@ class CardPanel(QWidget):
         self.document.cards = [item for item in self.document.cards if item.id != card.id]
         self._selected_id = None
         self._changed()
+
+    def _composition_list(self) -> list:
+        value = self.compositions
+        if callable(value):
+            try:
+                return list(value())
+            except Exception:
+                return []
+        return list(value or ())
 
     def _changed(self) -> None:
         self.refresh()

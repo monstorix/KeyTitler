@@ -136,6 +136,18 @@ def infer_usage(template: dict) -> str:
     return "subtitle"
 
 
+def template_asset(template: dict) -> str:
+    """资产类型：引用宿主节点合成 → `composition`，其余都是 `procedural`。
+
+    模板库用它分“合成引用 / 程序化模板”两类；一个模板只要有一个剪辑引用
+    composition，就视为合成资产。
+    """
+    for clip in (template or {}).get("clips") or []:
+        if str(clip.get("composition") or "").strip():
+            return "composition"
+    return "procedural"
+
+
 def apply_override(template: dict, override: dict | None) -> dict:
     """文档级覆盖。
 

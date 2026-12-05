@@ -915,12 +915,25 @@ def _sample_lines(document) -> tuple:
     return ("这是一条字幕示例", "看看位置对不对")
 
 
+USAGE_NAMES = {"subtitle": "字幕", "card": "图文卡", "nameplate": "人名条"}
+ASSET_NAMES = {"procedural": "程序化模板", "composition": "合成引用"}
+
+
 class StyleDialog(QDialog):
     def __init__(self, document, parent=None, compositions=None, template=None,
-                 template_mode: bool = False):
+                 template_mode: bool = False, usage: str = ""):
         super().__init__(parent)
         self.template_mode = bool(template_mode)
-        self.setWindowTitle("编辑模板" if self.template_mode else "字幕样式")
+        self.usage = str(usage or (tplmod.infer_usage(template)
+                                   if template is not None else "subtitle"))
+        if self.usage not in USAGE_NAMES:
+            self.usage = "subtitle"
+        if self.template_mode:
+            self.setWindowTitle("标题设计器 · %s模板" % USAGE_NAMES[self.usage])
+        elif self.usage == "subtitle":
+            self.setWindowTitle("标题设计器 · 字幕与人名条")
+        else:
+            self.setWindowTitle("标题设计器 · %s" % USAGE_NAMES[self.usage])
         self.compositions = list(compositions or [])
         self.setMinimumSize(1180, 720)
         self.resize(1280, 800)
@@ -944,6 +957,23 @@ class StyleDialog(QDialog):
         self.page_for: dict = {}
         self.sub_page = None
         self.initial_structure = self._structure()
+        self.card_form = None
+        if self.usage == "card":
+            self.card_form = FieldForm("卡片元数据", self.fields.get("card") or [],
+                                       self.draft.get("card") or {}, self, columns=2)
+            self.card_form.changed.connect(self._refresh_shared)
+        self.asset = tplmod.template_asset(self.draft)
+        self.designer_hint = QLabel("")
+        self.designer_hint.setWordWrap(True)
+        self.designer_hint.setStyleSheet("color:#8a94a6;")
+        if self.usage == "subtitle" and not self.template_mode:
+            usage_text = "字幕 + 人名条"
+        else:
+            usage_text = USAGE_NAMES[self.usage]
+        self.designer_hint.setText("用途：%s · %s · 资产：%s" % (
+            usage_text,
+            "模板" if self.template_mode else "文档覆盖",
+            ASSET_NAMES.get(self.asset, self.asset)))
 
         outer = QGridLayout(self)
         outer.setContentsMargins(10, 10, 10, 10)
@@ -1093,6 +1123,9 @@ class StyleDialog(QDialog):
         properties_layout = QVBoxLayout(properties)
         properties_layout.setContentsMargins(0, 0, 0, 0)
         properties_layout.setSpacing(4)
+        properties_layout.addWidget(self.designer_hint)
+        if self.card_form is not None:
+            properties_layout.addWidget(self.card_form)
         properties_layout.addLayout(actions)
         properties_layout.addWidget(self.clip_warning)
         properties_layout.addWidget(self.stack, 1)
@@ -1197,8 +1230,11 @@ class StyleDialog(QDialog):
     def _ensure_page(self, clip: dict) -> ClipPage:
         page = self.page_for.get(clip["id"])
         if page is None:
+            clip_fields = (self.fields.get("clip_card")
+                           if self.usage == "card" else None)
             page = ClipPage(self.draft, clip["id"], self.fields,
                             self.sample_lines, self, share=True,
+                            clip_fields=clip_fields,
                             compositions=self.compositions,
                             baseline=self.base_template)
             page.changed.connect(self._refresh_shared)
@@ -1351,6 +1387,11 @@ class StyleDialog(QDialog):
             page._sync(global_fields=False)
         if self.sub_page is not None:
             self.sub_page._sync()
+        if self.card_form is not None:
+            card = dict(self.draft.get("card") or {})
+            card.update(self.card_form.values())
+            self.draft["card"] = card
+            self.draft["usage"] = "card"
         return tplmod.normalize(copy.deepcopy(self.draft))
 
     def nameplate_override(self) -> dict:
@@ -1366,18 +1407,26 @@ class StyleDialog(QDialog):
             return
         name = name.strip()
         slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", name).strip("-") or "template"
-        existing = set(docmod.style_ids())
-        candidate = slug
-        index = 2
-        while candidate in existing:
-            candidate = "%s-%d" % (slug, index)
-            index += 1
-        self.sub_page._sync()
-        merged = copy.deepcopy(self.sub_page.draft)
-        merged["id"] = candidate
+        merged = self.full_template()
         merged["name"] = name
         merged["template"] = True
-        merged["effects"] = self.sub_page.draft.get("effects") or []
-        docmod.save_template(merged, candidate, name)
+        if self.usage == "card":
+            candidate = docmod.unique_card_template_id(slug)
+            merged["id"] = "cards/%s" % candidate
+            merged["usage"] = "card"
+            docmod.save_card_template(candidate, merged, name)
+        else:
+            existing = set(docmod.style_ids())
+            candidate = slug
+            index = 2
+            while candidate in existing:
+                candidate = "%s-%d" % (slug, index)
+                index += 1
+            merged["id"] = candidate
+            docmod.save_template(merged, candidate, name)
         self.saved_template = candidate
         self.accept()
+
+
+# 统一入口的新名字；旧代码继续用 StyleDialog（同一实现）。
+TitleDesigner = StyleDialog

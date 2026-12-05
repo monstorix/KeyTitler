@@ -121,13 +121,20 @@ class TemplateLibrary(QDialog):
         self.usage_box.addItem("字幕模板", "subtitle")
         self.usage_box.addItem("图文卡模板", "card")
         self.usage_box.currentIndexChanged.connect(lambda _index: self.reload())
+        self.asset_box = QComboBox()
+        self.asset_box.addItem("全部资产", "")
+        self.asset_box.addItem("程序化模板", "procedural")
+        self.asset_box.addItem("合成引用", "composition")
+        self.asset_box.currentIndexChanged.connect(lambda _index: self.reload())
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("用途："))
         filter_row.addWidget(self.usage_box)
+        filter_row.addWidget(QLabel("资产："))
+        filter_row.addWidget(self.asset_box)
         filter_row.addStretch(1)
         hint = QLabel("双击：字幕模板套用到文档，图文卡模板新建一张卡。"
-                      "字幕模板可“派生为图文卡”，继承版式与配色；"
-                      "卡片模板可用“新建卡 → 存为模板”继续调整。")
+                      "字幕/图文卡共用「标题设计器」；节点合成作为「合成引用」，"
+                      "其余是「程序化模板」，宿主 Inspector 只做预览。")
         hint.setWordWrap(True)
         outer.addWidget(hint)
         outer.addLayout(filter_row)
@@ -171,11 +178,20 @@ class TemplateLibrary(QDialog):
     def _usage_filter(self) -> str:
         return str(self.usage_box.currentData() or "")
 
+    def _asset_filter(self) -> str:
+        return str(self.asset_box.currentData() or "")
+
     def reload(self, select: str = "") -> None:
         self.grid.clear()
-        for entry in docmod.template_entries(self._usage_filter() or None):
+        entries = docmod.template_entries(self._usage_filter() or None)
+        asset = self._asset_filter()
+        if asset:
+            entries = [entry for entry in entries if entry.get("asset") == asset]
+        for entry in entries:
             label = "%s  [%s]" % (
                 entry["name"], USAGE_LABEL.get(entry["usage"], entry["usage"]))
+            if entry.get("asset") == "composition":
+                label += " · 合成"
             if not entry["builtin"]:
                 label += " · 用户"
             item = QListWidgetItem(
@@ -183,9 +199,11 @@ class TemplateLibrary(QDialog):
             item.setData(Qt.UserRole, entry["id"])
             item.setData(Qt.UserRole + 1, entry["builtin"])
             item.setData(Qt.UserRole + 2, entry["usage"])
-            item.setToolTip("%s（%s%s）" % (
+            item.setData(Qt.UserRole + 3, entry.get("asset") or "procedural")
+            item.setToolTip("%s（%s%s%s）" % (
                 entry["id"], USAGE_LABEL.get(entry["usage"], entry["usage"]),
-                "，内置" if entry["builtin"] else "，用户模板"))
+                "，内置" if entry["builtin"] else "，用户模板",
+                "，合成引用" if entry.get("asset") == "composition" else "，程序化"))
             self.grid.addItem(item)
             if entry["id"] == (select or self.current) and (
                     not select or entry["usage"] == self._selected_usage(select)):
@@ -209,7 +227,8 @@ class TemplateLibrary(QDialog):
             return None
         return {"id": str(item.data(Qt.UserRole)),
                 "builtin": bool(item.data(Qt.UserRole + 1)),
-                "usage": str(item.data(Qt.UserRole + 2) or "subtitle")}
+                "usage": str(item.data(Qt.UserRole + 2) or "subtitle"),
+                "asset": str(item.data(Qt.UserRole + 3) or "procedural")}
 
     def _selected(self) -> str:
         entry = self._entry()

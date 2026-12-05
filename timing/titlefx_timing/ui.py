@@ -406,7 +406,7 @@ class MainWindow(QMainWindow):
         subtitle_menu.addAction("在当前帧新建图文卡…", self.new_card_at_current)
         subtitle_menu.addSeparator()
         subtitle_menu.addAction("编辑当前模板…", self.edit_style)
-        subtitle_menu.addAction("模板库…", self.open_library)
+        subtitle_menu.addAction("模板库 / 标题设计器…", self.open_library)
         subtitle_menu.addAction(self.act_rebuild)
         language_menu = subtitle_menu.addMenu("语言（断句/判定规则）")
         self.language_group = QActionGroup(self)
@@ -521,6 +521,7 @@ class MainWindow(QMainWindow):
         self.card_panel = CardPanel(self, self._cards_changed)
         self.card_panel.kino = self.kino
         self.card_panel.current_frame = self._now_frames
+        self.card_panel.compositions = self._compositions
         self.card_panel.hide()
         area = QWidget(self)
         area_box = QVBoxLayout(area)
@@ -1629,7 +1630,7 @@ class MainWindow(QMainWindow):
         if usage == "subtitle":
             holder.style = entry["id"]
         dialog = StyleDialog(holder, self, self._compositions(), template=template,
-                             template_mode=True)
+                             template_mode=True, usage=usage)
         if dialog.exec() != QDialog.Accepted:
             return ""
         full = dialog.full_template()
