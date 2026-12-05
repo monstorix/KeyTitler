@@ -2504,11 +2504,14 @@ def test_view_filter_and_card_band():
                                          template="lower_third",
                                          fields={"name": "李四", "title": "记者"})]
     window._refresh_all()
-    check("默认视图显示字幕与卡片同表", window.table.rowCount() == 3
-          and window.view_filter == "all", (window.table.rowCount(), window.view_filter))
+    check("打轴模式默认只看字幕", window.table.rowCount() == 2
+          and window.view_filter == "cue", (window.table.rowCount(), window.view_filter))
     check("视图计数含字幕与卡片",
           "字幕 2" in window.view_count.text() and "卡片 1" in window.view_count.text(),
           window.view_count.text())
+    window.view_box.setCurrentIndex(window.view_box.findData("all"))
+    check("全部视图显示字幕与卡片同表", window.table.rowCount() == 3,
+          (window.table.rowCount(), window.view_filter))
     window.view_box.setCurrentIndex(window.view_box.findData("cue"))
     check("字幕视图隐藏卡片", window.table.rowCount() == 2
           and all(window._rows[row][0] == "cue" for row in range(window.table.rowCount())),
@@ -2536,6 +2539,29 @@ def test_view_filter_and_card_band():
     check("点波形卡片带选中卡片",
           window.current_card == 0 and window.view_filter == "card",
           (window.current_card, window.view_filter))
+    check("卡片选中显示统一 inspector",
+          not window.card_inspector.isHidden() and window.cue_inspector.isHidden(),
+          (window.card_inspector.isHidden(), window.cue_inspector.isHidden()))
+    check("卡片 inspector 生成字段",
+          {"name", "title"} <= set(window.card_field_widgets),
+          window.card_field_widgets)
+    window.card_start_spin.setValue(20)
+    check("inspector 改开始帧落到卡片", window.document.cards[0].start == 20,
+          window.document.cards[0].start)
+    field = window.card_field_widgets["name"]
+    field.setText("王五")
+    field.editingFinished.emit()
+    check("inspector 改字段落到卡片",
+          window.document.cards[0].fields.get("name") == "王五",
+          window.document.cards[0].fields)
+    window.set_workspace_mode("graphics")
+    check("图文模式切卡片视图与发布文案",
+          window.view_filter == "card" and "图文卡" in window.act_publish.text(),
+          (window.view_filter, window.act_publish.text()))
+    window.set_workspace_mode("timing")
+    check("打轴模式切字幕视图与发布文案",
+          window.view_filter == "cue" and "字幕" in window.act_publish.text(),
+          (window.view_filter, window.act_publish.text()))
     window.dirty = False
     window.close()
     application.processEvents()
@@ -3738,6 +3764,31 @@ def test_cards():
     check("卡片位置覆盖生效", report.cards == 1 and "textPosX=0.8" in sets, sets)
 
 
+def test_publish_scope():
+    print("按类型发布")
+    document = make_doc("block", 1)
+    document.anchor = 0
+    card = docmod.Card(id=1, kind="static", start=100, end=160,
+                       template="lower_third",
+                       fields={"name": "张三", "title": "记者"})
+    document.cards = [card]
+    kino = FakeKino(tracks=("V1", "V2"))
+    report = publish.publish(kino, document, "block", scope="card")
+    check("只发图文卡不动字幕",
+          report.cards == 1 and document.cues[0].clip == 0 and bool(card.clip_ids),
+          (report.cards, document.cues[0].clip, card.clip_ids))
+    card_clips = list(card.clip_ids)
+    report = publish.publish(kino, document, "block", scope="subtitle")
+    check("只发字幕不动图文卡",
+          document.cues[0].clip > 0 and card.clip_ids == card_clips
+          and report.cards == 0,
+          (document.cues[0].clip, card.clip_ids, report.cards))
+    report = publish.publish(kino, document, "block", scope="all")
+    check("全部发布仍按类型计数",
+          report.cards == 0 and report.skipped >= 1,
+          (report.cards, report.skipped))
+
+
 def test_coexist():
     print("字幕/人名条/图文卡同显")
     document = make_doc("block", 2)
@@ -3951,6 +4002,7 @@ def test_card_ui():
                                          template="lower_third",
                                          fields={"name": "李四", "title": "记者"})]
     window._refresh_all()
+    window.view_box.setCurrentIndex(window.view_box.findData("all"))
     check("统一列表按时间合并字幕与卡片",
           window.table.rowCount() == 2
           and window.table.item(0, 1).text() == "图文卡"
@@ -4067,6 +4119,7 @@ def main():
     test_dialog()
     test_publish_options()
     test_cards()
+    test_publish_scope()
     test_coexist()
     test_card_pages()
     test_card_ui()

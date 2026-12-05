@@ -2568,65 +2568,77 @@ def publish_cards(session: _Session) -> None:
 
 
 def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
-            progress=None, rebuild: bool = False, force: bool = False) -> Report:
+            progress=None, rebuild: bool = False, force: bool = False,
+            scope: str | None = None) -> Report:
+    scope = scope if scope in ("all", "subtitle", "nameplate", "card") else "all"
     docmod.apply_language(document.language or "zh-Hans")
     document.mode = mode or document.mode or "block"
     session = _Session(kino, document)
-    session.replan_tracks_if_stale()
+    wants_subtitle = scope in ("all", "subtitle")
+    wants_nameplate = scope in ("all", "subtitle", "nameplate")
+    if wants_subtitle or wants_nameplate:
+        session.replan_tracks_if_stale()
     session.progress = progress
     session.rebuild = rebuild
+    wants_card = scope in ("all", "card")
     # 轨道引用先校验（含会发布的 cue 样式与人名条）：缺轨时一条命令都不发，别删完旧剪辑才发现。
-    style_ids = {cue.style or document.style for cue in document.cues
-                 if cue.duration() > 0 and cue.text.strip()} or {document.style}
-    for style_id in style_ids:
-        session.validate_track_refs(session.style(style_id))
+    style_ids = ({cue.style or document.style for cue in document.cues
+                  if cue.duration() > 0 and cue.text.strip()} or {document.style})
+    if wants_subtitle:
+        for style_id in style_ids:
+            session.validate_track_refs(session.style(style_id))
     has_speaker = any(cue.kind in ("sync", "live") and cue.speaker.strip()
                       and cue.duration() > 0 for cue in document.cues)
-    if document.nameplate and has_speaker:
+    if wants_nameplate and document.nameplate and has_speaker:
         session.validate_track_refs(docmod.nameplate_spec_for(document))
     # copies 是唯一真源，必须先于 force 判断：否则“块 → 逐条”切换时会沿用
     # 旧 mode 算出 force=False，旧块剪辑不删，新逐条剪辑叠上去变重影。
     first_style = session.style(document.cues[0].style) if document.cues else {}
     clip_spec = tplmod.clip_by_role(tplmod.normalize(first_style), "subtitle")
     copies = (clip_spec or {}).get("copies")
-    if copies in ("per_block", "per_cue"):
+    if wants_subtitle and copies in ("per_block", "per_cue"):
         document.mode = "clips" if copies == "per_cue" else "block"
     session.report.mode = document.mode
-    # 轨道被删/改号后，旧剪辑可能还挂在改名后的轨上：整批删掉重建，
-    # 否则会继续 title.set 那些“换了轨”的剪辑，新记录的轨道名与实际不符。
-    session.force = force or session.replanned or _representation_mismatch(document)
-    if session.force:
-        session.reset_representation()
-    lost = session.validate_published()
-    if lost:
-        session.report.notes.append("%d 句对应的剪辑已在宿主里删除，本次重建" % lost)
-        if rebuild:
-            session.report.notes.append("被删的剪辑只能按样式文件重建（没有基础层可参照）")
+    if wants_subtitle:
+        # 轨道被删/改号后，旧剪辑可能还挂在改名后的轨上：整批删掉重建，
+        # 否则会继续 title.set 那些“换了轨”的剪辑，新记录的轨道名与实际不符。
+        session.force = force or session.replanned or _representation_mismatch(document)
+        if session.force:
+            session.reset_representation()
+        lost = session.validate_published()
+        if lost:
+            session.report.notes.append("%d 句对应的剪辑已在宿主里删除，本次重建" % lost)
+            if rebuild:
+                session.report.notes.append("被删的剪辑只能按样式文件重建（没有基础层可参照）")
     try:
-        # 底板剪辑先清掉；字幕有底板而还没分轨时，先腾轨再发字幕（顺序很重要）
-        for clip_id in document.plate_clips:
-            session.delete_clip(int(clip_id))
-        document.plate_clips = []
-        pinned = session.explicit_track(clip_spec, "track")
-        explicit_plate = session.explicit_track(clip_spec, "plate_track")
-        if (clip_spec and session.clip_plate(clip_spec, style=first_style)
-                and not document.plate_track and not explicit_plate):
-            if pinned:
-                session.report.notes.append(
-                    "字幕轨道已锁定 %s：底板需要指定「底板轨」，本次不自动腾轨" % pinned)
+        if wants_subtitle:
+            # 底板剪辑先清掉；字幕有底板而还没分轨时，先腾轨再发字幕（顺序很重要）
+            for clip_id in document.plate_clips:
+                session.delete_clip(int(clip_id))
+            document.plate_clips = []
+            pinned = session.explicit_track(clip_spec, "track")
+            explicit_plate = session.explicit_track(clip_spec, "plate_track")
+            if (clip_spec and session.clip_plate(clip_spec, style=first_style)
+                    and not document.plate_track and not explicit_plate):
+                if pinned:
+                    session.report.notes.append(
+                        "字幕轨道已锁定 %s：底板需要指定「底板轨」，本次不自动腾轨" % pinned)
+                else:
+                    freed = session.migrate_for_plate()
+                    if freed:
+                        document.plate_track = freed
+            if document.mode == "block":
+                publish_blocks(session, clip_spec)
             else:
-                freed = session.migrate_for_plate()
-                if freed:
-                    document.plate_track = freed
-        if document.mode == "block":
-            publish_blocks(session, clip_spec)
-        else:
-            publish_clips(session, clip_spec)
-        publish_nameplates(session)
-        publish_statics(session, first_style)
-        publish_aux_per_cue(session, first_style)
-        publish_plate_media(session, first_style)
-        publish_cards(session)
+                publish_clips(session, clip_spec)
+        if wants_nameplate:
+            publish_nameplates(session)
+        if wants_subtitle:
+            publish_statics(session, first_style)
+            publish_aux_per_cue(session, first_style)
+            publish_plate_media(session, first_style)
+        if wants_card:
+            publish_cards(session)
     except KinoError as error:
         session.report.errors.append(error.message)
         session.report.notes.append("发布中止在：%s" % error.code)

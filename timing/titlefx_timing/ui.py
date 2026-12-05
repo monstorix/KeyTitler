@@ -30,7 +30,7 @@ from . import template as tplmod
 from .audio import Player
 from .kino import Kino, KinoError
 from .preview import PreviewLabel, Previewer
-from .cardui import CardPanel
+from .cardui import CardDialog, CardPanel, TRANSITIONS
 from .styledlg import StyleDialog
 from .takeoverdlg import TakeoverDialog
 
@@ -219,6 +219,7 @@ class MainWindow(QMainWindow):
         self._row_of_card: dict = {}
         self._row_of_external: dict = {}
         self.view_filter = "all"
+        self.workspace_mode = "timing"
         self._loading = False
         self.dirty = False
         self.default_len = 40        # 新开一行的默认时长（帧）
@@ -232,8 +233,11 @@ class MainWindow(QMainWindow):
         self._preview_timer.setSingleShot(True)
         self._preview_timer.timeout.connect(self._do_preview)
         self._meta_loading = False
+        self._card_meta_loading = False
 
         self._build_ui()
+        # 默认是打轴模式：列表先只看字幕；切「全部」或「图文」随时恢复。
+        self.view_box.setCurrentIndex(self.view_box.findData("cue"))
         self._install_keys()
         threading.Thread(target=segmentation.prewarm, daemon=True).start()
         self._timer = QTimer(self)
@@ -304,7 +308,7 @@ class MainWindow(QMainWindow):
         self.act_rebuild = QAction("按宿主样式重建", self)
         self.act_rebuild.setShortcut(QKeySequence("Ctrl+Alt+P"))
         self.act_rebuild.setToolTip("保留剪辑与基础层（含你在 Kinoklip 里改的字体/位置），只把文本副本按基础层重做；时间不动")
-        self.act_rebuild.triggered.connect(lambda: self.do_publish(True))
+        self.act_rebuild.triggered.connect(lambda: self.do_publish(True, "subtitle"))
         self.act_reconnect = QAction("重新连接", self)
         self.act_reconnect.triggered.connect(lambda: self._connect(quiet=False))
         self.act_fetch_doc = QAction("拉取稿件…", self)
@@ -384,9 +388,32 @@ class MainWindow(QMainWindow):
         self.act_nameplate.setToolTip("给带说话人的同期声/现场声生成姓名条（需要第二条视频轨）")
         self.act_nameplate.toggled.connect(self._nameplate_changed)
 
+        self.act_workspace_timing = QAction("打轴", self)
+        self.act_workspace_timing.setCheckable(True)
+        self.act_workspace_timing.setChecked(True)
+        self.act_workspace_timing.setToolTip("打轴模式：列表看字幕，发布字幕/人名条/固定文本")
+        self.act_workspace_graphics = QAction("图文", self)
+        self.act_workspace_graphics.setCheckable(True)
+        self.act_workspace_graphics.setToolTip("图文模式：列表看卡片，发布图文卡")
+        self.workspace_group = QActionGroup(self)
+        self.workspace_group.setExclusive(True)
+        self.workspace_group.addAction(self.act_workspace_timing)
+        self.workspace_group.addAction(self.act_workspace_graphics)
+        self.act_workspace_timing.triggered.connect(
+            lambda _checked=False: self.set_workspace_mode("timing"))
+        self.act_workspace_graphics.triggered.connect(
+            lambda _checked=False: self.set_workspace_mode("graphics"))
+        self.act_publish_all = QAction("全部发布（字幕 + 图文卡）", self)
+        self.act_publish_all.triggered.connect(
+            lambda _checked=False: self.do_publish(False, "all"))
+
         spacer = QWidget(self)
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
+        bar.addSeparator()
+        bar.addAction(self.act_workspace_timing)
+        bar.addAction(self.act_workspace_graphics)
+        bar.addSeparator()
         bar.addAction(self.act_publish)
         more = QToolButton(self)
         more.setText("更多")
@@ -472,6 +499,7 @@ class MainWindow(QMainWindow):
 
         publish_menu = menus.addMenu("发布")
         publish_menu.addAction(self.act_publish)
+        publish_menu.addAction(self.act_publish_all)
         publish_menu.addAction(self.act_export)
         publish_menu.addSeparator()
         publish_menu.addAction(self.punct_check)
@@ -494,7 +522,9 @@ class MainWindow(QMainWindow):
         self.meta_title.setFont(title_font)
         panel.addWidget(self.meta_title)
         panel.addWidget(self._divider())
-        form = QFormLayout()
+        self.cue_inspector = QWidget(left)
+        form = QFormLayout(self.cue_inspector)
+        form.setContentsMargins(0, 0, 0, 0)
         self.kind_box = QComboBox()
         self._fill_kind_box()
         self.kind_box.currentIndexChanged.connect(self._meta_changed)
@@ -516,7 +546,49 @@ class MainWindow(QMainWindow):
             self.motion_box.addItem(label, value)
         self.motion_box.currentIndexChanged.connect(self._meta_changed)
         form.addRow("动效", self.motion_box)
-        panel.addLayout(form)
+        panel.addWidget(self.cue_inspector)
+
+        self.card_inspector = QGroupBox("图文卡", left)
+        card_form = QFormLayout(self.card_inspector)
+        self.card_template_box = QComboBox()
+        self.card_template_box.currentIndexChanged.connect(self._card_meta_changed)
+        card_form.addRow("模板", self.card_template_box)
+        self.card_start_spin = QSpinBox()
+        self.card_start_spin.setRange(0, 10_000_000)
+        self.card_start_spin.setSuffix(" 帧")
+        self.card_start_spin.valueChanged.connect(self._card_meta_changed)
+        card_form.addRow("开始", self.card_start_spin)
+        self.card_end_spin = QSpinBox()
+        self.card_end_spin.setRange(0, 10_000_000)
+        self.card_end_spin.setSuffix(" 帧")
+        self.card_end_spin.valueChanged.connect(self._card_meta_changed)
+        card_form.addRow("结束", self.card_end_spin)
+        self.card_track_edit = QLineEdit()
+        self.card_track_edit.setPlaceholderText("auto / V4")
+        self.card_track_edit.editingFinished.connect(self._card_meta_changed)
+        card_form.addRow("轨道", self.card_track_edit)
+        self.card_cue_box = QComboBox()
+        self.card_cue_box.currentIndexChanged.connect(self._card_meta_changed)
+        card_form.addRow("绑定台词", self.card_cue_box)
+        self.card_transition_box = QComboBox()
+        for item in TRANSITIONS:
+            self.card_transition_box.addItem(item, item)
+        self.card_transition_box.currentIndexChanged.connect(self._card_meta_changed)
+        card_form.addRow("转场", self.card_transition_box)
+        self.card_frames_spin = QSpinBox()
+        self.card_frames_spin.setRange(1, 60)
+        self.card_frames_spin.valueChanged.connect(self._card_meta_changed)
+        card_form.addRow("转场时长", self.card_frames_spin)
+        self.card_fields_box = QGroupBox("字段", self.card_inspector)
+        self.card_fields_layout = QFormLayout(self.card_fields_box)
+        self.card_fields_layout.setContentsMargins(0, 0, 0, 0)
+        card_form.addRow(self.card_fields_box)
+        self.card_fields_button = QPushButton("翻页/高级字段…", self.card_inspector)
+        self.card_fields_button.setToolTip("翻页卡、位置覆盖等仍在卡片对话框里编辑")
+        self.card_fields_button.clicked.connect(self._edit_card_fields)
+        card_form.addRow(self.card_fields_button)
+        self.card_inspector.hide()
+        panel.addWidget(self.card_inspector)
         panel.addWidget(self._divider())
 
         self.meta_time = QLabel("选中一行后显示时间")
@@ -951,6 +1023,7 @@ class MainWindow(QMainWindow):
                                % (len(self.document.cues), len(timed),
                                   len(self.document.cues) - len(timed),
                                   total_frames / fps, chars / len(timed) if timed else 0))
+        self._update_publish_action()
         self._update_title()
 
     def _fill_kind_box(self) -> None:
@@ -1288,12 +1361,166 @@ class MainWindow(QMainWindow):
             self.wave.set_playhead(seconds)
         self._schedule_preview()
 
+    def _clear_card_fields(self) -> None:
+        while self.card_fields_layout.count():
+            item = self.card_fields_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _rebuild_card_fields(self, template: dict, card) -> None:
+        self._clear_card_fields()
+        self.card_field_widgets = {}
+        mode = str((template.get("card") or {}).get("mode") or card.kind or "")
+        if mode == "pages":
+            self.card_fields_layout.addRow(QLabel("翻页卡：用下方按钮编辑页与转场"))
+            return
+        for element in template.get("elements") or []:
+            if str(element.get("kind")) != "text":
+                continue
+            key = str(element.get("id") or "")
+            if not key:
+                continue
+            widget = QLineEdit(self.card_fields_box)
+            widget.setText(str((card.fields or {}).get(key) or ""))
+            widget.editingFinished.connect(
+                lambda name=key, field=widget: self._card_field_changed(name, field.text()))
+            self.card_field_widgets[key] = widget
+            self.card_fields_layout.addRow(str(element.get("name") or key), widget)
+
+    def _fill_card_inspector(self, card) -> None:
+        self._card_meta_loading = True
+        try:
+            ids = docmod.card_template_ids()
+            if [self.card_template_box.itemData(index)
+                    for index in range(self.card_template_box.count())] != ids:
+                self.card_template_box.blockSignals(True)
+                self.card_template_box.clear()
+                for template_id in ids:
+                    template = docmod.load_card_template(template_id)
+                    self.card_template_box.addItem(
+                        str(template.get("name") or template_id), template_id)
+                self.card_template_box.blockSignals(False)
+            index = self.card_template_box.findData(card.template or "")
+            if index < 0 and card.template:
+                self.card_template_box.addItem(card.template, card.template)
+                index = self.card_template_box.count() - 1
+            self.card_template_box.setCurrentIndex(max(0, index))
+            self.card_start_spin.setValue(int(card.start))
+            self.card_end_spin.setValue(int(card.end))
+            self.card_track_edit.setText(card.track or "")
+            self.card_cue_box.blockSignals(True)
+            self.card_cue_box.clear()
+            self.card_cue_box.addItem("不绑定", -1)
+            for cue_index, cue in enumerate(self.document.cues):
+                if cue.text.strip():
+                    self.card_cue_box.addItem(
+                        "%d  %s  %s" % (cue_index + 1,
+                                        docmod.format_tc(cue.start, self.document.fps),
+                                        cue.text[:14]), cue_index)
+            cue_index = self.card_cue_box.findData(int(card.cue if card.cue is not None else -1))
+            self.card_cue_box.setCurrentIndex(max(0, cue_index))
+            self.card_cue_box.blockSignals(False)
+            template = docmod.load_card_template(card.template)
+            mode = str((template.get("card") or {}).get("mode") or card.kind or "")
+            transition = card.transition or {}
+            transition_type = str(transition.get("type")
+                                  or (template.get("card") or {}).get("transition")
+                                  or "wipe")
+            transition_index = self.card_transition_box.findData(transition_type)
+            self.card_transition_box.setCurrentIndex(max(0, transition_index))
+            self.card_frames_spin.setValue(int(transition.get("frames") or 12))
+            available = mode == "pages"
+            self.card_transition_box.setEnabled(available)
+            self.card_frames_spin.setEnabled(available)
+            self._rebuild_card_fields(template, card)
+        finally:
+            self._card_meta_loading = False
+
+    def _card_meta_changed(self, *_args) -> None:
+        if (self._card_meta_loading or self.current_card < 0
+                or not (0 <= self.current_card < len(self.document.cards))):
+            return
+        card = self.document.cards[self.current_card]
+        template_id = str(self.card_template_box.currentData() or "")
+        start = int(self.card_start_spin.value())
+        end = max(start + 1, int(self.card_end_spin.value()))
+        track = self.card_track_edit.text().strip()
+        cue = int(self.card_cue_box.currentData()
+                  if self.card_cue_box.currentData() is not None else -1)
+        template = docmod.load_card_template(template_id)
+        mode = str((template.get("card") or {}).get("mode") or card.kind or "")
+        transition = {}
+        if mode == "pages":
+            transition = {"type": self.card_transition_box.currentData() or "wipe",
+                          "frames": int(self.card_frames_spin.value())}
+        if (card.template, card.start, card.end, card.track, card.cue,
+                card.transition, card.kind) == (template_id, start, end, track, cue,
+                                                transition, mode):
+            return
+        self._snapshot()
+        card.template = template_id
+        card.start, card.end = start, end
+        card.track = track
+        card.cue = cue
+        card.transition = transition
+        card.kind = mode or card.kind
+        card.sig = ""
+        self.dirty = True
+        self._rebuild_table()
+        self.wave.set_document(self.document)
+        self._update_cue_label()
+        self._update_meta()
+        self._update_publish_action()
+        self._update_title()
+
+    def _card_field_changed(self, key: str, text: str) -> None:
+        if (self._card_meta_loading or self.current_card < 0
+                or not (0 <= self.current_card < len(self.document.cards))):
+            return
+        card = self.document.cards[self.current_card]
+        if str((card.fields or {}).get(key) or "") == text:
+            return
+        self._snapshot()
+        card.fields[key] = text
+        card.sig = ""
+        self.dirty = True
+        row = self._row_of_card.get(self.current_card)
+        if row is not None:
+            self._loading = True
+            try:
+                self._fill_card_row(row, self.current_card)
+            finally:
+                self._loading = False
+        self._update_title()
+
+    def _edit_card_fields(self) -> None:
+        if not (0 <= self.current_card < len(self.document.cards)):
+            return
+        card = self.document.cards[self.current_card]
+        dialog = CardDialog(self.document, card=card, parent=self,
+                            compositions=self._compositions())
+        if dialog.exec() != QDialog.Accepted:
+            return
+        values = dialog.result_values()
+        self._snapshot()
+        for key, value in values.items():
+            setattr(card, key, value)
+        card.sig = ""
+        self.dirty = True
+        self._refresh_all()
+        self._select_card(self.current_card)
+        self.statusBar().showMessage("卡片字段已更新")
+
     def _update_meta(self) -> None:
         """把当前句的属性填到左侧面板（不动数据）。"""
         self._meta_loading = True
         try:
             if 0 <= self.current_card < len(self.document.cards):
                 card = self.document.cards[self.current_card]
+                self.cue_inspector.hide()
+                self.card_inspector.show()
+                self._fill_card_inspector(card)
                 for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
                                self.motion_box):
                     widget.setEnabled(False)
@@ -1312,6 +1539,8 @@ class MainWindow(QMainWindow):
                 return
             if 0 <= self.current_external < len(self._external):
                 clip = self._external[self.current_external]
+                self.card_inspector.hide()
+                self.cue_inspector.show()
                 for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
                                self.motion_box):
                     widget.setEnabled(False)
@@ -1326,6 +1555,8 @@ class MainWindow(QMainWindow):
                                         % (clip["name"], clip["track"]))
                 self.speaker_edit.clear()
                 return
+            self.card_inspector.hide()
+            self.cue_inspector.show()
             has_cue = 0 <= self.current < len(self.document.cues)
             for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
                            self.motion_box):
@@ -2521,8 +2752,42 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("已按文档补写 %d 条剪辑标记" % fixed)
         return True
 
-    def do_publish(self, rebuild: bool = False) -> None:
+    def set_workspace_mode(self, mode: str) -> None:
+        """打轴/图文模式：只切视图与发布范围，不动文档。"""
+        mode = mode if mode in ("timing", "graphics") else "timing"
+        self.workspace_mode = mode
+        self.act_workspace_timing.setChecked(mode == "timing")
+        self.act_workspace_graphics.setChecked(mode == "graphics")
+        key = "cue" if mode == "timing" else "card"
+        index = self.view_box.findData(key)
+        if index >= 0 and self.view_filter != key:
+            self.view_box.setCurrentIndex(index)
+        if mode == "graphics" and self.document.cards and self.current_card < 0:
+            self._select_card(0)
+        elif mode == "timing" and self.document.cues and self.current < 0:
+            self.select_cue(0)
+        self._update_publish_action()
+        self.statusBar().showMessage(
+            "当前任务：%s" % ("图文（发布卡片）" if mode == "graphics"
+                              else "打轴（发布字幕）"))
+
+    def _update_publish_action(self) -> None:
+        if not hasattr(self, "act_publish"):
+            return
+        if self.workspace_mode == "graphics":
+            count = len(self.document.timed_cards())
+            self.act_publish.setText("发布图文卡（%d）" % count)
+            self.act_publish.setToolTip("只发布图文卡；字幕/人名条/固定文本不动")
+        else:
+            count = sum(1 for cue in self.document.cues
+                        if cue.duration() > 0 and cue.text.strip())
+            self.act_publish.setText("发布字幕（%d）" % count)
+            self.act_publish.setToolTip("发布字幕/人名条/固定文本；图文卡不动")
+
+    def do_publish(self, rebuild: bool = False, scope: str | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
+        if scope is None:
+            scope = "card" if self.workspace_mode == "graphics" else "subtitle"
         if not self._connect():
             return
         if not self.check_host(auto=True):
@@ -2536,7 +2801,7 @@ class MainWindow(QMainWindow):
 
         try:
             report = publish.publish(self.kino, self.document, self.mode_box.currentData(),
-                                     progress=progress, rebuild=rebuild)
+                                     progress=progress, rebuild=rebuild, scope=scope)
         except KinoError as error:
             partial = getattr(error, "report", None)
             detail = partial.summary() if partial is not None else ""

@@ -187,7 +187,9 @@ def template_ids(usage) -> list[str]                    # 模板库/下拉用
   `templates/nameplates/<id>.json`；`Document.nameplate_template` 随文档保存，
   规则（提前/延后/合并间隔）进设计器。
 - 跨 usage：模板库「改为其他用途…」复制并改写 `usage/copies/bind/track`，不原地改。
-- 未做：统一对象列表（P3）；主界面“打轴列表混插卡片”的评估见 `docs/main-ui-review.md`。
+- 主界面（2026-12-05，A/B/C/D1）：列表视图筛选、波形卡片带、打轴/图文模式、
+  按类型发布、左栏字幕/卡片统一 inspector；D2（`QAbstractTableModel`/delegate）未做。
+  评估与落地记录见 `docs/main-ui-review.md`。
 
 ---
 
@@ -252,7 +254,7 @@ def template_ids(usage) -> list[str]                    # 模板库/下拉用
 | P0 | usage 字段 + 统一加载器 + 用户目录优先 | 2–3 天 | 旧文件行为不变；测试全绿 |
 | P1 | 模式化工作台 + 发布范围文案 + 卡片位置编辑（已做） | 2 天 | 编辑能一句话说清当前任务 |
 | P2 | ✅ 统一标题设计器（subtitle/card 共用，2026-12-05） | 4–5 天 | 同一视觉只改一处 |
-| P3 | 统一对象列表 + 单一 inspector | 1–2 周 | 不需要页签也能完成两种任务 |
+| P3 | 统一对象列表 + 单一 inspector（D1 inspector 已完成；model/view 未做） | 1–2 周 | 不需要页签也能完成两种任务 |
 | P4（可选） | C1 当前帧新建、C2 发布后对账 | 3–5 天 | 宿主手改不再被静默覆盖 |
 
 先做 P0/P1，能立刻降低“三套模板 + 两个窗口”的混乱；P2/P3 再动结构。
