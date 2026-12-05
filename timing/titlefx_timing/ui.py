@@ -1881,28 +1881,21 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(dialog.note or "模板库已更新")
 
     def _edit_template_entry(self, entry: dict) -> str:
-        """模板库直接编辑：内置模板先另存为用户模板，用户模板原地保存。"""
+        """用户模板原地保存；内置模板只读，样式改走 Kinoklip 插件预设。"""
         loaded = docmod.load_template(entry["id"], entry["usage"])
         if loaded is None:
+            return ""
+        if entry["builtin"]:
+            QMessageBox.information(
+                self, "内置模板只读",
+                "内置模板是固定参考，不在这里另存。\n\n"
+                "请在 Kinoklip 里拖入一条 Title，套用插件的「打轴台」预设，\n"
+                "再用打轴台的「从时间线同步」接管。")
             return ""
         template, _source = loaded
         usage = entry["usage"]
         name = str(template.get("name") or entry["id"])
-        if entry["builtin"]:
-            name, ok = QInputDialog.getText(
-                self, "编辑模板", "先另存为用户模板，名字：", text=name)
-            if not ok or not name.strip():
-                return ""
-            name = name.strip()
-        if entry["builtin"]:
-            if usage == "subtitle":
-                target = docmod.unique_template_id(name)
-            elif usage == "nameplate":
-                target = docmod.unique_nameplate_template_id(name)
-            else:
-                target = docmod.unique_card_template_id(name)
-        else:
-            target = entry["id"]
+        target = entry["id"]
         holder = docmod.Document()
         if usage == "subtitle":
             holder.style = entry["id"]

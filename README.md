@@ -14,9 +14,9 @@
 ```
 titlefx/
   dev.kinoklip.titlefx/            插件本体（文件夹形态，可直接装）
-    plugin.json                     清单：4 个着色器 / 10 个预设 / 6 个脚本
+    plugin.json                     清单：4 个着色器 / 13 个预设 / 6 个脚本
     effects/                        扫显、外发光、渐变填充、故障
-    presets/                        外观 ×3、动效 ×6、特效栈 ×1
+    presets/                        外观 ×3、动效 ×6、特效栈 ×1、打轴台同步 ×3
     styles/                         样式字典（脚本与预设共用）
     scripts/                        生成 / 打轴 / 检查 / 导出 / 只更新文本 / 加深光
     samples/                        demo.srt 与同一段台词的纯文本
@@ -81,7 +81,7 @@ cd titlefx
 **A. 装插件**
 
 1. 把 `dist/dev.kinoklip.titlefx.kkplugin` 拖到 Kinoklip 窗口（或 Preferences > Plugins > Install…），再按 Reload。
-2. 应看到：Effects 库出现「字幕特效」（四个着色器）；Toolbox > Presets > 字幕特效（十个预设）。
+2. 应看到：Effects 库出现「字幕特效」（四个着色器）；Toolbox > Presets（字幕特效 10 个 + 打轴台同步 3 个）。
 3. 批量脚本默认是关的；要用就在 Preferences > Plugins 里启用（会提示要的权限）。
 
 **B. 两步上字幕（不用脚本）**

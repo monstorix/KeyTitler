@@ -117,7 +117,8 @@ title_typewriter / title_text_box`）只是一组标题参数默认值，打轴�
 - `StyleDialog` 统一为「标题设计器」：窗口标题与用途徽标按 `subtitle / card / nameplate` 显示；
   文档模式仍是「字幕 + 人名条」两个页签，模板模式按模板用途打开。
 - 图文卡模板可直接进设计器：卡片元数据（模式/每行字数/页间转场）进左栏；
-  `CardDialog` 新增「编辑模板…」，内置模板先另存为用户模板，保存后对话框刷新。
+  `CardDialog` 新增「编辑模板…」；内置模板只读，新视觉走 Kinoklip 插件「打轴台 · …」Title 预设，
+  再由「从时间线同步」接管。
 - 模板资产分两类：`template.template_asset()` 判断剪辑是否引用 `composition`；
   模板库新增「资产」筛选与「合成」徽标，设计器顶部标注「程序化模板 / 合成引用」。
 - `TitleDesigner` 作为统一入口别名，旧 `StyleDialog` 调用保持不变。

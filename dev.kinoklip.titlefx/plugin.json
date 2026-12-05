@@ -153,6 +153,30 @@
       "group": "字幕特效",
       "target": "clip",
       "file": "presets/stack_glow_soft.json"
+    },
+    {
+      "id": "titlefx_subtitle",
+      "name": "打轴台 · 字幕（标记 + 播控样式）",
+      "description": "先把一条 Title 拖入时间线并选中，再双击/拖上本预设：标记为 titlefx:subtitle 并套用播控样式。打轴台的「从时间线同步」会默认勾选接管；视觉以打轴台模板为准。",
+      "group": "打轴台同步",
+      "target": "clip",
+      "file": "presets/titlefx_subtitle.json"
+    },
+    {
+      "id": "titlefx_card",
+      "name": "打轴台 · 图文卡（标记 + 人名条样式）",
+      "description": "先创建并选中一条 Title，再套用本预设：标记为 titlefx:card，并加底板、姓名、职务三层。适合现场声人名条/静态图文卡；接管后按打轴台卡片模板重绘。",
+      "group": "打轴台同步",
+      "target": "clip",
+      "file": "presets/titlefx_card.json"
+    },
+    {
+      "id": "titlefx_nameplate",
+      "name": "打轴台 · 人名条（标记 + 姓名底板）",
+      "description": "先创建并选中一条 Title，再套用本预设：标记为 titlefx:nameplate，并加姓名底板。接管后按打轴台当前字幕/卡片模板重绘；人名条规则仍在打轴台里配。",
+      "group": "打轴台同步",
+      "target": "clip",
+      "file": "presets/titlefx_nameplate.json"
     }
   ],
   "scripts": [

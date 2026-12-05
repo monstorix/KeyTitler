@@ -1,0 +1,32 @@
+{
+  "commands": [
+    {
+      "command": "clip.set",
+      "args": { "clip": "$clip", "name": "titlefx:subtitle" }
+    },
+    {
+      "command": "title.set",
+      "args": {
+        "clip": "$clip",
+        "set": [
+          "size=52",
+          "color=#ffffff",
+          "outlineColor=#000000",
+          "outlineWidth=3",
+          "shadow=true",
+          "bgEnabled=false",
+          "tracking=0",
+          "lineSpacing=100",
+          "align=center",
+          "anchor=center",
+          "textPosX=0.5",
+          "textPosY=0.08"
+        ]
+      }
+    },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "opacity", "at": "$start", "value": "0" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "opacity", "at": "$start+10", "value": "100", "interp": "easeOut" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "opacity", "at": "$end-8", "value": "100" } },
+    { "command": "keyframe.set", "args": { "clip": "$clip", "param": "opacity", "at": "$end", "value": "0", "interp": "easeIn" } }
+  ]
+}

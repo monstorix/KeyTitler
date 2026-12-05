@@ -2105,6 +2105,17 @@ def test_w3_designer():
     check("卡片对话框有编辑模板入口",
           card_dialog.edit_template_button.text() == "编辑模板…",
           card_dialog.edit_template_button.text())
+    from PySide6.QtWidgets import QMessageBox
+    original_info = QMessageBox.information
+    before_templates = set(docmod.card_template_ids())
+    QMessageBox.information = lambda *args, **kwargs: QMessageBox.Ok
+    try:
+        card_dialog._edit_template()
+    finally:
+        QMessageBox.information = original_info
+    check("内置模板不再强迫另存",
+          set(docmod.card_template_ids()) == before_templates,
+          docmod.card_template_ids())
     card_dialog.close()
 
     user_id = docmod.unique_card_template_id("_w3_user")

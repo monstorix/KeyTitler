@@ -2,14 +2,14 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **733** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **734** 项，全绿）。
 
 ## 1. 项目是什么
 
 两个东西，一个仓库：
 
 1. **TitleFX 插件**（`dev.kinoklip.titlefx/`）：给 Kinoklip 用的字幕特效插件（4 个 GLSL：
-   扫显、外发光、渐变填充、故障），带 10 个预设；**不改 Kinoklip 源码**。
+   扫显、外发光、渐变填充、故障），带 13 个预设；**不改 Kinoklip 源码**。
 2. **打轴台**（`timing/`）：独立 PySide6 工具。读粗剪时间轴的音频、对齐稿件、打轴，
    再通过 Local Control 把字幕"发布"成 Kinoklip 的时间线剪辑。
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   733 项无界面自检（FakeKino）
+  tests/selftest.py                   734 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -171,7 +171,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 733 项，全绿才提交
+python3 -B tests/selftest.py           # 734 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -272,6 +272,10 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 - **W3.1 边界补齐**（2026-12-05）：人名条独立模板（`templates/nameplates/`，`default` 为内置），
   `Document.nameplate_template` 随文档保存，规则进设计器；模板库「改为其他用途…」支持
   字幕/图文卡/人名条跨用途复制。见 `docs/workflow-ideal.md`。
+- **插件 Title 预设**（2026-12-05）：插件包新增「打轴台同步」3 个 clip 预设
+  （字幕/图文卡/人名条），把选中的宿主 Title 标记为 `titlefx:*` 并套样式；
+  打轴台「从时间线同步」默认勾选这些已标记标题。内置模板改为只读参考，
+  不再要求“先另存为用户模板”。见 `docs/template-editor-ux.md`。
 - **主界面 A/B**（2026-12-05）：列表加“视图：全部/字幕/图文卡”（只过滤显示，不改发布范围），
   选中/新建自动切视图；波形下部画卡片区间带，点带选中卡片。
 - **主界面 C/D1**（2026-12-05）：工具栏「打轴 / 图文」模式与按类型发布
@@ -292,7 +296,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
   “新建卡片”入口，以及从字幕样式“派生为图文卡”（继承版式/配色/底板）；
   用户卡片模板在 `~/.local/share/titlefx/templates/cards/`。
 - 模板直接编辑：库内“编辑…”用同一个 `StyleDialog`（`template_mode`）打开模板文件，
-  不写文档覆盖；内置模板先另存为用户模板，字幕/图文卡分别写回
+  不写文档覆盖；内置模板只读，用户模板原地保存；新视觉走插件「打轴台 · …」Title 预设，字幕/图文卡分别写回
   `templates/` 与 `templates/cards/`。套件/group 未做。
 - 同显避轨：人名条、固定文本、图文卡都从“空轨优先、最上面补轨”分配；
   先字幕→人名条→图文卡时卡片自动避让，先卡片→后加人名条时人名条向上让，
@@ -301,7 +305,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 733 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 734 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

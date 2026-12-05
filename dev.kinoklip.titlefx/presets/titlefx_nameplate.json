@@ -1,0 +1,46 @@
+{
+  "commands": [
+    {
+      "command": "clip.set",
+      "args": { "clip": "$clip", "name": "titlefx:nameplate" }
+    },
+    {
+      "command": "title.layer_set",
+      "args": { "clip": "$clip", "layer": 0, "visible": false }
+    },
+    {
+      "command": "title.layer_add",
+      "args": {
+        "clip": "$clip",
+        "kind": "shape",
+        "shape": "rounded",
+        "set": [
+          "shapeWidth=760",
+          "shapeHeight=150",
+          "cornerRadius=12",
+          "color=#10131a",
+          "fillOpacity=82",
+          "textPosX=0.5",
+          "textPosY=0.12"
+        ]
+      }
+    },
+    {
+      "command": "title.layer_add",
+      "args": {
+        "clip": "$clip",
+        "kind": "text",
+        "text": "姓名",
+        "set": [
+          "size=48",
+          "bold=true",
+          "color=#ffffff",
+          "align=center",
+          "anchor=center",
+          "textPosX=0.5",
+          "textPosY=0.12"
+        ]
+      }
+    }
+  ]
+}

@@ -102,7 +102,8 @@ class CardDialog(QDialog):
         self.save_template_button.setToolTip("把当前模板另存到用户模板目录，之后可重复使用")
         self.save_template_button.clicked.connect(self._save_template)
         self.edit_template_button = QPushButton("编辑模板…")
-        self.edit_template_button.setToolTip("在统一标题设计器里改视觉；这里只填时间和字段")
+        self.edit_template_button.setToolTip(
+            "用户模板可在统一标题设计器里改视觉；内置模板只读，改走插件「打轴台」预设")
         self.edit_template_button.clicked.connect(self._edit_template)
         template_row = QHBoxLayout()
         template_row.addWidget(self.template_box, 1)
@@ -294,35 +295,28 @@ class CardDialog(QDialog):
         QMessageBox.information(self, "存为模板", "已保存：\n%s" % path)
 
     def _edit_template(self) -> None:
-        """把卡片模板送进统一标题设计器；内置模板先另存为用户模板。"""
+        """用户模板原地编辑；内置模板只读，样式改走 Kinoklip 插件预设。"""
         template_id = self.template_box.currentData() or self._template_id
         template = docmod.load_card_template(template_id)
         if not template:
             QMessageBox.warning(self, "编辑模板", "当前卡片模板不存在。")
             return
+        if not docmod.is_user_card_template(template_id):
+            QMessageBox.information(
+                self, "内置模板只读",
+                "内置模板是固定参考，不在这里另存。\n\n"
+                "请在 Kinoklip 里拖入一条 Title，套用插件的「打轴台」预设，\n"
+                "再用打轴台的「从时间线同步」接管。")
+            return
         from .styledlg import TitleDesigner
 
-        builtin = not docmod.is_user_card_template(template_id)
         name = str(template.get("name") or template_id)
-        target = template_id
-        if builtin:
-            name, ok = QInputDialog.getText(
-                self, "编辑模板", "内置模板先另存为用户模板，名字：", text=name)
-            if not ok or not name.strip():
-                return
-            name = name.strip()
-            target = docmod.unique_card_template_id(name)
         dialog = TitleDesigner(self.document, self, compositions=self.compositions,
                                template=template, template_mode=True, usage="card")
         if dialog.exec() != QDialog.Accepted:
             return
-        docmod.save_card_template(target, dialog.full_template(), name)
-        self.template_box.blockSignals(True)
-        if self.template_box.findData(target) < 0:
-            self.template_box.addItem(target, target)
-        self.template_box.setCurrentIndex(self.template_box.findData(target))
-        self.template_box.blockSignals(False)
-        self._template_id = target
+        docmod.save_card_template(template_id, dialog.full_template(), name)
+        self._template_id = template_id
         self._rebuild_fields()
         self._update_transition_state()
         self._update_preview()

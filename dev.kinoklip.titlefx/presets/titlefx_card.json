@@ -1,0 +1,62 @@
+{
+  "commands": [
+    {
+      "command": "clip.set",
+      "args": { "clip": "$clip", "name": "titlefx:card" }
+    },
+    {
+      "command": "title.layer_set",
+      "args": { "clip": "$clip", "layer": 0, "visible": false }
+    },
+    {
+      "command": "title.layer_add",
+      "args": {
+        "clip": "$clip",
+        "kind": "shape",
+        "shape": "rounded",
+        "set": [
+          "shapeWidth=1000",
+          "shapeHeight=180",
+          "cornerRadius=14",
+          "color=#10131a",
+          "fillOpacity=82",
+          "textPosX=0.5",
+          "textPosY=0.28"
+        ]
+      }
+    },
+    {
+      "command": "title.layer_add",
+      "args": {
+        "clip": "$clip",
+        "kind": "text",
+        "text": "姓名",
+        "set": [
+          "size=52",
+          "bold=true",
+          "color=#ffffff",
+          "align=left",
+          "anchor=left",
+          "textPosX=0.3",
+          "textPosY=0.245"
+        ]
+      }
+    },
+    {
+      "command": "title.layer_add",
+      "args": {
+        "clip": "$clip",
+        "kind": "text",
+        "text": "职务",
+        "set": [
+          "size=26",
+          "color=#c8ccd4",
+          "align=left",
+          "anchor=left",
+          "textPosX=0.3",
+          "textPosY=0.325"
+        ]
+      }
+    }
+  ]
+}

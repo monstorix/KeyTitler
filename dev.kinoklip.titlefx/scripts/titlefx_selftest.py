@@ -7,6 +7,7 @@
 这些规则错了会静默地排错版，所以每条都配一个断言。
 """
 
+import json
 import os
 import sys
 
@@ -208,6 +209,33 @@ def test_state_roundtrip():
         fx.STATE_FILE = saved
 
 
+def test_timing_presets():
+    print("打轴台 Title 预设")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "plugin.json"), "r", encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    entries = [item for item in manifest.get("presets") or []
+               if str(item.get("id") or "").startswith("titlefx_")]
+    check("插件包包含打轴台预设", len(entries) == 3,
+          [item.get("id") for item in entries])
+    markers = {}
+    for entry in entries:
+        path = os.path.join(root, entry["file"])
+        check("预设文件存在：%s" % entry["id"], os.path.isfile(path), path)
+        with open(path, "r", encoding="utf-8") as handle:
+            recipe = json.load(handle)
+        first = (recipe.get("commands") or [{}])[0]
+        args = first.get("args") or {}
+        check("预设先打标记：%s" % entry["id"],
+              first.get("command") == "clip.set"
+              and str(args.get("name") or "").startswith("titlefx:"),
+              first)
+        check("预设目标是当前剪辑：%s" % entry["id"],
+              entry.get("target") == "clip", entry.get("target"))
+        markers[entry["id"]] = str(args.get("name") or "")
+    check("三类标记互不重复", len(set(markers.values())) == len(markers), markers)
+
+
 def main():
     print("titlefx 自检（纯逻辑，不连 Kinoklip）")
     test_time()
@@ -221,6 +249,7 @@ def main():
     test_markers()
     test_export()
     test_state_roundtrip()
+    test_timing_presets()
     print("")
     if FAILED:
         print("%d 项未通过：%s" % (len(FAILED), ", ".join(FAILED)))
