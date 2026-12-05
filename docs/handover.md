@@ -209,7 +209,6 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | `docs/workflow-migration-review.md` | 模板融合（usage）+ 工作流研判（模式化/统一列表/宿主联动） |
 | `docs/performance-review.md` | 性能排查与上限（波形缓存、ffplay 退出、插件采样） |
 | `docs/cueing-gaps-review.md` | 连续打轴的末句空位、句间停顿与波形精确编辑研判 |
-| `docs/subtitle-insertion-and-resource-workflow.md` | 追加新句与上一块重叠的根因、字幕作为资源的可行性与分期 |
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
