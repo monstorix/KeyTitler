@@ -50,9 +50,10 @@ def themed_icon(*names):
 
 
 class Waveform(QWidget):
-    """整段媒体的波形 + 字幕条 + 播放头；点一下定位。"""
+    """整段媒体的波形 + 字幕条 + 卡片带 + 播放头；点一下定位。"""
 
     seeked = Signal(float)
+    cardClicked = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,8 +101,30 @@ class Waveform(QWidget):
         return max(0.0, min(1.0, seconds / self.duration_s)) * self.width()
 
     # ---- 事件 ----
+    def _card_at(self, x: float, y: float):
+        """卡片带上的点击：返回卡片下标；不在带上返回 None。"""
+        document = self.document
+        if document is None or self.duration_s <= 0:
+            return None
+        top, bottom = self.height() * 0.74, self.height() * 0.96
+        if not (top <= y <= bottom):
+            return None
+        fps = max(float(document.fps), 1e-6)
+        for index, card in enumerate(document.cards):
+            if card.end <= card.start:
+                continue
+            left = self._s_to_x(card.start / fps)
+            right = self._s_to_x(card.end / fps)
+            if left <= x <= max(left + 2, right):
+                return index
+        return None
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self.duration_s > 0:
+            index = self._card_at(event.position().x(), event.position().y())
+            if index is not None:
+                self.cardClicked.emit(index)
+                return
             seconds = self._x_to_s(event.position().x())
             self.cursor_s = seconds
             self.seeked.emit(seconds)
@@ -144,6 +167,24 @@ class Waveform(QWidget):
                     painter.setPen(QColor(220, 220, 220, 160))
                     painter.drawText(int(left) + 2, int(height * 0.06), str(index + 1))
 
+            # 卡片带：与字幕条分开一条，点一下选中卡片，不改播放头。
+            top = int(height * 0.76)
+            band_h = max(6, int(height * 0.16))
+            for index, card in enumerate(document.cards):
+                if card.end <= card.start:
+                    continue
+                left = self._s_to_x(card.start / fps)
+                right = self._s_to_x(card.end / fps)
+                if right <= 0 or left >= width:
+                    continue
+                painter.fillRect(int(left), top, max(2, int(right - left)), band_h,
+                                 QColor(206, 128, 62, 105))
+                painter.setPen(QColor(235, 180, 120, 180))
+                painter.drawRect(int(left), top, max(2, int(right - left)), band_h)
+                if right - left > 24:
+                    painter.setPen(QColor(245, 225, 200, 200))
+                    painter.drawText(int(left) + 3, top + band_h - 3, "卡%d" % (index + 1))
+
         # 语音段起点（细虚线）：吸附时能看见哪里能吸
         if self.starts and self.duration_s > 0:
             painter.setPen(QPen(QColor(120, 200, 160, 70), 1, Qt.DotLine))
@@ -176,6 +217,8 @@ class MainWindow(QMainWindow):
         self._rows: list = []
         self._row_of_cue: dict = {}
         self._row_of_card: dict = {}
+        self._row_of_external: dict = {}
+        self.view_filter = "all"
         self._loading = False
         self.dirty = False
         self.default_len = 40        # 新开一行的默认时长（帧）
@@ -528,6 +571,17 @@ class MainWindow(QMainWindow):
         area_box.setContentsMargins(0, 0, 0, 0)
         area_box.setSpacing(4)
         bar = QHBoxLayout()
+        self.view_box = QComboBox(area)
+        self.view_box.addItem("全部", "all")
+        self.view_box.addItem("字幕", "cue")
+        self.view_box.addItem("图文卡", "card")
+        self.view_box.setToolTip("只影响列表显示，不影响发布范围")
+        self.view_box.currentIndexChanged.connect(self._view_filter_changed)
+        self.view_count = QLabel("", area)
+        self.view_count.setStyleSheet("color:#8a94a6;")
+        bar.addWidget(QLabel("视图", area))
+        bar.addWidget(self.view_box)
+        bar.addWidget(self.view_count)
         self.card_add = QPushButton("+ 图文卡", area)
         self.card_add.setToolTip("以当前播放头为起点新建一张定时图文卡（人名条/标题条/滚动/翻页）")
         self.card_add.clicked.connect(self.card_panel.add_card)
@@ -557,6 +611,7 @@ class MainWindow(QMainWindow):
         box.addWidget(self.preview)
         self.wave = Waveform(right)
         self.wave.seeked.connect(self._seeked)
+        self.wave.cardClicked.connect(self._select_card)
         box.addWidget(self.wave, 1)
 
         info = QHBoxLayout()
@@ -925,23 +980,49 @@ class MainWindow(QMainWindow):
         spec = self._content_spec(cue.content, cue.kind)
         return str(spec.get("label") or KIND_LABELS.get(cue.kind, ""))
 
+    def _view_filter_changed(self) -> None:
+        self.view_filter = str(self.view_box.currentData() or "all")
+        self._rebuild_table()
+        self._update_cue_label()
+        self._update_meta()
+
+    def _ensure_view(self, kind: str) -> None:
+        """要让某类对象可见时自动切视图；避免“新建完看不见”。"""
+        if self.view_filter in ("all", kind):
+            return
+        index = self.view_box.findData(kind)
+        if index >= 0:
+            self.view_box.blockSignals(True)
+            self.view_box.setCurrentIndex(index)
+            self.view_box.blockSignals(False)
+            self.view_filter = kind
+            self._rebuild_table()
+
     def _rebuild_table(self) -> None:
-        """字幕句与图文卡共用一张按时间排序的表。"""
+        """字幕句与图文卡共用一张按时间排序的表；视图只过滤显示。"""
+        allowed = {"all": {"cue", "card", "external"},
+                   "cue": {"cue"},
+                   "card": {"card"}}.get(self.view_filter, {"cue", "card", "external"})
         objects = []
         for index, cue in enumerate(self.document.cues):
-            objects.append((cue.start, 0, index, "cue"))
+            if "cue" in allowed:
+                objects.append((cue.start, 0, index, "cue"))
         for index, card in enumerate(self.document.cards):
-            objects.append((card.start, 1, index, "card"))
+            if "card" in allowed:
+                objects.append((card.start, 1, index, "card"))
         for index, clip in enumerate(self._external):
-            objects.append((clip["start"], 2, index, "external"))
+            if "external" in allowed:
+                objects.append((clip["start"], 2, index, "external"))
         objects.sort(key=lambda item: (item[0], item[1], item[2]))
         self._rows = []
         self._row_of_cue = {}
         self._row_of_card = {}
-        self.table.setRowCount(len(objects))
+        self._row_of_external = {}
         loading = self._loading
         self._loading = True
+        self.table.blockSignals(True)
         try:
+            self.table.setRowCount(len(objects))
             for row, (_start, _order, index, kind) in enumerate(objects):
                 self._rows.append((kind, index))
                 if kind == "cue":
@@ -951,16 +1032,37 @@ class MainWindow(QMainWindow):
                     self._row_of_card[index] = row
                     self._fill_card_row(row, index)
                 else:
+                    self._row_of_external[index] = row
                     self._fill_external_row(row, index)
         finally:
+            self.table.blockSignals(False)
             self._loading = loading
 
+        target = self._row_of_cue.get(self.current)
+        if target is None:
+            target = self._row_of_card.get(self.current_card)
+        if target is None and self.view_filter == "all":
+            target = self._row_of_external.get(self.current_external)
+        if target is not None:
+            self.table.selectRow(target)
+        else:
+            self.table.blockSignals(True)
+            self.table.clearSelection()
+            self.table.blockSignals(False)
+        counts = ["字幕 %d" % len(self.document.cues),
+                  "卡片 %d" % len(self.document.cards)]
+        if self._external:
+            counts.append("外部 %d" % len(self._external))
+        self.view_count.setText(" · ".join(counts))
+
     def select_cue(self, index: int) -> None:
+        self._ensure_view("cue")
         row = self._row_of_cue.get(index)
         if row is not None:
             self.table.selectRow(row)
 
     def _select_card(self, index: int) -> None:
+        self._ensure_view("card")
         row = self._row_of_card.get(index)
         if row is not None:
             self.table.selectRow(row)

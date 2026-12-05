@@ -2486,6 +2486,61 @@ def test_m53_external():
           any(str(name).startswith("titlefx:") for name in marked.names.values()))
 
 
+def test_view_filter_and_card_band():
+    print("主界面视图筛选与波形卡片带")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.ui import MainWindow
+
+    window = MainWindow()
+    window.document.cues = [docmod.Cue(start=0, end=25, text="第一句"),
+                            docmod.Cue(start=30, end=55, text="第二句")]
+    window.document.cards = [docmod.Card(id=1, kind="static", start=10, end=100,
+                                         template="lower_third",
+                                         fields={"name": "李四", "title": "记者"})]
+    window._refresh_all()
+    check("默认视图显示字幕与卡片同表", window.table.rowCount() == 3
+          and window.view_filter == "all", (window.table.rowCount(), window.view_filter))
+    check("视图计数含字幕与卡片",
+          "字幕 2" in window.view_count.text() and "卡片 1" in window.view_count.text(),
+          window.view_count.text())
+    window.view_box.setCurrentIndex(window.view_box.findData("cue"))
+    check("字幕视图隐藏卡片", window.table.rowCount() == 2
+          and all(window._rows[row][0] == "cue" for row in range(window.table.rowCount())),
+          window._rows)
+    window.view_box.setCurrentIndex(window.view_box.findData("card"))
+    check("卡片视图只留卡片", window.table.rowCount() == 1
+          and window._rows[0][0] == "card", window._rows)
+    window.select_cue(1)
+    check("选中字幕自动切回字幕视图",
+          window.view_filter == "cue" and window.current == 1,
+          (window.view_filter, window.current))
+    window._select_card(0)
+    check("选中卡片自动切到卡片视图",
+          window.view_filter == "card" and window.current_card == 0,
+          (window.view_filter, window.current_card))
+
+    window.wave.resize(400, 200)
+    window.wave.set_document(window.document)
+    window.wave.duration_s = 100.0
+    check("波形卡片带可命中",
+          window.wave._card_at(10, 160) == 0
+          and window.wave._card_at(10, 80) is None,
+          (window.wave._card_at(10, 160), window.wave._card_at(10, 80)))
+    window.wave.cardClicked.emit(0)
+    check("点波形卡片带选中卡片",
+          window.current_card == 0 and window.view_filter == "card",
+          (window.current_card, window.view_filter))
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_w2_current_frame():
     print("当前帧半联动")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -4015,6 +4070,7 @@ def main():
     test_coexist()
     test_card_pages()
     test_card_ui()
+    test_view_filter_and_card_band()
     test_w2_current_frame()
     test_lanes()
     test_occupancy()
