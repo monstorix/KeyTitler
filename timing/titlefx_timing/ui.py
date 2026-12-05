@@ -95,9 +95,9 @@ class Waveform(QWidget):
         self._bg = None
         self.update()
 
-    def set_playhead(self, seconds: float, follow: bool = False) -> None:
+    def set_playhead(self, seconds: float) -> None:
         seconds = max(0.0, seconds)
-        if follow and self.view_span > 0 and self.duration_s > 0:
+        if self.view_span > 0 and self.duration_s > 0:
             left = self._left()
             span = self._span()
             if seconds < left + span * 0.05 or seconds > left + span * 0.9:
@@ -913,8 +913,7 @@ class MainWindow(QMainWindow):
         split.addWidget(area)
 
         right = QWidget(self)
-        right.setMinimumWidth(340)
-        right.setMaximumWidth(480)
+        right.setMinimumWidth(320)
         box = QVBoxLayout(right)
         box.setContentsMargins(6, 6, 6, 6)
         self.preview = PreviewLabel(right)
@@ -1008,7 +1007,7 @@ class MainWindow(QMainWindow):
         # 三栏：左属性面板（固定）/ 表格 / 预览+波形。没列全尺寸会把右栏挤成 0 宽。
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 3)
-        split.setStretchFactor(2, 0)
+        split.setStretchFactor(2, 2)
         for index in range(3):
             split.setCollapsible(index, False)
         split.setSizes([238, 640, 400])
@@ -2488,7 +2487,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ 视口
     def _tick(self) -> None:
         position = self.player.position() or 0.0
-        self.wave.set_playhead(position, follow=True)
+        self.wave.set_playhead(position)
         fps = max(self.document.fps, 1e-6)
         frames = int(round(position * fps))
         stamp = docmod.format_tc(max(0, frames), fps)
