@@ -4738,6 +4738,67 @@ def test_gap_hold():
           len(window.document.cues))
 
 
+def test_waveform_view():
+    print("波形缩放与拖边界")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QEvent, QPointF, Qt
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.ui import MainWindow, Waveform
+
+    wave = Waveform()
+    wave.resize(400, 160)
+    wave.set_media(None, 16000, 100.0, "空")
+    document = docmod.Document(fps=25.0)
+    document.cues = [docmod.Cue(start=250, end=500, text="一", uid=1),
+                     docmod.Cue(start=500, end=750, text="二", uid=2)]
+    wave.set_document(document)
+    wave.set_view(20.0, 10.0)
+    check("缩放后坐标按时间窗映射", abs(wave._x_to_s(200) - 25.0) < 1e-6
+          and abs(wave._s_to_x(25.0) - 200) < 1e-6,
+          (wave._x_to_s(200), wave._s_to_x(25.0)))
+    edge = wave._cue_edge_at(wave._s_to_x(10.0), 0.15 * wave.height())
+    check("cue 入点可命为拖拽把手", edge == (0, "start"), edge)
+    wave.reset_view()
+    check("双击/复位回到全览", wave.view_span == 0.0, wave.view_span)
+
+    events = []
+    wave.cueEdgePressed.connect(lambda i, e: events.append(("press", i, e)))
+    wave.cueEdgeDragged.connect(lambda i, e, f: events.append(("drag", i, e, f)))
+    wave.cueEdgeReleased.connect(lambda: events.append(("release",)))
+    y = 0.15 * wave.height()
+    start_x = wave._s_to_x(10.0)
+    wave.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPointF(start_x, y),
+                                     Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    wave.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPointF(wave._s_to_x(12.0), y),
+                                    Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+    wave.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPointF(wave._s_to_x(12.0), y),
+                                       Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    check("拖动发出帧号并收尾", [item[0] for item in events] == ["press", "drag", "release"]
+          and events[1][3] == 300, events)
+
+    window = MainWindow()
+    window.document = docmod.Document(fps=25.0)
+    window.document.cues = [docmod.Cue(start=250, end=500, text="一", uid=1),
+                            docmod.Cue(start=500, end=750, text="二", uid=2)]
+    window._refresh_all()
+    window._cue_edge_pressed(1, "start")
+    window._cue_edge_dragged(1, "start", 100)
+    window._cue_edge_released()
+    check("拖入点不越过上一句出点", window.document.cues[1].start == 500,
+          window.document.cues[1].start)
+    window._cue_edge_pressed(0, "end")
+    window._cue_edge_dragged(0, "end", 900)
+    window._cue_edge_released()
+    check("拖出点不越过下一句入点", window.document.cues[0].end == 500,
+          window.document.cues[0].end)
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -4772,6 +4833,7 @@ def main():
     test_player_stop_and_limit()
     test_perf_guards()
     test_gap_hold()
+    test_waveform_view()
     test_template_library()
     test_template_edit()
     test_w3_designer()

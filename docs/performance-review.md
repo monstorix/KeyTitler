@@ -89,7 +89,7 @@
 
 ## 验证
 
-- `cd timing && QT_QPA_PLATFORM=offscreen HOME=/tmp/tfx-home python3 -B tests/selftest.py`：**796 项全过**。
+- `cd timing && QT_QPA_PLATFORM=offscreen HOME=/tmp/tfx-home python3 -B tests/selftest.py`：**802 项全过**。
 - 性能回归用例在 `tests/selftest.py::test_perf_guards` 与 `test_player_stop_and_limit`：峰值列值、背景缓存不因走带失效、`set_document` 失效、扫描 TTL、音频缓存路径、暂停不等 `ffplay`、播完不跳 0。
 - 离屏 HiDPI 验证：`QT_SCALE_FACTOR=2` 连续 3 次 render 只重建 1 次背景。
 - `ffplay` 实测：3 秒 WAV 播放位置按 0.2 s 递增，`stop()` 15 ms。

@@ -56,6 +56,12 @@ class Waveform(QWidget):
 
     seeked = Signal(float)
     cardClicked = Signal(int)
+    cueEdgePressed = Signal(int, str)
+    cueEdgeDragged = Signal(int, str, int)
+    cueEdgeReleased = Signal()
+
+    EDGE_PX = 6
+    MIN_SPAN = 2.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -67,13 +73,20 @@ class Waveform(QWidget):
         self.document = None
         self.message = "波形未载入：先「获取时间轴声音…」或「打开文件…」"
         self.starts: list = []      # 语音段起点（秒），在波形上画成细虚线
+        self.view_start = 0.0       # 时间窗起点（秒）；view_span=0 表示全览
+        self.view_span = 0.0
         self.setMinimumHeight(140)
         self.setMinimumWidth(200)
+        self.setMouseTracking(True)
         self._bg = None
+        self._drag = None          # (cue index, "start"|"end")
+        self._hover_edge = None
 
     def set_media(self, samples, rate: int, duration_s: float, message: str = "") -> None:
         self.samples, self.rate, self.duration_s = samples, rate, duration_s
         self.message = message
+        self.view_start = 0.0
+        self.view_span = 0.0
         self._bg = None
         self.update()
 
@@ -84,6 +97,11 @@ class Waveform(QWidget):
 
     def set_playhead(self, seconds: float) -> None:
         seconds = max(0.0, seconds)
+        if self.view_span > 0 and self.duration_s > 0:
+            left = self._left()
+            span = self._span()
+            if seconds < left + span * 0.05 or seconds > left + span * 0.9:
+                self.set_view(seconds - span * 0.2, span)
         if abs(seconds - self.playhead_s) < 1e-4:
             return
         self.playhead_s = seconds
@@ -103,14 +121,117 @@ class Waveform(QWidget):
         self.update()
 
     # ---- 坐标 ----
+    def _span(self) -> float:
+        if self.duration_s <= 0:
+            return 1e-6
+        if self.view_span <= 0:
+            return self.duration_s
+        return max(min(self.MIN_SPAN, self.duration_s), min(self.view_span, self.duration_s))
+
+    def _left(self) -> float:
+        return max(0.0, min(self.view_start, max(0.0, self.duration_s - self._span())))
+
     def _x_to_s(self, x: float) -> float:
         width = max(1, self.width())
-        return max(0.0, min(1.0, x / width)) * max(self.duration_s, 1e-6)
+        return self._left() + max(0.0, min(1.0, x / width)) * self._span()
 
     def _s_to_x(self, seconds: float) -> float:
+        width = self.width()
+        return (seconds - self._left()) / self._span() * width
+
+    def _visible(self, seconds: float) -> bool:
+        return self._left() <= seconds <= self._left() + self._span()
+
+    def set_view(self, start: float, span: float) -> None:
         if self.duration_s <= 0:
-            return 0.0
-        return max(0.0, min(1.0, seconds / self.duration_s)) * self.width()
+            self.view_start, self.view_span = 0.0, 0.0
+        else:
+            span = max(self.MIN_SPAN, min(float(span), self.duration_s))
+            start = max(0.0, min(float(start), self.duration_s - span))
+            self.view_start, self.view_span = start, span
+        self._bg = None
+        self.update()
+
+    def reset_view(self) -> None:
+        self.view_start, self.view_span = 0.0, 0.0
+        self._bg = None
+        self.update()
+
+    def _snap_seconds(self, seconds: float, index: int, edge: str) -> float:
+        """吸附到语音段起点或相邻 cue 的边界；阈值按屏幕像素换算。"""
+        document = self.document
+        if document is None or self.duration_s <= 0:
+            return seconds
+        fps = max(float(document.fps), 1e-6)
+        candidates = list(self.starts)
+        for cue in document.cues:
+            candidates.append(cue.start / fps)
+            candidates.append(cue.end / fps)
+        threshold = self.EDGE_PX / max(1, self.width()) * self._span()
+        best, distance = seconds, threshold
+        for value in candidates:
+            if not self._visible(value):
+                continue
+            gap = abs(value - seconds)
+            if gap <= distance:
+                best, distance = value, gap
+        return best
+
+    def _cue_edge_at(self, x: float, y: float):
+        document = self.document
+        if document is None or self.duration_s <= 0:
+            return None
+        top, bottom = self.height() * 0.08, self.height() * 0.22
+        if not (top <= y <= bottom):
+            return None
+        fps = max(float(document.fps), 1e-6)
+        for index, cue in enumerate(document.cues):
+            if cue.end <= cue.start:
+                continue
+            for edge, seconds in (("start", cue.start / fps), ("end", cue.end / fps)):
+                if abs(self._s_to_x(seconds) - x) <= self.EDGE_PX:
+                    return index, edge
+        return None
+
+    def wheelEvent(self, event) -> None:
+        if self.duration_s <= 0:
+            return
+        delta = event.angleDelta().y()
+        if not delta:
+            return
+        if event.modifiers() & Qt.ShiftModifier:
+            step = self._span() * (0.15 if delta > 0 else -0.15)
+            self.set_view(self._left() + step, self._span())
+            return
+        anchor = self._x_to_s(event.position().x())
+        old = self._span()
+        factor = 0.8 if delta > 0 else 1.25
+        span = max(self.MIN_SPAN, min(old * factor, self.duration_s))
+        start = anchor - (anchor - self._left()) * (span / old)
+        self.set_view(start, span)
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.reset_view()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def _update_cursor_shape(self, x: float, y: float) -> None:
+        self._hover_edge = self._cue_edge_at(x, y)
+        self.setCursor(Qt.SizeHorCursor if self._hover_edge else Qt.ArrowCursor)
+
+    def mouseMoveEvent(self, event) -> None:
+        x, y = event.position().x(), event.position().y()
+        if self._drag is not None:
+            index, edge = self._drag
+            seconds = self._snap_seconds(self._x_to_s(x), index, edge)
+            fps = max(float(self.document.fps), 1e-6) if self.document else 25.0
+            self.cueEdgeDragged.emit(index, edge, int(round(seconds * fps)))
+            return
+        self._update_cursor_shape(x, y)
+        super().mouseMoveEvent(event)
 
     # ---- 事件 ----
     def _card_at(self, x: float, y: float):
@@ -133,6 +254,12 @@ class Waveform(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self.duration_s > 0:
+            edge = self._cue_edge_at(event.position().x(), event.position().y())
+            if edge is not None:
+                self._drag = edge
+                self.setCursor(Qt.SizeHorCursor)
+                self.cueEdgePressed.emit(*edge)
+                return
             index = self._card_at(event.position().x(), event.position().y())
             if index is not None:
                 self.cardClicked.emit(index)
@@ -140,6 +267,14 @@ class Waveform(QWidget):
             seconds = self._x_to_s(event.position().x())
             self.cursor_s = seconds
             self.seeked.emit(seconds)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._drag is not None:
+            self._drag = None
+            self.setCursor(Qt.ArrowCursor)
+            self.cueEdgeReleased.emit()
+            return
+        super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event) -> None:
         if self._bg is None or self._bg_for != (self.width(), self.height()):
@@ -167,7 +302,8 @@ class Waveform(QWidget):
         height = self.height()
         mid = height / 2.0
 
-        lows, highs = media.peaks(self.samples, self.rate, 0.0, self.duration_s, width)
+        left_s, span_s = self._left(), self._span()
+        lows, highs = media.peaks(self.samples, self.rate, left_s, left_s + span_s, width)
         if lows is None:
             painter.setPen(QColor(140, 140, 150))
             painter.drawText(self.rect().adjusted(12, 0, -12, 0), Qt.AlignCenter, self.message)
@@ -192,8 +328,14 @@ class Waveform(QWidget):
                 if right <= 0 or left >= width:
                     continue
                 band = QColor(210, 170, 70, 90)
-                painter.fillRect(int(left), int(height * 0.08),
-                                 max(2, int(right - left)), int(height * 0.14), band)
+                painter.fillRect(int(max(0, left)), int(height * 0.08),
+                                 max(2, int(min(width, right) - max(0, left))), int(height * 0.14), band)
+                if self.view_span > 0:
+                    painter.setPen(QColor(245, 215, 130, 230))
+                    for edge in (left, right):
+                        if 0 <= edge <= width:
+                            painter.drawLine(int(edge), int(height * 0.06),
+                                             int(edge), int(height * 0.24))
                 if index % 5 == 0:
                     painter.setPen(QColor(220, 220, 220, 160))
                     painter.drawText(int(left) + 2, int(height * 0.06), str(index + 1))
@@ -208,10 +350,12 @@ class Waveform(QWidget):
                 right = self._s_to_x(card.end / fps)
                 if right <= 0 or left >= width:
                     continue
-                painter.fillRect(int(left), top, max(2, int(right - left)), band_h,
+                painter.fillRect(int(max(0, left)), top,
+                                 max(2, int(min(width, right) - max(0, left))), band_h,
                                  QColor(206, 128, 62, 105))
                 painter.setPen(QColor(235, 180, 120, 180))
-                painter.drawRect(int(left), top, max(2, int(right - left)), band_h)
+                painter.drawRect(int(max(0, left)), top,
+                                 max(2, int(min(width, right) - max(0, left))), band_h)
                 if right - left > 24:
                     painter.setPen(QColor(245, 225, 200, 200))
                     painter.drawText(int(left) + 3, top + band_h - 3, "卡%d" % (index + 1))
@@ -220,8 +364,19 @@ class Waveform(QWidget):
         if self.starts and self.duration_s > 0:
             painter.setPen(QPen(QColor(120, 200, 160, 70), 1, Qt.DotLine))
             for time in self.starts:
+                if not self._visible(time):
+                    continue
                 x = int(self._s_to_x(time))
                 painter.drawLine(x, 0, x, height)
+
+        # 全览条：缩放后仍知道自己在整段时间线的哪里
+        if self.duration_s > 0:
+            painter.fillRect(0, height - 5, width, 5, QColor(40, 44, 50))
+            if self.view_span > 0:
+                left = int(self._left() / self.duration_s * width)
+                size = max(3, int(self._span() / self.duration_s * width))
+                painter.fillRect(left, height - 5, min(size, width - left), 5,
+                                 QColor(120, 180, 235, 150))
         painter.end()
         return pixmap
 
@@ -243,6 +398,7 @@ class MainWindow(QMainWindow):
         self.current_card = -1
         self.current_external = -1
         self._gap_hold = False
+        self._edge_drag = None
         self._external: list = []
         self._rows: list = []
         self._row_of_cue: dict = {}
@@ -765,6 +921,9 @@ class MainWindow(QMainWindow):
         self.wave = Waveform(right)
         self.wave.seeked.connect(self._seeked)
         self.wave.cardClicked.connect(self._select_card)
+        self.wave.cueEdgePressed.connect(self._cue_edge_pressed)
+        self.wave.cueEdgeDragged.connect(self._cue_edge_dragged)
+        self.wave.cueEdgeReleased.connect(self._cue_edge_released)
         box.addWidget(self.wave, 1)
 
         info = QHBoxLayout()
@@ -2496,6 +2655,56 @@ class MainWindow(QMainWindow):
         cue.start = self._now_frames()
         cue.end = cue.start + self.default_len
         self._cue_changed()
+
+    def _cue_edge_pressed(self, index: int, edge: str) -> None:
+        if not (0 <= index < len(self.document.cues)):
+            return
+        self._gap_hold = False
+        self._edge_drag = {"index": index, "edge": edge, "moved": False}
+
+    def _cue_edge_dragged(self, index: int, edge: str, frames: int) -> None:
+        if not (0 <= index < len(self.document.cues)):
+            return
+        drag = self._edge_drag
+        if drag is None or drag["index"] != index or drag["edge"] != edge:
+            return
+        cue = self.document.cues[index]
+        previous_end = self.document.cues[index - 1].end if index > 0 else 0
+        next_start = (self.document.cues[index + 1].start
+                      if index + 1 < len(self.document.cues) else frames)
+        if edge == "start":
+            low, high = max(0, previous_end), cue.end - 1
+            value = max(low, min(frames, high))
+            if high < low:
+                return
+        else:
+            low, high = cue.start + 1, max(cue.start + 1, next_start)
+            value = max(low, min(frames, high))
+        if not drag["moved"]:
+            if self.player.playing:
+                self.player.pause()
+                self._schedule_preview()
+            self._snapshot()
+            drag["moved"] = True
+        if edge == "start":
+            cue.start = value
+        else:
+            cue.end = value
+        self.dirty = True
+        self.model.refresh_cue(index)
+        self.wave.set_document(self.document)
+        self._update_cue_label()
+        self._update_title()
+
+    def _cue_edge_released(self) -> None:
+        drag, self._edge_drag = self._edge_drag, None
+        if drag and drag["moved"]:
+            self._cue_changed()
+            cue = self._cue()
+            if cue is not None:
+                fps = max(self.document.fps, 1e-6)
+                self.statusBar().showMessage(
+                    "当前句 %.2f – %.2f 秒" % (cue.start / fps, cue.end / fps))
 
     def nudge(self, frames: int) -> None:
         cue = self._cue()
