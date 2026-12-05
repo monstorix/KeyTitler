@@ -1,8 +1,8 @@
 # 主界面评估：打轴列表混插图文卡（2026-12-05）
 
 > 范围：评估主界面信息架构。W1–W3 已让“建/拉/改/发”闭环；
-> **A/B 与 C 已于 2026-12-05 实施，D 的 inspector/按类型发布也已落地**；
-> D 的纯 model/view 重写未做。
+> **A/B、C 与 D1/D2 已于 2026-12-05 实施**：对象表已换成
+> `QAbstractTableModel` + `QTableView`，单一 inspector 与按类型发布已落地。
 > 问题不是功能缺口，而是**打轴与图文卡共用一张表**带来的注意力切换。
 >
 > 相关代码：`timing/titlefx_timing/ui.py`（`_build_ui` / `_rebuild_table` / `_selection_changed`）、
@@ -83,7 +83,7 @@
 - 打轴时切“字幕”后，列表只剩字幕句，卡片不占行；切回“全部”顺序与现在完全一致。
 - 卡片行仍可双击编辑；新建卡片后自动切到“图文卡”并选中新卡。
 - 波形卡片带与 `document.cards` 起止一致；点击带能选中对应卡片。
-- 不改变任何发布命令序列；现有 716 项自检保持全绿。
+- 不改变任何发布命令序列；现有 726 项自检保持全绿。
 
 ## 8. A/B 落地（2026-12-05）
 
@@ -120,11 +120,18 @@
 - `翻页/高级字段…` 仍打开 `CardDialog`（翻页表、位置覆盖、转场高级项）；
 - 卡片时间/模板/轨道修改后自动重排列表并保持选中。
 
-### D2 未做
+### D2 落地
 
-- 仍是 `QTableWidget` + `_rows` 映射，没有 `QAbstractTableModel` / delegate；
-- 表格内联编辑、快捷键、撤销仍沿用现有实现；
-- 这是 D 的“纯模型/视图”部分，等 A–D1 稳定后再单独排期。
+- 新增 `timing/titlefx_timing/objecttable.py`：
+  - `ObjectRow` + `ObjectTableModel(QAbstractTableModel)` 负责行构造、排序、视图过滤；
+  - `data()` 负责显示文本、tooltip、背景/前景色、字体、UserRole；
+  - `flags()` 让字幕的入点/出点/文本可编辑，卡片/外部标题只读；
+  - `setData()` 解析时间码、改文本，先回调 `_snapshot`，再发 `edited`；
+  - `refresh_cue/card/external()` 只发单行 `dataChanged`。
+- `MainWindow.table` 从 `QTableWidget` 换成 `QTableView` + `ObjectTableModel`；
+  选中、右键、表头显隐、双击、列宽仍走原 UI，但不再逐格写 item。
+- `before_edit` 注入 `_snapshot`，表格内联编辑仍可 Ctrl+Z。
+- 测试 `test_object_table_model`（混排/显示/可编辑标志/setData/过滤/背景角色）。
 
 ## 10. 工具栏入口重排（2026-12-05）
 
@@ -146,4 +153,4 @@
 - 发布仍按模式限定范围，「全部发布」保持显式二次入口。
 
 未做：模板菜单没有缩略图；选中卡片时「新建卡片」的默认模板不自动跟随；
-D2 的 `QAbstractTableModel` / delegate 重写仍未做。
+D2 的 `QAbstractTableModel` / `QTableView` 重写已完成；未做自定义 delegate。

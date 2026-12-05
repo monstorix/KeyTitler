@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
+                               QSizePolicy, QSpinBox, QSplitter, QTableView,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
@@ -32,11 +32,10 @@ from .kino import Kino, KinoError
 from .preview import PreviewLabel, Previewer
 from .cardui import CardDialog, CardPanel, TRANSITIONS
 from .styledlg import StyleDialog
+from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
+                          COL_CHARS, COL_CPS, COL_TEXT, NEWLINE, ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
 
-NEWLINE = " ⏎ "
-COLUMNS = ["#", "类型", "入", "出", "时长", "字数", "CPS", "文本"]
-COL_KIND, COL_IN, COL_OUT, COL_DUR, COL_CHARS, COL_CPS, COL_TEXT = 1, 2, 3, 4, 5, 6, 7
 KIND_LABELS = {"vo": "正文", "sync": "同期声", "live": "现场声"}
 SPEECH_KINDS = ("sync", "live")
 
@@ -652,17 +651,23 @@ class MainWindow(QMainWindow):
         hint.setWordWrap(True)
         panel.addWidget(hint)
         split.addWidget(left)
-        self.table = QTableWidget(0, len(COLUMNS), self)
-        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.model = ObjectTableModel(self.document, self._external, self.view_filter,
+                                      content_label_fn=self._content_label,
+                                      before_edit=self._snapshot, parent=self)
+        self.model.edited.connect(self._model_edited)
+        self.table = QTableView(self)
+        self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked
+                                   | QAbstractItemView.EditKeyPressed)
         self.table.verticalHeader().setVisible(False)
+        self.table.setWordWrap(False)
         self.table.horizontalHeader().setSectionResizeMode(COL_TEXT, QHeaderView.Stretch)
         for column in range(COL_TEXT):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        self.table.itemChanged.connect(self._item_changed)
-        self.table.itemSelectionChanged.connect(self._selection_changed)
-        self.table.itemDoubleClicked.connect(self._table_double_clicked)
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.table.doubleClicked.connect(self._table_double_clicked)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         header = self.table.horizontalHeader()
@@ -1111,42 +1116,23 @@ class MainWindow(QMainWindow):
             self._rebuild_table()
 
     def _rebuild_table(self) -> None:
-        """字幕句与图文卡共用一张按时间排序的表；视图只过滤显示。"""
-        allowed = {"all": {"cue", "card", "external"},
-                   "cue": {"cue"},
-                   "card": {"card"}}.get(self.view_filter, {"cue", "card", "external"})
-        objects = []
-        for index, cue in enumerate(self.document.cues):
-            if "cue" in allowed:
-                objects.append((cue.start, 0, index, "cue"))
-        for index, card in enumerate(self.document.cards):
-            if "card" in allowed:
-                objects.append((card.start, 1, index, "card"))
-        for index, clip in enumerate(self._external):
-            if "external" in allowed:
-                objects.append((clip["start"], 2, index, "external"))
-        objects.sort(key=lambda item: (item[0], item[1], item[2]))
-        self._rows = []
-        self._row_of_cue = {}
-        self._row_of_card = {}
-        self._row_of_external = {}
+        """字幕句、图文卡与外部标题共用一张按时间排序的表。"""
         loading = self._loading
         self._loading = True
+        selection = self.table.selectionModel()
         self.table.blockSignals(True)
+        if selection is not None:
+            selection.blockSignals(True)
         try:
-            self.table.setRowCount(len(objects))
-            for row, (_start, _order, index, kind) in enumerate(objects):
-                self._rows.append((kind, index))
-                if kind == "cue":
-                    self._row_of_cue[index] = row
-                    self._fill_row(index)
-                elif kind == "card":
-                    self._row_of_card[index] = row
-                    self._fill_card_row(row, index)
-                else:
-                    self._row_of_external[index] = row
-                    self._fill_external_row(row, index)
+            self.model.set_context(self.document, self._external, self.view_filter)
+            self.model.rebuild()
+            self._rows = [(row.kind, row.index) for row in self.model.rows]
+            self._row_of_cue = dict(self.model.row_of_cue)
+            self._row_of_card = dict(self.model.row_of_card)
+            self._row_of_external = dict(self.model.row_of_external)
         finally:
+            if selection is not None:
+                selection.blockSignals(False)
             self.table.blockSignals(False)
             self._loading = loading
 
@@ -1179,65 +1165,6 @@ class MainWindow(QMainWindow):
         if row is not None:
             self.table.selectRow(row)
 
-    def _fill_row(self, cue_index: int) -> None:
-        row = self._row_of_cue.get(cue_index)
-        if row is None:
-            return
-        cue = self.document.cues[cue_index]
-        fps = self.document.fps
-        values = [str(cue_index + 1), self._content_label(cue),
-                  docmod.format_tc(cue.start, fps), docmod.format_tc(cue.end, fps),
-                  str(cue.duration()), str(cue.chars()), "%.1f" % cue.cps(fps),
-                  cue.text.replace("\n", NEWLINE)]
-        for column, text in enumerate(values):
-            item = self.table.item(row, column)
-            if item is None:
-                item = QTableWidgetItem()
-                self.table.setItem(row, column, item)
-            if column not in (COL_IN, COL_OUT, COL_TEXT):
-                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            else:
-                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
-            item.setText(text)
-        kind_item = self.table.item(row, COL_KIND)
-        if kind_item is not None:
-            kind_item.setToolTip(cue.speaker or "")
-        self._tint_row(row, cue, fps)
-
-    def _fill_card_row(self, row: int, index: int) -> None:
-        card = self.document.cards[index]
-        template = docmod.load_card_template(card.template)
-        mode = str((template.get("card") or {}).get("mode") or card.kind or "")
-        pages = card.fields.get("pages") if isinstance(card.fields.get("pages"), list) else []
-        if pages:
-            summary = "%d 页 · %s" % (len(pages), card.template or "")
-        elif card.fields:
-            summary = next((str(value) for value in card.fields.values()
-                            if not isinstance(value, (list, dict)) and str(value).strip()),
-                           card.template or "")
-            summary = "%s · %s" % (card.template or "", summary[:28])
-        else:
-            summary = card.template or ""
-        fps = self.document.fps
-        values = ["卡%d" % (index + 1), "图文卡", docmod.format_tc(card.start, fps),
-                  docmod.format_tc(card.end, fps), str(card.duration()), "", "",
-                  summary.replace("\n", NEWLINE)]
-        for column, text in enumerate(values):
-            item = self.table.item(row, column)
-            if item is None:
-                item = QTableWidgetItem()
-                self.table.setItem(row, column, item)
-            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            item.setText(text)
-            item.setBackground(QBrush(QColor(34, 40, 51)))
-        first = self.table.item(row, 0)
-        if first is not None:
-            first.setData(Qt.UserRole, card.id)
-        last = self.table.item(row, COL_TEXT)
-        if last is not None:
-            last.setToolTip("模板 %s · 模式 %s · 轨道 %s"
-                            % (card.template or "—", mode or "—", card.track or "自动"))
-
     def _scan_external(self) -> None:
         """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。"""
         self._external = []
@@ -1248,107 +1175,18 @@ class MainWindow(QMainWindow):
         except publish.KinoError:
             self._external = []
 
-    def _fill_external_row(self, row: int, index: int) -> None:
-        clip = self._external[index]
-        fps = max(self.document.fps, 1e-6)
-        end = clip["start"] + clip["duration"]
-        values = ["外%d" % (index + 1), "外部标题",
-                  docmod.format_tc(clip["start"], fps), docmod.format_tc(end, fps),
-                  str(clip["duration"]), "", "", clip["name"]]
-        for column, text in enumerate(values):
-            item = self.table.item(row, column)
-            if item is None:
-                item = QTableWidgetItem()
-                self.table.setItem(row, column, item)
-            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            item.setText(text)
-            item.setBackground(QBrush(QColor(26, 30, 39)))
-            font = item.font()
-            font.setItalic(True)
-            item.setFont(font)
-        first = self.table.item(row, 0)
-        if first is not None:
-            first.setToolTip("不在当前文档里；右键或双击接管")
-        last = self.table.item(row, COL_TEXT)
-        if last is not None:
-            last.setToolTip("%s · %s · %d 帧"
-                            % (clip["name"], clip["track"], clip["duration"]))
-
-    def _tint_row(self, row: int, cue, fps: float) -> None:
-        lines = cue.text.split("\n") if cue.text else []
-        over_cps = cue.cps(fps) > self.document.qc_cps
-        too_long = any(len(line) > self.document.qc_line_chars for line in lines)
-        too_many = len(lines) > self.document.qc_max_lines
-        self._tint(row, COL_CPS, QColor(75, 34, 34) if over_cps else None)
-        # CPS 列可以隐藏，所以“超标”也用文本列的颜色表达
-        if over_cps:
-            self._tint(row, COL_TEXT, QColor(75, 34, 34), QColor(255, 201, 201))
-        elif too_long or too_many:
-            self._tint(row, COL_TEXT, QColor(74, 61, 31), QColor(255, 230, 168))
-        else:
-            self._tint(row, COL_TEXT, None)
-        text_item = self.table.item(row, COL_TEXT)
-        if text_item is not None:
-            text_item.setToolTip("%d 字 · %.1f 字/秒（阈值 %.1f）· %d 行"
-                                 % (cue.chars(), cue.cps(fps), self.document.qc_cps,
-                                    len(lines)))
-        item = self.table.item(row, COL_CPS)
-        if item is not None:
-            item.setToolTip("CPS 阈值 %.1f 字/秒；单行 ≤%d 字、最多 %d 行"
-                            % (self.document.qc_cps, self.document.qc_line_chars,
-                               self.document.qc_max_lines))
-
-    def _tint(self, row: int, column: int, background, foreground=None) -> None:
-        item = self.table.item(row, column)
-        if item is None:
-            return
-        if background is None:
-            item.setBackground(QBrush())
-            item.setForeground(QBrush())
-            return
-        item.setBackground(QBrush(background))
-        item.setForeground(QBrush(foreground or QColor(255, 201, 201)))
-
-    def _item_changed(self, item: QTableWidgetItem) -> None:
-        if self._loading:
-            return
-        row, column = item.row(), item.column()
-        if not (0 <= row < len(self._rows)):
-            return
-        kind, index = self._rows[row]
-        if kind == "external":
-            self._fill_external_row(row, index)
-            return
-        if kind != "cue":
-            self._fill_card_row(row, index)
-            return
-        cue = self.document.cues[index]
-        if column in (COL_IN, COL_OUT):
-            frames = docmod.parse_time(item.text(), self.document.fps)
-            if frames is None:
-                self._fill_row(index)
-                return
-            self._snapshot()
-            if column == COL_IN:
-                cue.start = max(0, frames)
-                if cue.end <= cue.start:
-                    cue.end = cue.start + self.default_len
-            else:
-                cue.end = max(cue.start + 1, frames)
-        elif column == COL_TEXT:
-            self._snapshot()
-            cue.text = item.text().replace(NEWLINE, "\n")
-        else:
-            return
+    def _model_edited(self, kind: str, index: int, column: int) -> None:
         self.dirty = True
-        self._loading = True
-        try:
-            self._fill_row(index)
-        finally:
-            self._loading = False
-        self.wave.set_document(self.document)
-        self._update_cue_label()
-        self._update_title()
+        if kind == "cue":
+            if column in (COL_IN, COL_OUT):
+                self._rebuild_table()
+            else:
+                self.model.refresh_cue(index)
+            self.wave.set_document(self.document)
+            self._update_cue_label()
+            self._update_meta()
+            self._update_title()
+            self._schedule_preview()
 
     def _selection_changed(self) -> None:
         rows = self.table.selectionModel().selectedRows()
@@ -1378,7 +1216,7 @@ class MainWindow(QMainWindow):
             self.current_card = -1
             self.current_external = -1
         if row >= 0:
-            self.table.scrollToItem(self.table.item(row, 0))
+            self.table.scrollTo(self.table.model().index(row, 0))
         self._update_cue_label()
         self._update_meta()
         target = self._cue() if self.current >= 0 else None
@@ -1524,13 +1362,7 @@ class MainWindow(QMainWindow):
         card.fields[key] = text
         card.sig = ""
         self.dirty = True
-        row = self._row_of_card.get(self.current_card)
-        if row is not None:
-            self._loading = True
-            try:
-                self._fill_card_row(row, self.current_card)
-            finally:
-                self._loading = False
+        self.model.refresh_card(self.current_card)
         self._update_title()
 
     def _edit_card_fields(self) -> None:
@@ -1664,11 +1496,7 @@ class MainWindow(QMainWindow):
         cue.content = content
         cue.kind, cue.speaker, cue.style, cue.motion = kind, speaker, style, motion
         self.dirty = True
-        self._loading = True
-        try:
-            self._fill_row(self.current)
-        finally:
-            self._loading = False
+        self.model.refresh_cue(self.current)
         self._update_meta()
 
     def _update_cue_label(self) -> None:
@@ -2072,8 +1900,8 @@ class MainWindow(QMainWindow):
         menu.addAction("删除这句 (Delete)", self.delete_cue)
         menu.exec(self.table.viewport().mapToGlobal(position))
 
-    def _table_double_clicked(self, item: QTableWidgetItem) -> None:
-        row = item.row()
+    def _table_double_clicked(self, index) -> None:
+        row = index.row() if index is not None else -1
         if not (0 <= row < len(self._rows)):
             return
         kind, index = self._rows[row]
@@ -2443,11 +2271,7 @@ class MainWindow(QMainWindow):
             if cue.duration() <= 0:
                 cue.start = min(cue.start, now)
             cue.end = max(cue.start + 1, now - self.document.gap_frames)
-            self._loading = True
-            try:
-                self._fill_row(self.current)
-            finally:
-                self._loading = False
+            self.model.refresh_cue(self.current)
         self._advance(open_at=now)
         self._cue_changed()
 
@@ -2521,11 +2345,7 @@ class MainWindow(QMainWindow):
     def _cue_changed(self) -> None:
         self.dirty = True
         if 0 <= self.current < len(self.document.cues):
-            self._loading = True
-            try:
-                self._fill_row(self.current)
-            finally:
-                self._loading = False
+            self.model.refresh_cue(self.current)
         self.wave.set_document(self.document)
         self.wave.set_cursor(self._now_frames() / max(self.document.fps, 1e-6))
         self._update_cue_label()

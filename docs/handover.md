@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **716** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **726** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   716 项无界面自检（FakeKino）
+  tests/selftest.py                   726 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -171,7 +171,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 716 项，全绿才提交
+python3 -B tests/selftest.py           # 726 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -198,7 +198,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | `docs/timeline-sync-review.md` | 时间线已有标题的读取/接管/轻对账（M5.1–M5.4） |
 | `docs/workflow-migration-review.md` | 模板融合（usage）+ 工作流研判（模式化/统一列表/宿主联动） |
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
-| `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D1 已实施，D2 未做） |
+| `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
 | `docs/review-2026-12-04-fixes.md` | P0/P1/P2 修正记录与 M1–M6 落地记录 |
 
@@ -276,7 +276,9 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 - **主界面 C/D1**（2026-12-05）：工具栏「打轴 / 图文」模式与按类型发布
   （`publish.publish(..., scope=subtitle|card|all)`）；左栏统一 inspector：字幕改句属性，
   卡片改模板/时间/轨道/绑定/转场/字段；翻页与高级项仍走 `CardDialog`。
-  D2（`QAbstractTableModel` / delegate 重写）未做。
+- **D2 统一对象表**（2026-12-05）：`objecttable.py` 的 `ObjectTableModel` + `QTableView`
+  替换 `QTableWidget`；行构造/显示/颜色/可编辑标志/setData 都在模型，UI 只做选中/右键/恢复选中；
+  表格内联编辑仍通过 `before_edit` 注入 `_snapshot`，可撤销。未做自定义 delegate。
 - **工具栏重排**（2026-12-05）：输入（取时间线声音 / 从时间线接管… / 拉稿件）→ 打轴/图文任务
   → 当前上下文（打轴一个「字幕模板」菜单；图文一个「新建卡片」split button）→ 发布 → 更多；
   接管按钮显示未记录标题数，获取时间线声音后自动刷新；字幕专用工具在图文模式隐藏。
@@ -294,7 +296,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 716 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 726 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

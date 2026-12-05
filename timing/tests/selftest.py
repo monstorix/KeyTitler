@@ -37,6 +37,12 @@ def check(name, condition, detail=""):
         FAILED.append(name)
 
 
+def table_text(window, row, column):
+    """统一对象表已迁到 QAbstractTableModel；测试读 model.data。"""
+    model = window.model
+    return str(model.data(model.index(row, column)) or "")
+
+
 class FakeKino:
     """记录命令，模拟 title.add / title.layer_add 的返回值。"""
 
@@ -1905,9 +1911,9 @@ def test_main_menu():
                                        content="vo")]
     window._refresh_all()
     check("类型列区分导语",
-          window.table.item(0, 1).text() == "导语"
-          and window.table.item(1, 1).text() == "正文",
-          (window.table.item(0, 1).text(), window.table.item(1, 1).text()))
+          table_text(window, 0, 1) == "导语"
+          and table_text(window, 1, 1) == "正文",
+          (table_text(window, 0, 1), table_text(window, 1, 1)))
     window.select_row(0) if hasattr(window, "select_row") else None
     check("菜单有语言入口",
           {"zh-Hans", "en"} <= set(window._language_actions), list(window._language_actions))
@@ -2504,20 +2510,23 @@ def test_view_filter_and_card_band():
                                          template="lower_third",
                                          fields={"name": "李四", "title": "记者"})]
     window._refresh_all()
-    check("打轴模式默认只看字幕", window.table.rowCount() == 2
-          and window.view_filter == "cue", (window.table.rowCount(), window.view_filter))
+    check("统一表用 model/view 渲染",
+          window.table.model() is window.model and window.model.rowCount() == 2,
+          (window.table.model(), window.model))
+    check("打轴模式默认只看字幕", window.model.rowCount() == 2
+          and window.view_filter == "cue", (window.model.rowCount(), window.view_filter))
     check("视图计数含字幕与卡片",
           "字幕 2" in window.view_count.text() and "卡片 1" in window.view_count.text(),
           window.view_count.text())
     window.view_box.setCurrentIndex(window.view_box.findData("all"))
-    check("全部视图显示字幕与卡片同表", window.table.rowCount() == 3,
-          (window.table.rowCount(), window.view_filter))
+    check("全部视图显示字幕与卡片同表", window.model.rowCount() == 3,
+          (window.model.rowCount(), window.view_filter))
     window.view_box.setCurrentIndex(window.view_box.findData("cue"))
-    check("字幕视图隐藏卡片", window.table.rowCount() == 2
-          and all(window._rows[row][0] == "cue" for row in range(window.table.rowCount())),
+    check("字幕视图隐藏卡片", window.model.rowCount() == 2
+          and all(window._rows[row][0] == "cue" for row in range(window.model.rowCount())),
           window._rows)
     window.view_box.setCurrentIndex(window.view_box.findData("card"))
-    check("卡片视图只留卡片", window.table.rowCount() == 1
+    check("卡片视图只留卡片", window.model.rowCount() == 1
           and window._rows[0][0] == "card", window._rows)
     window.select_cue(1)
     check("选中字幕自动切回字幕视图",
@@ -2597,6 +2606,63 @@ def test_view_filter_and_card_band():
            window.more_button.isHidden()))
     window.dirty = False
     window.close()
+    application.processEvents()
+
+
+def test_object_table_model():
+    print("统一对象表模型（D2）")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.objecttable import (COL_CPS, COL_TEXT, ObjectTableModel)
+
+    application = QApplication.instance() or QApplication([])
+    document = docmod.Document(fps=25)
+    document.cues = [docmod.Cue(start=10, end=40, text="第一句"),
+                     docmod.Cue(start=50, end=80, text="第二句")]
+    document.cards = [docmod.Card(id=7, kind="static", start=30, end=60,
+                                  template="lower_third", fields={"name": "张三"})]
+    before = []
+    model = ObjectTableModel(document, [], "all", before_edit=lambda: before.append(1))
+    model.rebuild()
+    check("模型按时间混排三类对象", model.rowCount() == 3
+          and [row.kind for row in model.rows] == ["cue", "card", "cue"],
+          [(row.kind, row.start) for row in model.rows])
+    check("模型显示字幕文本",
+          model.data(model.index(0, COL_TEXT)) == "第一句",
+          model.data(model.index(0, COL_TEXT)))
+    check("模型显示卡片标记",
+          model.data(model.index(1, 1)) == "图文卡",
+          model.data(model.index(1, 1)))
+    check("卡片 UserRole 是文档 id",
+          model.data(model.index(1, 0), Qt.UserRole) == 7,
+          model.data(model.index(1, 0), Qt.UserRole))
+    check("字幕文本列可编辑",
+          bool(model.flags(model.index(0, COL_TEXT)) & Qt.ItemIsEditable)
+          and not bool(model.flags(model.index(0, 1)) & Qt.ItemIsEditable),
+          model.flags(model.index(0, COL_TEXT)))
+    edited = []
+    model.edited.connect(lambda kind, index, column: edited.append((kind, index, column)))
+    ok = model.setData(model.index(0, COL_TEXT), "改后的句子")
+    check("模型 setData 改字幕并回调",
+          ok and document.cues[0].text == "改后的句子"
+          and before and edited == [("cue", 0, COL_TEXT)],
+          (document.cues[0].text, before, edited))
+    ok = model.setData(model.index(0, 2), "00:00:01:00")
+    check("模型 setData 改入点", ok and document.cues[0].start == 25,
+          document.cues[0].start)
+    model.view_filter = "card"
+    model.rebuild()
+    check("模型视图过滤只留卡片",
+          model.rowCount() == 1 and model.rows[0].kind == "card",
+          [(row.kind, row.index) for row in model.rows])
+    check("模型 CPS 列有背景角色",
+          model.data(model.index(0, COL_CPS), Qt.BackgroundRole) is not None,
+          model.data(model.index(0, COL_CPS), Qt.BackgroundRole))
     application.processEvents()
 
 
@@ -4037,10 +4103,10 @@ def test_card_ui():
     window._refresh_all()
     window.view_box.setCurrentIndex(window.view_box.findData("all"))
     check("统一列表按时间合并字幕与卡片",
-          window.table.rowCount() == 2
-          and window.table.item(0, 1).text() == "图文卡"
-          and window.table.item(1, 1).text() == "正文",
-          [window.table.item(row, 1).text() for row in range(window.table.rowCount())])
+          window.model.rowCount() == 2
+          and table_text(window, 0, 1) == "图文卡"
+          and table_text(window, 1, 1) == "正文",
+          [table_text(window, row, 1) for row in range(window.model.rowCount())])
     window.table.selectRow(0)
     check("选中图文卡切换属性区",
           window.current_card == 0 and window.current == -1
@@ -4157,6 +4223,7 @@ def main():
     test_card_pages()
     test_card_ui()
     test_view_filter_and_card_band()
+    test_object_table_model()
     test_w2_current_frame()
     test_lanes()
     test_occupancy()
