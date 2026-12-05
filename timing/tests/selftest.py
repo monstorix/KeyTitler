@@ -2274,6 +2274,61 @@ def test_m53_external():
           any(str(name).startswith("titlefx:") for name in marked.names.values()))
 
 
+def test_w2_current_frame():
+    print("当前帧半联动")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    document = docmod.Document(fps=25)
+    dialog = cardui.CardDialog(document, template_id="lower_third", start_frame=125)
+    check("卡片默认从当前帧开始", dialog.start_spin.value() == 125,
+          dialog.start_spin.value())
+    check("默认时长 3 秒", dialog.end_spin.value() == 125 + 75,
+          dialog.end_spin.value())
+    check("有看开始帧按钮", dialog.look_button.text() == "看开始帧",
+          dialog.look_button.text())
+    dialog.start_spin.setValue(100)
+    dialog.end_spin.setValue(150)
+    dialog._start_frame = 300
+    dialog._use_current_frame()
+    check("用当前播放头保留时长",
+          (dialog.start_spin.value(), dialog.end_spin.value()) == (300, 350),
+          (dialog.start_spin.value(), dialog.end_spin.value()))
+    dialog.close()
+
+    from titlefx_timing.ui import MainWindow
+    window = MainWindow()
+    window.player.position = lambda: 5.0
+    window.new_cue_at_current()
+    check("当前帧新建字幕句",
+          any(cue.start == 125 for cue in window.document.cues),
+          [(cue.start, cue.end) for cue in window.document.cues])
+    seen = {}
+    original = cardui.CardDialog
+
+    class _FakeCardDialog:
+        def __init__(self, document, card=None, template_id="", parent=None,
+                     start_frame=None, kino=None):
+            seen["start"] = start_frame
+
+        def exec(self):
+            return 0
+
+    cardui.CardDialog = _FakeCardDialog
+    try:
+        window.new_card_at_current()
+    finally:
+        cardui.CardDialog = original
+    check("当前帧新建卡片回填起点", seen.get("start") == 125, seen)
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_w1_takeover():
     """W1：扫描未标记标题、无关键帧整条一句、批量接管为字幕/卡片。"""
     print("从时间线接管")
@@ -3661,8 +3716,10 @@ def test_card_ui():
     original_dialog = cardui.CardDialog
 
     class _FakeCardDialog:
-        def __init__(self, document, card=None, template_id="", parent=None):
+        def __init__(self, document, card=None, template_id="", parent=None,
+                     start_frame=None, kino=None):
             seen["template"] = template_id
+            seen["start_frame"] = start_frame
 
         def exec(self):
             return 0
@@ -3744,6 +3801,7 @@ def main():
     test_coexist()
     test_card_pages()
     test_card_ui()
+    test_w2_current_frame()
     test_lanes()
     test_occupancy()
     test_m53_external()

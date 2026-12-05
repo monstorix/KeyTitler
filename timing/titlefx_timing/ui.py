@@ -402,6 +402,9 @@ class MainWindow(QMainWindow):
         self.act_current_template.setEnabled(False)
         self.act_current_template.setToolTip("当前文档套用的模板（在工具栏下拉或模板库里切换）")
         subtitle_menu.addAction(self.act_current_template)
+        subtitle_menu.addAction("在当前帧新建字幕句", self.new_cue_at_current)
+        subtitle_menu.addAction("在当前帧新建图文卡…", self.new_card_at_current)
+        subtitle_menu.addSeparator()
         subtitle_menu.addAction("编辑当前模板…", self.edit_style)
         subtitle_menu.addAction("模板库…", self.open_library)
         subtitle_menu.addAction(self.act_rebuild)
@@ -516,6 +519,8 @@ class MainWindow(QMainWindow):
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
         self.card_panel = CardPanel(self, self._cards_changed)
+        self.card_panel.kino = self.kino
+        self.card_panel.current_frame = self._now_frames
         self.card_panel.hide()
         area = QWidget(self)
         area_box = QVBoxLayout(area)
@@ -523,13 +528,17 @@ class MainWindow(QMainWindow):
         area_box.setSpacing(4)
         bar = QHBoxLayout()
         self.card_add = QPushButton("+ 图文卡", area)
-        self.card_add.setToolTip("新建一张定时图文卡（人名条/标题条/滚动/翻页）")
+        self.card_add.setToolTip("以当前播放头为起点新建一张定时图文卡（人名条/标题条/滚动/翻页）")
         self.card_add.clicked.connect(self.card_panel.add_card)
+        self.card_add_now = QPushButton("当前帧卡", area)
+        self.card_add_now.setToolTip("停住播放头，以当前帧为起点新建图文卡")
+        self.card_add_now.clicked.connect(self.new_card_at_current)
         self.card_edit = QPushButton("编辑图文卡", area)
         self.card_edit.clicked.connect(self.card_panel.edit_card)
         self.card_delete = QPushButton("删除图文卡", area)
         self.card_delete.clicked.connect(self.card_panel.remove_card)
         bar.addWidget(self.card_add)
+        bar.addWidget(self.card_add_now)
         bar.addWidget(self.card_edit)
         bar.addWidget(self.card_delete)
         self.object_hint = QLabel("统一列出字幕句与图文卡，按时间排序；双击图文卡编辑。", area)
@@ -2089,6 +2098,21 @@ class MainWindow(QMainWindow):
         cue.start = max(0, cue.start + frames)
         cue.end = max(cue.start + 1, cue.end + frames)
         self._cue_changed()
+
+    def new_cue_at_current(self) -> None:
+        """停住播放头，在当前帧开一句空白字幕（沿用默认时长）。"""
+        self.player.pause()
+        self.add_cue()
+        self.statusBar().showMessage("已在当前帧新建一句（%s）"
+                                     % docmod.format_tc(self._now_frames(),
+                                                        self.document.fps))
+
+    def new_card_at_current(self) -> None:
+        """停住播放头，以当前帧为起点新建图文卡（对话框里可 frame.view 看画面）。"""
+        self.player.pause()
+        self.card_panel.kino = self.kino
+        self.card_panel.current_frame = self._now_frames
+        self.card_panel.add_card()
 
     def add_cue(self) -> None:
         self._snapshot()

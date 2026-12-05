@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import copy
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
                                QInputDialog, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 from . import doc as docmod
 from . import template as tplmod
 from .canvas import CanvasEditor
+from .preview import PreviewLabel, Previewer
 from .publish import _apply_card_positions, _cue_value, _wrap_card_text
 
 TRANSITIONS = ("wipe", "push", "cross_dissolve")
@@ -68,10 +70,14 @@ def _scroll_hint(template: dict, text: str, fps: float) -> str:
 class CardDialog(QDialog):
     """一张图文卡的编辑框：模板、时间、字段、轨道、翻页转场、预览。"""
 
-    def __init__(self, document, card=None, template_id: str = "", parent=None):
+    def __init__(self, document, card=None, template_id: str = "", parent=None,
+                 start_frame: int | None = None, kino=None):
         super().__init__(parent)
         self.document = document
         self.card = card
+        self.kino = kino
+        self._start_frame = (max(0, int(start_frame))
+                             if start_frame is not None else None)
         self._fields = copy.deepcopy((card.fields if card else {}) or {})
         self._template_id = (card.template if card and card.template else
                              template_id or "")
@@ -104,7 +110,7 @@ class CardDialog(QDialog):
         self.end_spin = QSpinBox()
         self.end_spin.setRange(0, 10_000_000)
         self.end_spin.setSuffix(" 帧")
-        start = card.start if card else 0
+        start = card.start if card else (self._start_frame or 0)
         end = card.end if card else start + max(1, int(round(document.fps * 3)))
         self.start_spin.setValue(int(start))
         self.end_spin.setValue(int(end))
@@ -142,6 +148,17 @@ class CardDialog(QDialog):
         form.addRow("绑定台词", self.cue_box)
         form.addRow("转场", self.transition_box)
         form.addRow("转场时长", self.frames_spin)
+        self.look_button = QPushButton("看开始帧")
+        self.look_button.setToolTip("用 Kinoklip 的 frame.view 确认开始帧画面（只读）")
+        self.look_button.clicked.connect(self._show_start_frame)
+        self.now_button = QPushButton("用当前播放头")
+        self.now_button.setToolTip("把开始帧设为打轴台当前播放头，并保留原时长")
+        self.now_button.clicked.connect(self._use_current_frame)
+        frame_row = QHBoxLayout()
+        frame_row.addWidget(self.look_button)
+        frame_row.addWidget(self.now_button)
+        frame_row.addStretch(1)
+        form.addRow("画面", frame_row)
 
         self.mode_label = QLabel("")
         self.mode_label.setWordWrap(True)
@@ -177,6 +194,14 @@ class CardDialog(QDialog):
         right = QVBoxLayout()
         right.addWidget(QLabel("预览（只读）"))
         right.addWidget(self.canvas, 1)
+        self.frame_preview = PreviewLabel()
+        self.frame_preview.setMinimumHeight(150)
+        self.frame_preview.setMaximumHeight(210)
+        self.previewer = Previewer(self)
+        self.previewer.ready.connect(self._preview_ready)
+        self.previewer.failed.connect(self._preview_failed)
+        right.addWidget(QLabel("Kinoklip 画面（frame.view）"))
+        right.addWidget(self.frame_preview)
 
         row = QHBoxLayout(self)
         row.addLayout(left, 1)
@@ -186,6 +211,39 @@ class CardDialog(QDialog):
         self.end_spin.valueChanged.connect(self._update_preview)
         self._rebuild_fields()
         self._update_transition_state()
+        if self.kino is not None:
+            QTimer.singleShot(0, self._show_start_frame)
+
+    # ------------------------------------------------------------------ 画面
+    def _show_start_frame(self) -> None:
+        """用 frame.view 确认开始帧画面；未连接时只提示，不阻塞编辑。"""
+        if self.kino is None:
+            self.frame_preview.set_message("连接 Kinoklip 后可用 frame.view 看这一帧")
+            return
+        self.frame_preview.set_message("取帧中…")
+        self.previewer.request(self.kino, max(0, int(self.start_spin.value())), 640)
+
+    def _use_current_frame(self) -> None:
+        """把开始帧设为打轴台当前播放头；时长保持不变。"""
+        length = max(1, int(self.end_spin.value()) - int(self.start_spin.value()))
+        start = max(0, int(self._start_frame or 0))
+        self.start_spin.setValue(start)
+        self.end_spin.setValue(start + length)
+        self._show_start_frame()
+
+    def _preview_ready(self, _frame: int, png: bytes) -> None:
+        image = QImage.fromData(png, "PNG")
+        if image.isNull():
+            self.frame_preview.set_message("这一帧解不出来")
+            return
+        self.frame_preview.set_image(image)
+
+    def _preview_failed(self, message: str) -> None:
+        self.frame_preview.set_message(message or "取帧失败")
+
+    def closeEvent(self, event) -> None:
+        self.previewer.stop()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ 模板
     def _template(self) -> dict:
@@ -474,6 +532,8 @@ class CardPanel(QWidget):
         self.document = None
         self._on_changed = on_changed
         self._selected_id = None
+        self.kino = None
+        self.current_frame = None
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["开始", "结束", "模板", "模式", "内容"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -564,7 +624,14 @@ class CardPanel(QWidget):
         if not template:
             QMessageBox.warning(self, "没有模板", "templates/cards 下没有可用的卡片模板。")
             return
-        dialog = CardDialog(self.document, template_id=template, parent=self)
+        start_frame = None
+        if callable(self.current_frame):
+            try:
+                start_frame = int(self.current_frame())
+            except Exception:
+                start_frame = None
+        dialog = CardDialog(self.document, template_id=template, parent=self,
+                            start_frame=start_frame, kino=self.kino)
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.result_values()
@@ -578,7 +645,14 @@ class CardPanel(QWidget):
         card = self._selected_card()
         if card is None:
             return
-        dialog = CardDialog(self.document, card=card, parent=self)
+        start_frame = None
+        if callable(self.current_frame):
+            try:
+                start_frame = int(self.current_frame())
+            except Exception:
+                start_frame = None
+        dialog = CardDialog(self.document, card=card, parent=self,
+                            start_frame=start_frame, kino=self.kino)
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.result_values()
