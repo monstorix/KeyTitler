@@ -235,6 +235,8 @@ class Document:
     nameplate_sig: str = ""         # 上次人名条的结构指纹（一致就原地跳过，不反复重建）
     static_clips: list = field(default_factory=list)      # 固定文本剪辑（绑 fixed:…、不复制）
     static_sig: str = ""            # 上次固定文本的结构指纹
+    aux_clips: list = field(default_factory=list)         # 非字幕逐条剪辑（copies: per_cue）
+    aux_sig: str = ""               # 上次非字幕逐条的结构指纹
     plate_track: str = ""           # 字幕底板腾出来的轨（发布时自动记住）
     plate_clips: list = field(default_factory=list)
     nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
@@ -281,6 +283,8 @@ class Document:
                 "nameplate_sig": self.nameplate_sig,
                 "static_clips": list(self.static_clips),
                 "static_sig": self.static_sig,
+                "aux_clips": list(self.aux_clips),
+                "aux_sig": self.aux_sig,
                 "plate_track": self.plate_track, "plate_clips": list(self.plate_clips),
                 "nameplate_override": copy.deepcopy(self.nameplate_override),
                 "cards": [card.to_json() for card in self.cards],
@@ -337,6 +341,8 @@ class Document:
         doc.nameplate_sig = str(data.get("nameplate_sig") or "")
         doc.static_clips = [int(value) for value in data.get("static_clips") or []]
         doc.static_sig = str(data.get("static_sig") or "")
+        doc.aux_clips = [int(value) for value in data.get("aux_clips") or []]
+        doc.aux_sig = str(data.get("aux_sig") or "")
         doc.plate_track = data.get("plate_track") or ""
         doc.plate_clips = [int(value) for value in data.get("plate_clips") or []]
         doc.nameplate_override = copy.deepcopy(data.get("nameplate_override") or {})

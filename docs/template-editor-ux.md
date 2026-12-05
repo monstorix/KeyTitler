@@ -44,7 +44,7 @@
 | 字段 | 现状 | 说明 |
 |---|---|---|
 | `bind` | ✅ | `cue.text` / `cue.speaker` / `cue.speaker.name` / `cue.speaker.title` / `fixed:…`；元素级优先于剪辑级 |
-| `copies` | ✅ 部分 | 只分派 `per_block` 与 `per_cue`；`merged` / `none` **未实现**，按模式当 `per_block` |
+| `copies` | ✅ | `per_block`（块）/ `per_cue`（逐条，字幕与非字幕剪辑都支持）/ `none`（固定文本整段）/ `merged`（人名条，规则驱动） |
 | `track` | ✅ | `auto`（默认，`above` 等同）/ 显式 `V3`；显式轨缺失发布前拒绝 |
 | `plate_track` | ✅ | `auto` / 显式轨；与文字同轨时拒绝发布底板 |
 | `elements` | ✅ | 元素 id 数组，顺序=底→顶 |
@@ -81,7 +81,7 @@
 | A：模板加 `clips` | ✅ | 发布器按剪辑取图层；输出与旧版逐条一致 |
 | B：双栏编辑器 | ✅ 部分 | 左栏是属性不是 clips 列表；图层可增删排序；结构改动写全量 |
 | C：合成预览 | ❌ | 只画当前剪辑；`bind`/`copies`/`track`/`plate_track` 可编辑并由发布器执行 |
-| D：新建/复制/删除剪辑 | ❌ | 没有该 UI；固定文本用 `copies: none` + `bind: fixed:…`，但 `none` 未分派，实际按模式发布 |
+| D：新建/复制/删除剪辑 | ✅ | 编辑器可新建固定文本/复制/删除非字幕剪辑；固定文本用 `copies: none` + `bind: fixed:…`，由发布器整段分派 |
 
 **`copies` 是唯一真源**：顶部“模式”只是快捷方式，改模式会把字幕剪辑的 `copies` 写进
 `style_override` 并把 `document.mode` 同步成对应值；发布器按 `copies` 分派。

@@ -88,7 +88,7 @@ ffmpeg -ss <sourceInUs/1e6> -t <duration/fps*speed> -ac 1 -ar 16000 -f f32le -
 ## 6. 预览与波形
 
 - 波形：拍出来/拼出来的那条音轨（16 kHz），按像素列算 min/max；在打开/重取时一次算好。
-- 画面：v1 不做（逐帧往返太慢）；看画面用 Kinoklip 时间线。台子与 Kinoklip 并排摆。
+- 画面：按需单帧（`frame.view`，暂停/点波形/换句时取一帧）；播放中不刷，连续画面用 Kinoklip 时间线。
 - 波形上叠画字幕条（文档帧 → 秒），每 5 条标号。
 
 ## 7. 与插件的关系

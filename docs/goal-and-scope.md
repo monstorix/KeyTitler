@@ -145,9 +145,9 @@ LibreTitle 的毛病不是能力不够，是**目标被一个接一个的宿主�
 |---|---|---|
 | 插件 `dev.kinoklip.titlefx` 0.2.0 | 4 着色器 / 10 预设（套用·播控/综艺/影片 + 6 动效 + 特效栈）/ 6 批量脚本 | 50 项规则自检 + 38 项假命令层集成；`plugin validate` 与出图**待真机** |
 | 两步体验（建条 → 套用） | 已可用（Titles > Text 双击，再双击「套用 · …」） | 你已人工确认"建条与套用正确" |
-| 打轴台 v1 | cue 表（四列 + 列可显隐）+ 左侧属性面板 + 稿件解析（现场声/多人对白/名字复现）+ 长句断句（DP，jieba 预热）+ 重断句 + 整理短句 + 去标点上屏 + 粗剪拼声/波形（含段起点）+ 步进打点 + 发布（块/逐条，就地更新，自动分块，基础层为唯一款式源，可选底板，样式指纹/覆盖原地刷新）+ **字幕样式对话框 + 模板 JSON** + SRT + 静帧预览 + 对帧体检 + 吸附 + 播本句/长预卷 + 合并 + 块首标记/跟随块/存盘 + 撤销/重做 | 636 项自检；离屏 UI；**真机已验证**：握手/取帧/拼声/发布/吸附 |
+| 打轴台 v1 | cue 表（四列 + 列可显隐）+ 左侧属性面板 + 稿件解析（现场声/多人对白/名字复现）+ 长句断句（DP，jieba 预热）+ 重断句 + 整理短句 + 去标点上屏 + 粗剪拼声/波形（含段起点）+ 步进打点 + 发布（块/逐条，就地更新，自动分块，基础层为唯一款式源，可选底板，样式指纹/覆盖原地刷新）+ **字幕样式对话框 + 模板 JSON** + SRT + 静帧预览 + 对帧体检 + 吸附 + 播本句/长预卷 + 合并 + 块首标记/跟随块/存盘 + 撤销/重做 + **图文卡（static/scroll/pages）** + 时间线接管/轻对账 + 统一模板库 | 643 项自检；离屏 UI；**真机已验证**：握手/取帧/拼声/发布/吸附 |
 | 文档 | 评估报告、打轴台规格、测试清单、本文件 | — |
-| 包 | `dist/*.kkplugin`（44 KB）、`dist/titlefx-timing.zip`（33 KB） | zip 校验、无 pycache |
+| 包 | `dist/*.kkplugin`（70 KB）、`dist/titlefx-timing.zip`（218 KB） | zip 校验、无 pycache |
 
 ## 7. 质量纪律（保留）
 
@@ -156,37 +156,41 @@ LibreTitle 的毛病不是能力不够，是**目标被一个接一个的宿主�
 3. **不抄非自由着色器**（Shadertoy 默认 CC BY-NC-SA）。
 4. **改宿主以外的世界**：不修改 Kinoklip 源码；需要的能力走"上游建议"。
 
-## 8. MCP 能力盘点（命令层）
+## 8. 命令层能力（随上游复核）
 
-MCP 只镜像命令层（`tools/list` = 命令注册表），协议层只有 `tools/call` + 进度通知 + 图片返回。
-所以"用足 MCP" = "用足命令 + 用上 image/progress"。
+打轴台只通过 Local Control 的行式 JSON 命令层与宿主交互（协议只有 `call` + 进度 + 图片返回），
+没有走带、选择集或拖放事件。已接入的命令分两类：
 
-**已用 15 / 58**：`clip.delete|list`、`title.add|set|layer_add|layer_list|layer_set`、
-`keyframe.set`、`effect.add|stack`、`track.add|list`、`media.list`、`project.info`、`marker.list`。
+- **只读**：`project.info`、`track.list`、`clip.list`、`media.list`、`marker.list`、
+  `title.layer_list`、`keyframe.list`、`frame.view`（取帧 PNG）、`version` / `session.info`（握手）。
+- **写**：`title.add / set / layer_add / layer_set / layer_move / layer_remove`、
+  `keyframe.set`、`effect.add / set / remove`、`track.add`、`clip.add / move / trim / delete / set`、
+  `marker.add / delete`、`generator.add`、`transition.add`、`media.import`、`project.save`。
 
-**该用没用（按收益）**：
+能力边界（复核自 `kinoklip/` 源码）：
 
-1. **`frame.view`**（返回图片）——打轴时看口型。这是我们漏掉的最大一项，只差一次往返。
-2. **`title.layer_list` + `title.layer_set`**——块模式就地改文本，保住用户手改。
-3. **`title.set` + `clip.move` + `clip.trim`**——逐条模式就地更新，撤销步从"删+建+关键帧"降到 1–3 步。
-4. `marker.add`（块首标记）、`version`/`session.info`（握手校验）、`timeline.list`（多时间线提醒）、
-   `project.save`、`op:progress`（进度回调）。
+- **无 `transport.*` / `playhead.*`**：走带是打轴台自己的，画面靠 `frame.view` 单帧；
+- **无 `subtitle.*`**：字幕只能是 Title 剪辑（字幕轨挂不上特效）；
+- **无 `comp.*`**：节点合成只能在宿主界面建，台子按 composition 当媒体放置；
+- **读不回图层参数**：`title.layer_list` 只给文本/可见/名字，字号/颜色/位置/动效读不回，
+  接管后改样式只能按模板重绘。
 
-**确认不用**：`track.bounce`（会往工程加音轨+剪辑，无删轨命令）、`frame.export`（写文件）、
-`export.edl|otio`、`import.otio`、`project.archive`、`log.export`、`media.*`、`clip.align|stabilize`、
-`mask.follow`、`settings.*`、`plugin.*`、`transition.*`、`generator.add`、`clip.add`、`track.set`。
+**确认不用**：`track.bounce`（会往工程加音轨+剪辑，且无删轨命令）、`frame.export`（写文件）、
+`export.edl|otio`、`import.otio`、`project.archive`、`log.export`、`media.*` 批量、
+`clip.align|stabilize`、`mask.follow`、`settings.*`、`plugin.*`、`track.set`。
 
 ## 9. 下一步（按北极星排序）
 
+里程碑实现记录与当前待办以 [`handover.md`](handover.md) §14 为准；这里只记北极星方向上的取舍。
+
 | 优先 | 动作 | 它让哪一步变快/变准 |
 |---|---|---|
-| **P0** | （已完成 2026-12-02）`frame.view` 静帧预览 + `version`/`session.info` 握手校验 | 从"纯听"变"看+听"；连不上时不再瞎猜 |
-| **P1** | （已完成 2026-12-02）就地更新（逐条 `title.set`/`clip.move`/`clip.trim`；块 `layer_list`/`layer_set`） | 保住手改，少撤销步 → 少返工 |
-| **P2** | （大部分完成 2026-12-02）块首标记 / 多时间线提醒 / `project.save` / 「跟随块」；`effect.stack` 展示未做 | 时间线上看得见句子；发布更省心 |
 | **真机** | 2 分钟粗剪走一遍：取粗剪 → 打 20 句 → 发布 → 导出 SRT 对帧 | 北极星指标的第一次实测 |
+| **工作流** | 理顺“宿主里便捷建片段 → 打轴台联动拉取/编辑/打轴/发布”的链路（见 §8 边界与工作流研判） | 减少两个窗口来回切换与猜时间码 |
+| **backlog** | 非字幕剪辑 `copies: per_cue`、卡片时间线拖拽、A/B 真翻页等 | 补齐通用对象发布与编辑 |
 
 **明确暂不做**：竖排/路径排（等宿主）、逐字卡拉OK（要拆图层，v2）、应用内渲染、多宿主适配、
-字幕轨、AI 转写、**双语/对照列（已定：不做）**、模板包格式、**SRT/ASS 导入（现流程没有预打轴轴，见 §4.1）**。
+字幕轨、AI 转写、**双语/对照列（已定：不做）**、模板包格式、**SRT/ASS 导入（现流程没有预打轴，见 §4.1）**。
 
 **等上游（backlog，不主动推动）**：Kinoklip 加 `clip.duplicate`（复制整条字幕条）或读图层参数的命令后，
 可做“设计一条字幕条 → 复制 N 份 → 换词”的真模板；当前靠“基础层副本 + 重发”等效。

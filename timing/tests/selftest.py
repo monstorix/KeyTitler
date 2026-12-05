@@ -1417,6 +1417,58 @@ def test_static_clip():
         docmod.load_style = original
 
 
+def test_aux_per_cue():
+    print("非字幕逐条")
+    original = docmod.load_style
+    style = make_style(size=40, y=0.1)
+    style["elements"].append({"id": "label", "kind": "text", "role": "label",
+                              "to": "frame", "dy": 0.2, "size": 24, "color": "#ffffff"})
+    style["clips"].append({"id": "label1", "name": "角标", "role": "label",
+                           "elements": ["label"], "bind": "cue.text",
+                           "copies": "per_cue", "track": "auto"})
+    docmod.load_style = lambda style_id: style
+    try:
+        document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+        document.insert(0, 25, 60, "第一句")
+        document.insert(1, 75, 110, "第二句")
+        kino = FakeKino()
+        report = publish.publish(kino, document, "block")
+        adds = [item for item in kino.named("title.add") if item.get("track") == "V3"]
+        check("辅助逐条建两条", len(adds) == 2, adds)
+        check("辅助取 cue.text", sorted(item["text"] for item in adds) == ["第一句", "第二句"],
+              [item["text"] for item in adds])
+        check("辅助报告计数", report.auxiliaries == 2, report.summary())
+        check("辅助剪辑打标记",
+              len(document.aux_clips) == 2
+              and all(kino.names.get(int(cid)) == "titlefx:aux" for cid in document.aux_clips),
+              document.aux_clips)
+
+        kino.calls.clear()
+        kino.deleted.clear()
+        again = publish.publish(kino, document, "block")
+        check("辅助没变化不重建", again.auxiliaries == 0 and not kino.deleted,
+              (again.summary(), kino.deleted))
+
+        # bind=cue.speaker：取说话人，而不是句子文本
+        style["clips"][-1]["bind"] = "cue.speaker"
+        document.cues[0].kind, document.cues[0].speaker = "sync", "李四"
+        document.cues[1].kind, document.cues[1].speaker = "sync", "王五"
+        kino = FakeKino()
+        publish.publish(kino, document, "block")
+        adds = [item for item in kino.named("title.add") if item.get("track") == "V3"]
+        check("辅助取说话人", sorted(item["text"] for item in adds) == ["李四", "王五"],
+              [item["text"] for item in adds])
+
+        # 删掉辅助剪辑后，旧剪辑被清掉
+        style["clips"] = [clip for clip in style["clips"] if clip["id"] != "label1"]
+        kino.calls.clear()
+        kino.deleted.clear()
+        publish.publish(kino, document, "block")
+        check("删掉辅助剪辑清旧剪辑", len(kino.deleted) == 2, kino.deleted)
+    finally:
+        docmod.load_style = original
+
+
 def test_p1_incremental():
     print("人名条/固定文本幂等与占用")
     document = docmod.Document(fps=25.0, mode="block", style="variety")
@@ -3568,6 +3620,7 @@ def main():
     test_clip_model()
     test_clip_bind()
     test_static_clip()
+    test_aux_per_cue()
     test_p1_incremental()
     test_track_replan()
     test_clip_copies()
