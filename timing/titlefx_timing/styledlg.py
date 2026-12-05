@@ -350,6 +350,10 @@ def _make_widget(spec: dict, value, parent=None):
         return ColorButton(str(value or "#ffffff"), parent)
     if kind == "font":
         widget = QFontComboBox(parent)
+        widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        widget.setMinimumWidth(140)
+        widget.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        widget.setMinimumContentsLength(8)
         if value:
             widget.setCurrentFont(QFont(str(value)))
         return widget
@@ -359,6 +363,7 @@ def _make_widget(spec: dict, value, parent=None):
         return widget
     if kind == "combo":
         widget = QComboBox(parent)
+        widget.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for label, option in spec.get("options") or []:
             widget.addItem(label, option)
         widget.setCurrentIndex(max(0, widget.findData(value)))
@@ -591,28 +596,37 @@ class ClipPage(QWidget):
         self.list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.list.currentItemChanged.connect(lambda *_: self._show_element())
         elements_layout.addWidget(self.list)
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 0, 0, 0)
-        for label, icon, fallback, slot, tip in (
-                ("文字", "insert-text", QStyle.SP_FileIcon,
-                 lambda: self.add_element("text"), "新建文本图层"),
-                ("形状", "draw-rectangle", QStyle.SP_FileDialogDetailedView,
-                 lambda: self.add_element("shape"), "新建形状图层"),
-                ("删除", "edit-delete", QStyle.SP_TrashIcon,
-                 self.remove_element, "删除选中图层"),
-                ("上移", "go-up", QStyle.SP_ArrowUp,
-                 lambda: self.move_element(-1), "向上（更靠前）"),
-                ("下移", "go-down", QStyle.SP_ArrowDown,
-                 lambda: self.move_element(1), "向下（更靠后）")):
+        def layer_button(label, icon, fallback, slot, tip, text_only=False):
             button = QToolButton(elements_box)
             button.setText(label)
-            button.setIcon(_icon(icon, fallback))
+            if not text_only:
+                button.setIcon(_icon(icon, fallback))
             button.setToolTip(tip)
-            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.setToolButtonStyle(Qt.ToolButtonTextOnly if text_only
+                                      else Qt.ToolButtonTextBesideIcon)
             button.clicked.connect(slot)
-            buttons.addWidget(button)
-        buttons.addStretch(1)
-        elements_layout.addLayout(buttons)
+            return button
+
+        add_row = QHBoxLayout()
+        add_row.setContentsMargins(0, 0, 0, 0)
+        add_row.setSpacing(4)
+        add_row.addWidget(layer_button("文字", "insert-text", QStyle.SP_FileIcon,
+                                       lambda: self.add_element("text"), "新建文本图层"))
+        add_row.addWidget(layer_button("形状", "draw-rectangle",
+                                       QStyle.SP_FileDialogDetailedView,
+                                       lambda: self.add_element("shape"), "新建形状图层"))
+        elements_layout.addLayout(add_row)
+        edit_row = QHBoxLayout()
+        edit_row.setContentsMargins(0, 0, 0, 0)
+        edit_row.setSpacing(4)
+        edit_row.addWidget(layer_button("删除", "", QStyle.SP_TrashIcon,
+                                        self.remove_element, "删除选中图层", True))
+        edit_row.addWidget(layer_button("上移", "", QStyle.SP_ArrowUp,
+                                        lambda: self.move_element(-1), "向上（更靠前）", True))
+        edit_row.addWidget(layer_button("下移", "", QStyle.SP_ArrowDown,
+                                        lambda: self.move_element(1), "向下（更靠后）", True))
+        elements_layout.addLayout(edit_row)
         self.warning = QLabel("")
         self.warning.setWordWrap(True)
         self.warning.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -1111,7 +1125,7 @@ class StyleDialog(QDialog):
         else:
             self.setWindowTitle("标题设计器 · %s" % USAGE_NAMES[self.usage])
         self.compositions = list(compositions or [])
-        self.setMinimumSize(1180, 720)
+        self.setMinimumSize(1240, 740)
         self.resize(1280, 800)
         self.document = document
         self.sample_lines = _sample_lines(document)
