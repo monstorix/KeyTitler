@@ -2554,28 +2554,46 @@ def test_view_filter_and_card_band():
     check("inspector 改字段落到卡片",
           window.document.cards[0].fields.get("name") == "王五",
           window.document.cards[0].fields)
-    check("工具栏按模式分组字幕上下文",
+    check("字幕模板/排布收进菜单，不占工具栏",
           window.style_box.parent() is window.timing_context
-          and window.mode_box.parent() is window.timing_context,
-          (window.style_box.parent(), window.mode_box.parent()))
+          and window.mode_box.parent() is window.timing_context
+          and window.timing_context.isHidden()
+          and window.template_button.text() == "字幕模板",
+          (window.timing_context.isHidden(), window.template_button.text()))
+    check("接管时间线入口在工具栏",
+          window.act_takeover.text().startswith("从时间线接管"),
+          window.act_takeover.text())
+    window._external = [{"start": 0, "duration": 10, "name": "宿主标题", "track": "V2"}]
+    window._update_timeline_actions()
+    check("接管入口联动候选数", "（1）" in window.act_takeover.text(),
+          window.act_takeover.text())
+    window._external = []
+    window._update_timeline_actions()
+    window._rebuild_template_menu()
+    template_texts = [action.text() for action in window.template_menu.actions()]
+    check("字幕模板菜单含模板/排布/库",
+          any("模板库" in text for text in template_texts)
+          and any("块" in text for text in template_texts)
+          and any("编辑当前模板" in text for text in template_texts),
+          template_texts)
     window.set_workspace_mode("graphics")
     check("图文模式切卡片视图与发布文案",
           window.view_filter == "card" and "图文卡" in window.act_publish.text(),
           (window.view_filter, window.act_publish.text()))
-    check("图文模式显示卡片上下文、隐藏字幕上下文",
-          window.timing_context.isHidden() and not window.graphics_context.isHidden()
+    check("图文模式显示卡片入口、隐藏字幕模板",
+          window.template_button.isHidden() and not window.card_new_button.isHidden()
           and window.more_button.isHidden()
           and window.card_preset_box.count() >= 1,
-          (window.timing_context.isHidden(), window.graphics_context.isHidden(),
+          (window.template_button.isHidden(), window.card_new_button.isHidden(),
            window.more_button.isHidden(), window.card_preset_box.count()))
     window.set_workspace_mode("timing")
     check("打轴模式切字幕视图与发布文案",
           window.view_filter == "cue" and "字幕" in window.act_publish.text(),
           (window.view_filter, window.act_publish.text()))
-    check("打轴模式恢复字幕上下文",
-          not window.timing_context.isHidden() and window.graphics_context.isHidden()
+    check("打轴模式恢复字幕模板入口",
+          not window.template_button.isHidden() and window.card_new_button.isHidden()
           and not window.more_button.isHidden(),
-          (window.timing_context.isHidden(), window.graphics_context.isHidden(),
+          (window.template_button.isHidden(), window.card_new_button.isHidden(),
            window.more_button.isHidden()))
     window.dirty = False
     window.close()

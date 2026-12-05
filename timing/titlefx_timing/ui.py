@@ -257,6 +257,10 @@ class MainWindow(QMainWindow):
         self.act_timeline = QAction("获取时间轴声音…", self)
         self.act_timeline.setToolTip("从打开着的 Kinoklip 工程取时间线音频：对白/同期声已经在粗剪里剪好了")
         self.act_timeline.triggered.connect(self.take_timeline)
+        self.act_takeover = QAction("从时间线接管…", self)
+        self.act_takeover.setToolTip(
+            "获取时间线声音后，扫描 V2+ 上未记录的标题，勾选后接管为字幕句/图文卡")
+        self.act_takeover.triggered.connect(self.takeover_from_timeline)
         self.act_media = QAction("打开文件…", self)
         self.act_media.setToolTip("备用：直接打开一个媒体文件（离线打轴）")
         self.act_media.triggered.connect(self.open_media)
@@ -318,6 +322,7 @@ class MainWindow(QMainWindow):
         self.addAction(self.act_redo)
         icons = {
             self.act_timeline: ("audio-input-microphone",),
+            self.act_takeover: ("document-open-recent", "edit-copy"),
             self.act_media: ("document-open",),
             self.act_open: ("document-open-recent", "document-open"),
             self.act_save: ("document-save",),
@@ -338,6 +343,7 @@ class MainWindow(QMainWindow):
         for action, names in icons.items():
             action.setIcon(themed_icon(*names))
         bar.addAction(self.act_timeline)
+        bar.addAction(self.act_takeover)
         bar.addAction(self.act_fetch_doc)
         bar.addSeparator()
         self.mode_box = QComboBox()
@@ -405,46 +411,38 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_workspace_graphics)
         bar.addSeparator()
 
-        self.timing_context = QWidget(self)
-        timing_layout = QHBoxLayout(self.timing_context)
-        timing_layout.setContentsMargins(0, 0, 0, 0)
-        timing_layout.setSpacing(4)
-        timing_layout.addWidget(QLabel(" 字幕模板 "))
-        timing_layout.addWidget(self.style_box)
-        timing_layout.addWidget(self.style_edit)
-        timing_layout.addWidget(self.style_library)
-        timing_layout.addWidget(QLabel(" 字幕排布 "))
-        timing_layout.addWidget(self.mode_box)
-        bar.addWidget(self.timing_context)
+        self.template_button = QToolButton(self)
+        self.template_button.setText("字幕模板")
+        self.template_button.setIcon(themed_icon("document-properties", "text-x-generic"))
+        self.template_button.setPopupMode(QToolButton.InstantPopup)
+        self.template_button.setToolTip("字幕模板 / 编辑 / 模板库 / 块或逐条排布")
+        self.template_menu = QMenu(self.template_button)
+        self.template_button.setMenu(self.template_menu)
+        self.template_menu.aboutToShow.connect(self._rebuild_template_menu)
+        bar.addWidget(self.template_button)
 
-        self.graphics_context = QWidget(self)
-        graphics_layout = QHBoxLayout(self.graphics_context)
-        graphics_layout.setContentsMargins(0, 0, 0, 0)
-        graphics_layout.setSpacing(4)
-        self.card_preset_box = QComboBox()
-        self.card_preset_box.setMinimumWidth(150)
-        self.card_preset_box.setToolTip("新建图文卡的默认模板；下拉即记住")
-        for entry in docmod.template_entries("card"):
-            self.card_preset_box.addItem(entry["name"], entry["id"])
-        if not self.card_preset_box.count():
-            self.card_preset_box.addItem("（无卡片模板）", "")
-        self.card_new_button = QPushButton("新建卡片")
+        # 旧下拉仍保留为隐藏的同步控件，供现有逻辑/测试读取；不再占工具栏。
+        self.timing_context = QWidget(self)
+        self.timing_context.hide()
+        for widget in (self.style_box, self.style_edit, self.style_library, self.mode_box):
+            widget.setParent(self.timing_context)
+            widget.hide()
+
+        self.card_new_button = QToolButton(self)
+        self.card_new_button.setText("新建卡片")
         self.card_new_button.setIcon(themed_icon("list-add", "document-new"))
-        self.card_new_button.setToolTip("以当前播放头为起点，按左侧模板新建一张图文卡")
-        self.card_new_button.clicked.connect(
-            lambda _checked=False: self.card_panel.add_card(
-                self.card_preset_box.currentData() or ""))
-        self.card_library_button = QPushButton()
-        self.card_library_button.setIcon(
-            self.style().standardIcon(self.style().StandardPixmap.SP_DirOpenIcon))
-        self.card_library_button.setToolTip("模板库：字幕 / 图文卡 / 人名条")
-        self.card_library_button.clicked.connect(self.open_library)
-        graphics_layout.addWidget(QLabel(" 卡片模板 "))
-        graphics_layout.addWidget(self.card_preset_box)
-        graphics_layout.addWidget(self.card_new_button)
-        graphics_layout.addWidget(self.card_library_button)
-        bar.addWidget(self.graphics_context)
-        self.graphics_context.hide()
+        self.card_new_button.setToolTip("以当前播放头为起点新建图文卡；下拉可选模板")
+        self.card_new_button.setPopupMode(QToolButton.MenuButtonPopup)
+        self.card_new_menu = QMenu(self.card_new_button)
+        self.card_new_button.setMenu(self.card_new_menu)
+        self.card_new_button.clicked.connect(self._new_card_default)
+        self.card_new_menu.aboutToShow.connect(self._rebuild_card_new_menu)
+        self.card_preset_box = QComboBox(self.timing_context)
+        self.card_preset_box.hide()
+        self.card_preset_box.setToolTip("新建图文卡的默认模板")
+        self._reload_card_presets()
+        bar.addWidget(self.card_new_button)
+        self.card_new_button.hide()
 
         spacer = QWidget(self)
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -480,7 +478,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_fetch_doc)
-        file_menu.addAction("从时间线接管…", self.takeover_from_timeline)
+        file_menu.addAction(self.act_takeover)
         file_menu.addAction("对账当前稿件", lambda: self.check_manuscript(False))
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
@@ -966,8 +964,11 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
         self._update_title()
-        self.statusBar().showMessage("粗剪：%d 段音频，%.1f 秒，%g fps%s"
-                                     % (len(spans), duration, cut.fps, note))
+        self._scan_external()
+        self._update_timeline_actions()
+        extra = ("；可接管 %d 条宿主标题" % len(self._external)) if self._external else ""
+        self.statusBar().showMessage("粗剪：%d 段音频，%.1f 秒，%g fps%s%s"
+                                     % (len(spans), duration, cut.fps, note, extra))
         self._schedule_preview(0)
         return True
 
@@ -1060,6 +1061,7 @@ class MainWindow(QMainWindow):
                                % (len(self.document.cues), len(timed),
                                   len(self.document.cues) - len(timed),
                                   total_frames / fps, chars / len(timed) if timed else 0))
+        self._update_timeline_actions()
         self._update_publish_action()
         self._update_title()
 
@@ -2675,6 +2677,21 @@ class MainWindow(QMainWindow):
             self.style_box.setCurrentIndex(index)
         self.style_box.blockSignals(False)
         self._update_template_actions()
+        self._reload_card_presets()
+
+    def _reload_card_presets(self) -> None:
+        if not hasattr(self, "card_preset_box"):
+            return
+        current = self.card_preset_box.currentData()
+        self.card_preset_box.blockSignals(True)
+        self.card_preset_box.clear()
+        for entry in docmod.template_entries("card"):
+            self.card_preset_box.addItem(entry["name"], entry["id"])
+        if not self.card_preset_box.count():
+            self.card_preset_box.addItem("（无卡片模板）", "")
+        index = self.card_preset_box.findData(current)
+        self.card_preset_box.setCurrentIndex(index if index >= 0 else 0)
+        self.card_preset_box.blockSignals(False)
 
     def _anchor_changed(self, value: int) -> None:
         if self._loading:
@@ -2790,14 +2807,75 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("已按文档补写 %d 条剪辑标记" % fixed)
         return True
 
+    def _rebuild_template_menu(self) -> None:
+        """字幕模板与排布收进一个菜单，避免两个下拉常驻工具栏。"""
+        menu = self.template_menu
+        menu.clear()
+        header = menu.addAction("字幕模板")
+        header.setEnabled(False)
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        for style_id in docmod.style_ids() or ["broadcast"]:
+            action = menu.addAction(self._style_label(style_id))
+            action.setCheckable(True)
+            action.setChecked(style_id == self.document.style)
+            action.triggered.connect(
+                lambda _checked=False, value=style_id: self._style_changed(value))
+            group.addAction(action)
+        menu.addSeparator()
+        menu.addAction("编辑当前模板…", self.edit_style)
+        menu.addAction("模板库 / 标题设计器…", self.open_library)
+        menu.addSeparator()
+        header = menu.addAction("字幕排布")
+        header.setEnabled(False)
+        mode_group = QActionGroup(menu)
+        mode_group.setExclusive(True)
+        for label, value in (("块（一段一剪辑）", "block"),
+                             ("逐条（一句一剪辑）", "clips")):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.document.mode == value)
+            action.triggered.connect(
+                lambda _checked=False, mode=value: self._set_document_mode(mode))
+            mode_group.addAction(action)
+
+    def _set_document_mode(self, mode: str) -> None:
+        index = self.mode_box.findData(mode)
+        if index >= 0:
+            self.mode_box.setCurrentIndex(index)
+
+    def _rebuild_card_new_menu(self) -> None:
+        menu = self.card_new_menu
+        menu.clear()
+        entries = docmod.template_entries("card")
+        if not entries:
+            action = menu.addAction("（没有卡片模板）")
+            action.setEnabled(False)
+        for entry in entries:
+            action = menu.addAction(entry["name"])
+            action.setToolTip("用这个模板在当前播放头新建卡片")
+            action.triggered.connect(
+                lambda _checked=False, value=entry["id"]: self._new_card(value))
+        menu.addSeparator()
+        menu.addAction("模板库 / 标题设计器…", self.open_library)
+
+    def _new_card(self, template_id: str) -> None:
+        index = self.card_preset_box.findData(template_id)
+        if index >= 0:
+            self.card_preset_box.setCurrentIndex(index)
+        self.card_panel.add_card(template_id or "")
+
+    def _new_card_default(self, _checked: bool = False) -> None:
+        self.card_panel.add_card(self.card_preset_box.currentData() or "")
+
     def set_workspace_mode(self, mode: str) -> None:
         """打轴/图文模式：只切视图与发布范围，不动文档。"""
         mode = mode if mode in ("timing", "graphics") else "timing"
         self.workspace_mode = mode
         self.act_workspace_timing.setChecked(mode == "timing")
         self.act_workspace_graphics.setChecked(mode == "graphics")
-        self.timing_context.setVisible(mode == "timing")
-        self.graphics_context.setVisible(mode == "graphics")
+        self.template_button.setVisible(mode == "timing")
+        self.card_new_button.setVisible(mode == "graphics")
         self.more_button.setVisible(mode == "timing")
         key = "cue" if mode == "timing" else "card"
         index = self.view_box.findData(key)
@@ -2811,6 +2889,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             "当前任务：%s" % ("图文（发布卡片）" if mode == "graphics"
                               else "打轴（发布字幕）"))
+
+    def _update_timeline_actions(self) -> None:
+        if not hasattr(self, "act_takeover"):
+            return
+        count = len(getattr(self, "_external", []) or [])
+        self.act_takeover.setText("从时间线接管…" + ("（%d）" % count if count else ""))
+        if count:
+            self.act_takeover.setToolTip(
+                "时间线上有 %d 条未记录的宿主标题；点这里勾选接管为字幕/图文卡" % count)
+        else:
+            self.act_takeover.setToolTip(
+                "获取时间线声音后，扫描 V2+ 上未记录的标题，勾选后接管为字幕句/图文卡")
 
     def _update_publish_action(self) -> None:
         if not hasattr(self, "act_publish"):
