@@ -4696,6 +4696,48 @@ def test_perf_guards():
     check("时间线音频写入用户缓存目录", "titlefx" in cache and cache.endswith(".wav"), cache)
 
 
+def test_gap_hold():
+    print("连续打轴留白")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.ui import MainWindow
+
+    window = MainWindow()
+    window.document = docmod.Document(fps=25.0)
+    window.document.cues = [docmod.Cue(start=0, end=10, text="一"),
+                            docmod.Cue(start=10, end=20, text="二")]
+    window.document.gap_frames = 2
+    window._refresh_all()
+    window.select_cue(0)
+    clock = [12]
+    window._now_frames = lambda: clock[0]
+
+    window.step()
+    check("回车收句并开下一句", window.document.cues[0].end == 10
+          and window.document.cues[1].start == 12, window.document.cues[0].end)
+    clock[0] = 30
+    window.close_and_hold()
+    check("Shift+回车只收句不新建", len(window.document.cues) == 2
+          and window.document.cues[1].end == 28 and window._gap_hold,
+          (len(window.document.cues), window.document.cues[1].end))
+    clock[0] = 60
+    window.step()
+    check("留白后回车从当前帧起句", len(window.document.cues) == 3
+          and window.document.cues[2].start == 60 and not window._gap_hold,
+          len(window.document.cues))
+    clock[0] = 70
+    window.current = 2
+    window.document.cues[2].text = "三"
+    window.step()
+    check("末句后回车不再补空句", len(window.document.cues) == 3,
+          len(window.document.cues))
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -4729,6 +4771,7 @@ def main():
     test_main_menu()
     test_player_stop_and_limit()
     test_perf_guards()
+    test_gap_hold()
     test_template_library()
     test_template_edit()
     test_w3_designer()

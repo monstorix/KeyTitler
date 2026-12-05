@@ -87,12 +87,16 @@
    - 空档可视化（波形上画“留白”阴影）与统计（句间空档总时长）；
    - 若未来做“自动跟随播放头打轴”，再考虑用语音段起点做候选。
 
-## 5. 需要拍板的两点
+## 5. 落地（2026-12-06）
+
+P0 已按本节建议实现：`Shift+Enter` 收句留白、留白态 `Enter` 从当前帧起句、末句后回车不再自动补空句、`Ctrl+N` 在当前帧新建。实现见 `timing/titlefx_timing/ui.py` 的 `close_and_hold()/step()/_advance()`，回归用例见 `tests/selftest.py` 的 `test_gap_hold()`。
+
+## 6. 需要拍板的两点
 
 1. **末句后回车**：默认“不再自动补空句”，还是保留旧行为但加设置项？建议默认不补，`Ctrl+N` 显式新建。
 2. **停顿处理**：接受 `Shift+Enter` 的显式留白（推荐），还是希望先做“自动修边”的试验版？自动修边对音乐停顿不可靠，建议先做显式留白 + 波形拖拽。
 
-## 6. 代码落点
+## 7. 代码落点
 
 - `ui.py`：`step()`、新增 `close_and_hold()`、`_advance()` 的末句分支、`eventFilter` 的 `Shift+Enter`/`Ctrl+N`、状态栏；`Waveform` 的 `view_start/view_span`、`_x_to_s/_s_to_x`、`wheelEvent`、`mouseMove/Press/Release`、`cueEdgeDragged`。
 - `doc.py`：不需要改模型；若做“空档统计”再加只读 helper。

@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         self.current = -1
         self.current_card = -1
         self.current_external = -1
+        self._gap_hold = False
         self._external: list = []
         self._rows: list = []
         self._row_of_cue: dict = {}
@@ -1333,6 +1334,7 @@ class MainWindow(QMainWindow):
             self._schedule_preview()
 
     def _selection_changed(self) -> None:
+        self._gap_hold = False
         rows = self.table.selectionModel().selectedRows()
         row = rows[0].row() if rows else -1
         if 0 <= row < len(self._rows):
@@ -1709,6 +1711,7 @@ class MainWindow(QMainWindow):
         self.document.cards = state["cards"]
 
     def undo(self) -> None:
+        self._gap_hold = False
         if not self._undo:
             self.statusBar().showMessage("没有可撤销的步骤")
             return
@@ -1726,6 +1729,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("撤销（还能撤 %d 步）" % len(self._undo))
 
     def redo(self) -> None:
+        self._gap_hold = False
         if not self._redo:
             self.statusBar().showMessage("没有可重做的步骤")
             return
@@ -2406,6 +2410,7 @@ class MainWindow(QMainWindow):
         return None
 
     def tap_in(self) -> None:
+        self._gap_hold = False
         cue = self._cue()
         if cue is None:
             self.add_cue()
@@ -2422,14 +2427,35 @@ class MainWindow(QMainWindow):
         cue = self._cue()
         if cue is None:
             return
+        self._gap_hold = False
         self._snapshot()
         cue.end = max(cue.start + 1, self._now_frames())
         self._cue_changed()
         self._advance()
 
+    def close_and_hold(self) -> None:
+        """收当前句，留下空档；下一次回车才开下一句。"""
+        now = self._now_frames()
+        cue = self._cue()
+        if cue is not None:
+            self._snapshot()
+            if cue.duration() <= 0:
+                cue.start = min(cue.start, now)
+            cue.end = max(cue.start + 1, now - self.document.gap_frames)
+            self.model.refresh_cue(self.current)
+            self._cue_changed()
+        self._gap_hold = True
+        self.statusBar().showMessage("已收句留白 · 播到下一句开口按回车")
+
     def step(self) -> None:
         """每按一次 = 一句的边界：关当前、开下一句。"""
         now = self._now_frames()
+        if self._gap_hold:
+            self._gap_hold = False
+            self._advance(open_at=now, append=True)
+            self._cue_changed()
+            self.statusBar().showMessage("从当前帧起句")
+            return
         self._snapshot()
         cue = self._cue()
         if cue is not None:
@@ -2437,14 +2463,18 @@ class MainWindow(QMainWindow):
                 cue.start = min(cue.start, now)
             cue.end = max(cue.start + 1, now - self.document.gap_frames)
             self.model.refresh_cue(self.current)
-        self._advance(open_at=now)
+        append = not self.document.cues
+        self._advance(open_at=now, append=append)
         self._cue_changed()
 
-    def _advance(self, open_at: int | None = None) -> None:
+    def _advance(self, open_at: int | None = None, append: bool = False) -> None:
         row = self.current + 1
         if row >= len(self.document.cues):
-            self.document.insert(len(self.document.cues), open_at or self._now_frames(),
-                                 (open_at or self._now_frames()) + self.default_len)
+            if not append:
+                self.statusBar().showMessage("已到最后一句 · Ctrl+N 新建")
+                return
+            at = open_at if open_at is not None else self._now_frames()
+            self.document.insert(len(self.document.cues), at, at + self.default_len)
             self._refresh_all()
             self.select_cue(len(self.document.cues) - 1)
             return
@@ -2458,6 +2488,7 @@ class MainWindow(QMainWindow):
                                      % (row + 1, len(self.document.cues), done))
 
     def retime(self) -> None:
+        self._gap_hold = False
         cue = self._cue()
         if cue is None:
             return
@@ -3053,8 +3084,17 @@ class MainWindow(QMainWindow):
         if keys == Qt.Key_O and mods == Qt.NoModifier:
             self.tap_out()
             return True
-        if keys in (Qt.Key_Return, Qt.Key_Enter) and mods == Qt.NoModifier:
-            self.step()
+        if keys in (Qt.Key_Return, Qt.Key_Enter):
+            if mods == Qt.ShiftModifier:
+                self.close_and_hold()
+                return True
+            if mods == Qt.NoModifier:
+                self.step()
+                return True
+        if keys == Qt.Key_N and mods == Qt.ControlModifier:
+            self._gap_hold = False
+            self.add_cue()
+            self.statusBar().showMessage("已在当前帧新建一句")
             return True
         if keys == Qt.Key_R and mods == Qt.NoModifier:
             self.retime()
