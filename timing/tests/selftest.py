@@ -2110,6 +2110,13 @@ def test_template_library():
         check("派生卡继承底板",
               any(element.get("role") == "plate" for element in derived.get("elements") or []),
               [element.get("role") for element in derived.get("elements") or []])
+        copy_id = dialog._save_as("card", derived, "测试另存卡")
+        check("模板库统一另存入口写卡", docmod.is_user_card_template(copy_id)
+              and copy_id in docmod.card_template_ids(), copy_id)
+        docmod.delete_card_template(copy_id)
+        check("模板库默认卡可用",
+              bool((dialog._default_template("card").get("elements") or [])),
+              dialog._default_template("card").get("name"))
         docmod.delete_template(style_id)
         docmod.delete_card_template(card_id)
         check("删除用户模板", not docmod.is_user_template(style_id), style_id)
