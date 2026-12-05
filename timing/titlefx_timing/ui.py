@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -15,7 +17,7 @@ import time
 
 from PySide6.QtCore import QEvent, QEventLoop, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage,
-                          QCursor, QKeySequence, QPainter, QPen)
+                          QCursor, QKeySequence, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
                                QApplication,
                                QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
@@ -67,27 +69,37 @@ class Waveform(QWidget):
         self.starts: list = []      # 语音段起点（秒），在波形上画成细虚线
         self.setMinimumHeight(140)
         self.setMinimumWidth(200)
+        self._bg = None
 
     def set_media(self, samples, rate: int, duration_s: float, message: str = "") -> None:
         self.samples, self.rate, self.duration_s = samples, rate, duration_s
         self.message = message
+        self._bg = None
         self.update()
 
     def set_document(self, document) -> None:
         self.document = document
+        self._bg = None
         self.update()
 
     def set_playhead(self, seconds: float) -> None:
-        self.playhead_s = max(0.0, seconds)
+        seconds = max(0.0, seconds)
+        if abs(seconds - self.playhead_s) < 1e-4:
+            return
+        self.playhead_s = seconds
         self.update()
 
     def set_cursor(self, seconds: float) -> None:
-        self.cursor_s = max(0.0, seconds)
+        seconds = max(0.0, seconds)
+        if abs(seconds - self.cursor_s) < 1e-4:
+            return
+        self.cursor_s = seconds
         self.update()
 
     def set_starts(self, times) -> None:
         """语音段起点（秒）：吸附的依据，画出来才能“看得见”。"""
         self.starts = list(times or [])
+        self._bg = None
         self.update()
 
     # ---- 坐标 ----
@@ -130,8 +142,27 @@ class Waveform(QWidget):
             self.seeked.emit(seconds)
 
     def paintEvent(self, _event) -> None:
+        if self._bg is None or self._bg_for != (self.width(), self.height()):
+            self._bg = self._build_background()
+            self._bg_for = (self.width(), self.height())
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(24, 26, 30))
+        painter.drawPixmap(0, 0, self._bg)
+        height = self.height()
+        painter.setPen(QPen(QColor(235, 90, 90), 1))
+        painter.drawLine(int(self._s_to_x(self.playhead_s)), 0,
+                         int(self._s_to_x(self.playhead_s)), height)
+        painter.setPen(QPen(QColor(120, 180, 235), 1, Qt.DashLine))
+        painter.drawLine(int(self._s_to_x(self.cursor_s)), 0,
+                         int(self._s_to_x(self.cursor_s)), height)
+
+    def _build_background(self):
+        """波形、字幕条与卡片带只在文档/尺寸变化时重画；走带时只叠播放头。"""
+        ratio = max(1.0, self.devicePixelRatioF())
+        pixmap = QPixmap(int(self.width() * ratio), int(self.height() * ratio))
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(QColor(24, 26, 30))
+        painter = QPainter(pixmap)
+        painter.scale(ratio, ratio)
         width = self.width()
         height = self.height()
         mid = height / 2.0
@@ -191,14 +222,12 @@ class Waveform(QWidget):
             for time in self.starts:
                 x = int(self._s_to_x(time))
                 painter.drawLine(x, 0, x, height)
+        painter.end()
+        return pixmap
 
-        # 播放头与光标
-        painter.setPen(QPen(QColor(235, 90, 90), 1))
-        painter.drawLine(int(self._s_to_x(self.playhead_s)), 0,
-                         int(self._s_to_x(self.playhead_s)), height)
-        painter.setPen(QPen(QColor(120, 180, 235), 1, Qt.DashLine))
-        painter.drawLine(int(self._s_to_x(self.cursor_s)), 0,
-                         int(self._s_to_x(self.cursor_s)), height)
+    def resizeEvent(self, event) -> None:
+        self._bg = None
+        super().resizeEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -226,6 +255,7 @@ class MainWindow(QMainWindow):
         self.frame_count = 0         # 时间线长度（预览夹取用）
         self._undo: list = []        # 快照（cues 的深拷贝）
         self._redo: list = []
+        self._external_scan_at = 0.0
         self.previewer = Previewer(self)
         self.previewer.ready.connect(self._preview_ready)
         self.previewer.failed.connect(self._preview_failed)
@@ -236,6 +266,7 @@ class MainWindow(QMainWindow):
         self._card_meta_loading = False
 
         self._build_ui()
+        self._cleanup_stale_cuts()
         # 默认是打轴模式：列表先只看字幕；切「全部」或「图文」随时恢复。
         self.view_box.setCurrentIndex(self.view_box.findData("cue"))
         self._install_keys()
@@ -921,6 +952,48 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("媒体：%s（%.1f 秒）" % (os.path.basename(path), duration))
 
     # ------------------------------------------------------------------ 粗剪
+    def _audio_cache_path(self) -> str:
+        """时间线音频落在用户缓存目录：文档保存后仍能重新打开。"""
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        folder = os.path.join(base, "titlefx", "audio")
+        os.makedirs(folder, exist_ok=True)
+        key = self.document.path or "untitled"
+        digest = hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:12]
+        return os.path.join(folder, "cut-%s.wav" % digest)
+
+    def _cleanup_stale_cuts(self) -> None:
+        """清掉旧版本留下的 /tmp/titlefx-cut-*（只动一天前的目录）。"""
+        folder = tempfile.gettempdir()
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return
+        now = time.time()
+        for name in names:
+            if not name.startswith("titlefx-cut-"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                if now - os.path.getmtime(path) > 86400:
+                    shutil.rmtree(path, ignore_errors=True)
+            except OSError:
+                pass
+
+    def _prune_audio_cache(self, keep: str) -> None:
+        folder = os.path.dirname(keep)
+        try:
+            files = [os.path.join(folder, name) for name in os.listdir(folder)
+                     if name.endswith(".wav")]
+        except OSError:
+            return
+        files = [path for path in files if path != keep]
+        files.sort(key=lambda path: os.path.getmtime(path) if os.path.exists(path) else 0)
+        for path in files[:-8]:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
     def take_timeline(self, quiet: bool = False, cut=None) -> bool:
         """从打开着的工程抽时间线音频：对白/同期声已经在粗剪里。不改工程。"""
         if not self._connect(quiet=quiet):
@@ -951,8 +1024,7 @@ class MainWindow(QMainWindow):
             if samples is None:
                 self.statusBar().showMessage("拼声音失败：缺 numpy 或 ffmpeg")
                 return False
-            folder = tempfile.mkdtemp(prefix="titlefx-cut-")
-            wav = timeline.write_wav(samples, timeline.MIX_RATE, os.path.join(folder, "cut.wav"))
+            wav = timeline.write_wav(samples, timeline.MIX_RATE, self._audio_cache_path())
         finally:
             QApplication.restoreOverrideCursor()
 
@@ -961,6 +1033,7 @@ class MainWindow(QMainWindow):
         self.document.fps = cut.fps
         self.frame_count = cut.frames
         self.player.set_source(wav)
+        self._prune_audio_cache(wav)
         duration = cut.frames / max(cut.fps, 1e-6)
         self.wave.set_media(samples, timeline.MIX_RATE, duration, "")
         self.wave.set_starts(checkup.speech_starts(samples, timeline.MIX_RATE))
@@ -1228,14 +1301,21 @@ class MainWindow(QMainWindow):
         if row is not None:
             self.table.selectRow(row)
 
-    def _scan_external(self, candidates=None) -> None:
-        """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。"""
+    def _scan_external(self, candidates=None, force=False) -> None:
+        """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。
+
+        编辑过程中刷新很频繁；已连接时每次扫描都要走 socket，所以默认 1.5 秒
+        内复用上一次结果，显式传入候选或 force 时才立即重扫。
+        """
+        if candidates is None and not force and time.monotonic() - self._external_scan_at < 1.5:
+            return
         self._external = []
         if not getattr(self.kino, "connected", True):
             return
         try:
             self._external = publish.scan_tool_titles(
                 self.kino, self.document, candidates=candidates)
+            self._external_scan_at = time.monotonic()
         except publish.KinoError:
             self._external = []
 
@@ -2247,9 +2327,16 @@ class MainWindow(QMainWindow):
         self.wave.set_playhead(position)
         fps = max(self.document.fps, 1e-6)
         frames = int(round(position * fps))
-        self.time_label.setText(docmod.format_tc(max(0, frames), fps))
-        self.play_button.setText("暂停 (空格)" if self.player.playing else "播放 (空格)")
-        self.play_button.setIcon(self._icon_pause if self.player.playing else self._icon_play)
+        stamp = docmod.format_tc(max(0, frames), fps)
+        if self.time_label.text() != stamp:
+            self.time_label.setText(stamp)
+        label = "暂停 (空格)" if self.player.playing else "播放 (空格)"
+        if self.play_button.text() != label:
+            self.play_button.setText(label)
+            self.play_button.setIcon(self._icon_pause if self.player.playing else self._icon_play)
+        interval = 30 if self.player.playing else 200
+        if self._timer.interval() != interval:
+            self._timer.setInterval(interval)
 
     def _seeked(self, seconds: float) -> None:
         self.player.pause()
@@ -2267,7 +2354,9 @@ class MainWindow(QMainWindow):
             self.open_media()
             return
         position = self.player.position() or 0.0
-        if not self.player.play(position):
+        if self.player.play(position):
+            self._timer.setInterval(30)     # 别让暂停时的 200 ms 间隔拖慢起播
+        else:
             self.statusBar().showMessage(self.player.error or "播放失败")
 
     def play_cue(self, long_preroll: bool = False) -> None:
@@ -2280,7 +2369,9 @@ class MainWindow(QMainWindow):
         preroll = 2.0 if long_preroll else 0.3
         start = max(0.0, cue.start / fps - preroll)
         length = cue.duration() / fps + preroll + 0.2
-        if not self.player.play_segment(start, length):
+        if self.player.play_segment(start, length):
+            self._timer.setInterval(30)
+        else:
             self.statusBar().showMessage(self.player.error or "播放失败")
 
     def merge_next(self) -> None:

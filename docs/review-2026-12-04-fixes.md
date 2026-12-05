@@ -375,6 +375,13 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 - 边界：同帧叠层仍由宿主合成决定，工具只保证“不抢同一轨”；
   卡片与人名条的显示区域是否重叠由模板坐标决定，不做自动避让。
 
+## 性能排查（2026-12-06）
+
+- 波形背景缓存 + HiDPI 判定修复；走带 tick 从整段重画降到 0.118 ms。
+- `ffplay` 停止不再同步等 1 秒，实测 15 ms；播完不再跳回 0。
+- 峰值改用 `reduceat`；外部标题扫描加 1.5 s TTL；时间线音频缓存持久化并限量；WAV 分块写；预览按面板宽度要图。
+- 详见 `docs/performance-review.md`；自检 792。
+
 ## 重构审计补正（2026-12-05）
 
 另一 IDE 在 `b74b525..595a2da` 做了统一对象表、时间线接管、工作区模式和模板资产收敛。
@@ -492,4 +499,4 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   - 翻页卡：`翻页卡页间转场`，时间条禁用并置灰
 - 修复时间条写入页错位：原 `_timeline_changed` 固定写 `sub_page`，在人名条页拖动会改字幕页；现记录 `_timeline_page` 并写当前页。
 - 修复 `_sync_timeline` 在人名条页仍按字幕样式判定作用域的问题。
-- 测试新增字幕/人名条/卡片/翻页卡四种作用域断言；自检 **782** 项全过。
+- 测试新增字幕/人名条/卡片/翻页卡四种作用域断言；自检 **792** 项全过。

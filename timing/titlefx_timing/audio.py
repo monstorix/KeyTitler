@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 import time
 
 
@@ -20,6 +21,7 @@ class Player:
         self._anchor = 0.0     # 起播时的媒体秒
         self._t0 = 0.0         # 起播瞬间的 monotonic
         self._paused_at: float | None = 0.0
+        self._limit: float | None = None
         self.error = ""
 
     # ---- 配置 ----
@@ -70,6 +72,7 @@ class Player:
         self._anchor = from_s
         self._t0 = time.monotonic()
         self._paused_at = None
+        self._limit = from_s + length_s if length_s is not None else None
         return True
 
     def pause(self) -> float:
@@ -79,25 +82,38 @@ class Player:
         return self._paused_at or 0.0
 
     def stop(self) -> None:
-        if self._process is not None:
+        # 退出 ffplay 不在 UI 线程里干等：先 SIGTERM，50 ms 内不退就 SIGKILL，
+        # 剩下的收尸放到后台线程。点击/暂停不会再被 1 秒的 wait 卡住。
+        process, self._process = self._process, None
+        if process is None or process.poll() is not None:
+            return
+        try:
+            process.terminate()
+            process.wait(timeout=0.05)
+        except (OSError, subprocess.SubprocessError):
             try:
-                self._process.terminate()
-                self._process.wait(timeout=1.0)
-            except (OSError, subprocess.SubprocessError):
-                try:
-                    self._process.kill()
-                except OSError:
-                    pass
-            self._process = None
+                process.kill()
+            except OSError:
+                pass
+        if process.poll() is None:
+            threading.Thread(target=process.wait, daemon=True).start()
+
+    def _end_position(self) -> float:
+        elapsed = max(0.0, time.monotonic() - self._t0 - self.latency_ms / 1000.0)
+        position = self._anchor + elapsed
+        if self._limit is not None:
+            position = min(position, self._limit)
+        return max(0.0, position)
 
     def position(self) -> float | None:
         """当前媒体秒；停止时返回暂停位置。"""
         if self._process is not None:
             if self._process.poll() is not None:
                 self._process = None
+                # 自然播完/异常退出时停在结束处，不要跳回 0。
+                self._paused_at = self._end_position()
                 return self._paused_at
-            elapsed = time.monotonic() - self._t0 - self.latency_ms / 1000.0
-            return max(0.0, self._anchor + elapsed)
+            return self._end_position()
         return self._paused_at
 
     def seek(self, seconds: float) -> None:

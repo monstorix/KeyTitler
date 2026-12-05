@@ -199,12 +199,13 @@ def mix(timeline: Timeline, rate: int = MIX_RATE, decode=None, progress=None):
 
 
 def write_wav(samples, rate: int, path: str) -> str:
-    """float32 [-1,1] → 16-bit 单声道 WAV。"""
-    data = np.clip(samples, -1.0, 1.0)
-    pcm = (data * 32767.0).astype("<i2").tobytes()
+    """float32 [-1,1] → 16-bit 单声道 WAV（分块写，避免整段再复制一份）。"""
     with wave.open(path, "wb") as handle:
         handle.setnchannels(1)
         handle.setsampwidth(2)
         handle.setframerate(rate)
-        handle.writeframes(pcm)
+        step = rate * 30          # 30 秒一块，峰值内存只多几 MB
+        for offset in range(0, len(samples), step):
+            piece = np.clip(samples[offset:offset + step], -1.0, 1.0)
+            handle.writeframes((piece * 32767.0).astype("<i2").tobytes())
     return path

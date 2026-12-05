@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **782** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **792** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -46,7 +46,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   782 项无界面自检（FakeKino）
+  tests/selftest.py                   792 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -181,7 +181,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 782 项，全绿才提交
+python3 -B tests/selftest.py           # 792 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -207,6 +207,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 | `docs/timed-cards-design.md` | 定时图文卡（Card 模型 + static/scroll/pages）设计与 M1–M6 进度 |
 | `docs/timeline-sync-review.md` | 时间线已有标题的读取/接管/轻对账（M5.1–M5.4） |
 | `docs/workflow-migration-review.md` | 模板融合（usage）+ 工作流研判（模式化/统一列表/宿主联动） |
+| `docs/performance-review.md` | 性能排查与上限（波形缓存、ffplay 退出、插件采样） |
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
@@ -317,7 +318,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 782 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 792 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；

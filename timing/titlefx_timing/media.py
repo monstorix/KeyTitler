@@ -66,13 +66,9 @@ def peaks(samples, rate: int, start_s: float, end_s: float, columns: int):
     if len(chunk) < columns:
         chunk = np.repeat(chunk, int(np.ceil(columns / max(1, len(chunk)))))
     edges = np.linspace(0, len(chunk), columns + 1).astype(int)
-    lows = np.empty(columns, dtype="float32")
-    highs = np.empty(columns, dtype="float32")
-    for index in range(columns):
-        piece = chunk[edges[index]:edges[index + 1]]
-        if len(piece) == 0:
-            lows[index] = highs[index] = 0.0
-            continue
-        lows[index] = float(piece.min())
-        highs[index] = float(piece.max())
+    # 空段只可能出现在重复边界上；把 end 前移一位让 reduceat 拿到非空切片。
+    starts = edges[:-1]
+    starts = np.minimum(starts, len(chunk) - 1)
+    lows = np.minimum.reduceat(chunk, starts).astype("float32", copy=False)
+    highs = np.maximum.reduceat(chunk, starts).astype("float32", copy=False)
     return lows, highs

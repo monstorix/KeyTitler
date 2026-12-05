@@ -14,11 +14,13 @@ import json
 import os
 import sys
 import tempfile
+import wave
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from titlefx_timing import doc as docmod
-from titlefx_timing import build_label, cardui, checkup, manuscript, publish, segmentation, template, timeline
+from titlefx_timing import audio, build_label, cardui, checkup, manuscript, media, publish, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
 
 try:
@@ -71,8 +73,10 @@ class FakeKino:
         self.names = {}       # clip id -> 宿主剪辑名（titlefx: 标记）
         self.keyframes = {}   # (clip id, layer id) -> [(at, value)]
         self.transition_error = ""
+        self.lookups = 0
 
     def video_tracks(self):
+        self.lookups += 1
         return list(self.tracks)
 
     def project_info(self):
@@ -85,6 +89,7 @@ class FakeKino:
         return [dict(item) for item in self.media_items]
 
     def clip_list(self, track=None):
+        self.lookups += 1
         if track:
             return list(self.clips.get(track, []))
         return [clip for items in self.clips.values() for clip in items]
@@ -3223,6 +3228,13 @@ def test_timeline_mix():
     check("淡入从 0 起", abs(float(samples[rate])) < 1e-6, samples[rate])
     check("淡入到满", abs(float(samples[2 * rate - 1]) - 0.5) < 1e-3, samples[2 * rate - 1])
 
+    with tempfile.TemporaryDirectory() as folder:
+        path = timeline.write_wav(samples, rate, os.path.join(folder, "cut.wav"))
+        with wave.open(path, "rb") as handle:
+            check("分块写出的 WAV 帧数完整",
+                  handle.getnframes() == len(samples) and handle.getframerate() == rate,
+                  (handle.getnframes(), len(samples), handle.getframerate()))
+
 
 def _speech(rate=16000, total=8.0):
     """造一条“语音”：底噪 + 三段有渐强起头的句子。"""
@@ -4587,6 +4599,103 @@ def test_card_ui():
     application.processEvents()
 
 
+
+def test_player_stop_and_limit():
+    print("播放器退出")
+    import subprocess
+
+    class SlowProcess:
+        def __init__(self):
+            self.killed = False
+            self.ret = None
+
+        def poll(self):
+            return self.ret
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            self.killed = True
+            self.ret = -9
+
+        def wait(self, timeout=None):
+            if timeout is None:
+                time.sleep(0.3)
+                return -9
+            raise subprocess.TimeoutExpired("ffplay", timeout)
+
+    player = audio.Player()
+    process = SlowProcess()
+    player._process = process
+    begin = time.monotonic()
+    player.stop()
+    elapsed = time.monotonic() - begin
+    check("暂停不再等 ffplay 退出", elapsed < 0.25, elapsed)
+    check("不退出就杀掉", process.killed, process.killed)
+
+    player._anchor = 10.0
+    player._t0 = time.monotonic() - 5.0
+    player._limit = 12.0
+    player._process = SlowProcess()
+    player._process.ret = 0          # 已经自然退出
+    check("播完停在结束处而不是跳回 0", player.position() == 12.0, player.position())
+
+
+def test_perf_guards():
+    print("性能守卫")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.ui import MainWindow, Waveform
+
+    samples = [0.0, 0.5, -1.0, 1.0, 0.25, -0.25]
+    try:
+        import numpy as np
+        array = np.array(samples, dtype="float32")
+        lows, highs = media.peaks(array, 3, 0.0, 2.0, 2)
+        check("波形峰值按列取最小/最大",
+              list(lows) == [-1.0, -0.25] and list(highs) == [0.5, 1.0],
+              (lows, highs))
+    except Exception as error:
+        print("  skip  波形峰值 %s" % error)
+
+    wave = Waveform()
+    wave.resize(320, 160)
+    wave.set_media(None, 8000, 10.0, "空")
+    document = docmod.Document(fps=25.0)
+    document.cues = [docmod.Cue(start=index * 10, end=index * 10 + 8, text="x")
+                     for index in range(200)]
+    wave.set_document(document)
+    wave._bg = wave._build_background()
+    first = wave._bg
+    wave.set_playhead(1.0)
+    check("走带只叠播放头，不重画背景", wave._bg is first,
+          (wave._bg is first))
+    wave.set_document(document)
+    check("文档变化会让波形背景失效", wave._bg is None)
+
+    window = MainWindow()
+    window.kino = FakeKino(tracks=("V1", "V2"))
+    window._external_scan_at = 0.0
+    before = window.kino.lookups
+    window._scan_external()
+    first_scan = window.kino.lookups - before
+    window._scan_external()
+    check("1.5 秒内不重复扫描外部标题",
+          window.kino.lookups - before == first_scan and first_scan > 0,
+          (first_scan, window.kino.lookups - before))
+    window._scan_external(force=True)
+    check("强制扫描会重新问宿主", window.kino.lookups - before > first_scan,
+          window.kino.lookups - before)
+    cache = window._audio_cache_path()
+    check("时间线音频写入用户缓存目录", "titlefx" in cache and cache.endswith(".wav"), cache)
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -4618,6 +4727,8 @@ def main():
     test_generator_plate()
     test_composition_plate()
     test_main_menu()
+    test_player_stop_and_limit()
+    test_perf_guards()
     test_template_library()
     test_template_edit()
     test_w3_designer()
