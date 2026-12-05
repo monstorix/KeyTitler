@@ -10,9 +10,9 @@
 > 所以近期最优仍是：**底板独立成剪辑**（已实现），需要特效时给那条剪辑挂 `effect`/DCTL/关键帧；
 > 复杂节点图交给用户在 Kinoklip 做，台子只负责放对位置与时间。
 
-## 0. 上游复核（2026-12-03）
+## 0. 上游复核（2026-12-03 初核 `cd73050`，2026-12-05 再核 `13087de4`）
 
-重新克隆了上游 `https://github.com/SeniorMatt/kinoklip`（`dev`，`cd73050`）对本地 fork 做了比对：
+2026-12-03 初核（`dev`，`cd73050`），重新克隆上游对本地 fork 比对：
 
 - **命令层完全一致**：`diff -rq` 两个仓库的 `src/app/commands` 无差异——就我们能调到的能力而言，
   本地 fork 不落后；
@@ -22,7 +22,15 @@
   `composition_clip`（自带空节点图的透明剪辑）、各类模板调整剪辑（`Generators.h`）；
 - 这意味着**不依赖任何外部素材**也能做底板：渐变/纯色剪辑的参数（center/angle/radius…）都可打关键帧。
 
+2026-12-05 再核（HEAD `13087de4`）：命令层仍 76 个命令，与上次清单**无新增**；
+`comp.*` / `title.get` / `playhead.*` / `transport.*` / `clip.duplicate` / `preset.apply` /
+`selection.*` / `subtitle.*` 全部仍无。插件预设配方仍只有
+`$clip / $start / $end / $duration / $playhead / $last_effect`（无 `$last_clip`），
+脚本仍无 argv / 对话框。本轮上游更新集中在 UI（Resolve 风格 hover/pressed）、滚轮缩放、
+启动 trace、反向缓存解码，**命令层与插件 API 零变化**。
+
 结论不变：**上游不需要动**；能用的是“生成器 + 剪辑特效 + 关键帧”，不能用的是“脚本建节点图”。
+上游能力缺口仍未补。
 
 ## 1. 可调用能力（有命令）
 

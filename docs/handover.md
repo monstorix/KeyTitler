@@ -64,7 +64,7 @@ docs/ 与 README.md                    仓库根文档
   `track_above(k)`），`V3` 指定已存在的轨；`clip.plate_track` 指定/共享底板轨，`auto` 时
   字幕首次自动腾轨（`migrate_for_plate`，记住 `doc.plate_track`）。显式轨缺失会在发布前拒绝，
   不会被删完旧剪辑才发现。
-- 特效/节点能力边界见 `docs/kk-effects.md`（上游 dev `cd73050` 复核：仍无 `comp.*`）。
+- 特效/节点能力边界见 `docs/kk-effects.md`（上游 2026-12-05 再核 `13087de4`：仍无 `comp.*` 等缺口）。
 
 ## 4. 发布流程（`publish.py`）
 
@@ -219,8 +219,8 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 6. **画布与发布同源**：同一份 `resolve()`/绘制函数，底板压底必须两边一致。
 7. **图标不造资源**：主题优先、标准图标兜底。
 8. **token 不进日志/仓库**：只读环境或本地文件，错误信息打码。
-9. **上游能力暂缓（2026-12-05 明确）**：`playhead.get` / `title.get` / `clip.duplicate` /
-   `comp.*` / `transport.*` / 批量撤销分组等，上游仍在迭代，不主动推动、不在本地模拟；
+9. **上游能力暂缓（2026-12-05 明确，再核 `13087de4` 仍无）**：`playhead.get` / `title.get` /
+   `clip.duplicate` / `comp.*` / `transport.*` / 批量撤销分组等，上游仍在迭代，不主动推动、不在本地模拟；
    W4 保持未启动。经验：用“当前帧新建 + 时间线批量接管”覆盖半联动需求，
    不靠猜选择集或改工程 JSON 绕过。
 

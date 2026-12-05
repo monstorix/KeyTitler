@@ -110,8 +110,9 @@ sidecar <工程>.titlefx.json  唯一真源：cue 的时间/文本/样式/动效
 **特效接入（已研判）**：剪辑特效链（`effect.*` + 关键帧，含 OFX/DCTL）可用；节点合成
 （Composition）能力强但无 `comp.*` 命令，只能由用户在宿主建、台子放置，见
 [`kk-effects.md`](kk-effects.md)。**P1 已实现**：模板剪辑的 `effects` + `keys`（相对剪辑头）。
-上游复核（dev `cd73050`）：命令层与本地 fork 一致，仍无 `comp.*`；生成器（渐变/纯色/
-`composition_clip`）可直接用，不需要上游改动。
+上游复核（2026-12-03 `cd73050`，2026-12-05 再核 `13087de4`）：命令层与本地 fork 一致，仍无
+`comp.*`；生成器（渐变/纯色/`composition_clip`）可直接用，不需要上游改动；
+`playhead.* / title.get / clip.duplicate / preset.apply` 等缺口仍未落地。
 
 ## 5. 从 LibreTitle 拆掉的围栏
 
