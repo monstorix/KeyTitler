@@ -2572,6 +2572,10 @@ def test_view_filter_and_card_band():
     check("接管时间线入口在工具栏",
           window.act_takeover.text().startswith("从时间线接管"),
           window.act_takeover.text())
+    check("工具栏主入口是时间线同步",
+          window.sync_button.text() == "从时间线同步"
+          and window.act_sync in window.sync_menu.actions(),
+          (window.sync_button.text(), window.sync_menu.actions()))
     window._external = [{"start": 0, "duration": 10, "name": "宿主标题", "track": "V2"}]
     window._update_timeline_actions()
     check("接管入口联动候选数", "（1）" in window.act_takeover.text(),
@@ -2809,6 +2813,48 @@ def test_takeover_dialog():
     check("全选后两条", len(dialog.selected_clips()) == 2, dialog.selected_clips())
     dialog.as_card.setChecked(True)
     check("卡片模板可选", dialog.template_id() == "lower_third", dialog.template_id())
+    dialog.close()
+    application.processEvents()
+
+
+def test_timeline_sync_dialog():
+    print("从时间线同步对话框")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.timeline_sync import TimelineSyncDialog
+
+    application = QApplication.instance() or QApplication([])
+    kino = FakeKino(tracks=("V1", "V2", "V3"))
+    kino.clips["V2"] = [
+        {"id": 900, "kind": "title", "start": 100, "duration": 80, "name": "titlefx:cues"},
+        {"id": 901, "kind": "title", "start": 300, "duration": 50, "name": "Basic Title"},
+    ]
+    kino.layers[900] = [{"layer": 0, "kind": "text", "text": "第一句", "visible": True}]
+    kino.keyframes[(900, 0)] = [(100, 100), (130, 0)]
+    kino.layers[901] = [{"layer": 0, "kind": "text", "text": "刚建的一条", "visible": True}]
+    dialog = TimelineSyncDialog(kino, docmod.Document())
+    check("同步对话框预读标题候选", dialog.cut is not None
+          and len(dialog.cut.title_clips) == 2, dialog.cut)
+    check("没有音频时默认接管标题",
+          not dialog.wants_audio() and dialog.wants_titles(),
+          (dialog.wants_audio(), dialog.wants_titles()))
+    check("同步对话框列出候选", dialog.table.rowCount() == 2,
+          dialog.table.rowCount())
+    check("同步对话框默认只勾标记项",
+          len(dialog.selected_clips()) == 1
+          and dialog.selected_clips()[0]["id"] == 900,
+          dialog.selected_clips())
+    dialog._set_all(True)
+    check("同步对话框可全选", len(dialog.selected_clips()) == 2,
+          dialog.selected_clips())
+    dialog.as_card.setChecked(True)
+    check("同步对话框可接管为卡片", dialog.wants_card()
+          and dialog.template_id() == "lower_third",
+          (dialog.wants_card(), dialog.template_id()))
     dialog.close()
     application.processEvents()
 
@@ -4230,6 +4276,7 @@ def main():
     test_m53_external()
     test_w1_takeover()
     test_takeover_dialog()
+    test_timeline_sync_dialog()
     test_m54_reconcile()
     test_timeline_read()
     test_timeline_mix()

@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **726** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **733** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -41,7 +41,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   726 项无界面自检（FakeKino）
+  tests/selftest.py                   733 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -171,7 +171,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 726 项，全绿才提交
+python3 -B tests/selftest.py           # 733 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -280,10 +280,14 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 - **D2 统一对象表**（2026-12-05）：`objecttable.py` 的 `ObjectTableModel` + `QTableView`
   替换 `QTableWidget`；行构造/显示/颜色/可编辑标志/setData 都在模型，UI 只做选中/右键/恢复选中；
   表格内联编辑仍通过 `before_edit` 注入 `_snapshot`，可撤销。未做自定义 delegate。
-- **工具栏重排**（2026-12-05）：输入（取时间线声音 / 从时间线接管… / 拉稿件）→ 打轴/图文任务
-  → 当前上下文（打轴一个「字幕模板」菜单；图文一个「新建卡片」split button）→ 发布 → 更多；
-  接管按钮显示未记录标题数，获取时间线声音后自动刷新；字幕专用工具在图文模式隐藏。
-  见 `docs/main-ui-review.md` §10。
+- **从时间线同步**（2026-12-05）：工具栏主入口改为「从时间线同步」split button；
+  对话框一次预读 `timeline.read()`（音频段 + V2+ 标题候选），默认只同步声音，
+  接管标题显式勾选；下拉保留「只同步声音 / 只接管标题」。`take_timeline(cut=…)`
+  复用预读结果，`scan_titles(candidates=…)` 不再重复读 track/clip。
+  见 `docs/timeline-audio-takeover-review.md`。
+- **工具栏重排**（2026-12-05）：输入（同步按钮 / 拉稿件）→ 打轴/图文任务 → 当前上下文
+  （打轴一个「字幕模板」菜单；图文一个「新建卡片」split button）→ 发布 → 更多；
+  同步按钮显示未记录标题数，字幕专用工具在图文模式隐藏。见 `docs/main-ui-review.md` §10。
 - 模板融合（T1/T3）：模板库已统一列出字幕与图文卡，支持用途筛选、图文卡缩略图、
   “新建卡片”入口，以及从字幕样式“派生为图文卡”（继承版式/配色/底板）；
   用户卡片模板在 `~/.local/share/titlefx/templates/cards/`。
@@ -297,7 +301,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 726 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 733 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

@@ -19,6 +19,8 @@ import subprocess
 import wave
 from dataclasses import dataclass, field
 
+from .kino import KinoError
+
 try:
     import numpy as np
 except Exception:  # pragma: no cover
@@ -50,6 +52,7 @@ class Timeline:
     fps: float = 25.0
     frames: int = 0
     spans: list = field(default_factory=list)
+    title_clips: list = field(default_factory=list)   # V2+ 上的标题候选（同步时一并预读）
     audio_tracks: list = field(default_factory=list)
     muted: set = field(default_factory=set)
     solo: set = field(default_factory=set)
@@ -77,10 +80,15 @@ def read(kino) -> Timeline:
     if durations:
         timeline.frames = durations[0]
 
+    video_tracks = []
     for track in kino.track_list():
+        name = track.get("track")
+        if track.get("type") == "video":
+            if name and name != "V1":
+                video_tracks.append(name)
+            continue
         if track.get("type") != "audio":
             continue
-        name = track.get("track")
         timeline.audio_tracks.append(name)
         if track.get("muted"):
             timeline.muted.add(name)
@@ -91,6 +99,19 @@ def read(kino) -> Timeline:
     for item in kino.media_list():
         if item.get("path"):
             paths[str(item.get("id"))] = item["path"]
+
+    # 标题候选也在这里预读：同步对话框不再单独发 track/clip 命令。
+    for track in video_tracks:
+        try:
+            items = kino.clip_list(track)
+        except KinoError:
+            continue
+        for clip in items or []:
+            if str(clip.get("kind") or "") not in ("", "title"):
+                continue
+            item = dict(clip)
+            item["track"] = track
+            timeline.title_clips.append(item)
 
     for clip in kino.clip_list():
         track = clip.get("track") or ""

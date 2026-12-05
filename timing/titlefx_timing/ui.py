@@ -35,6 +35,7 @@ from .styledlg import StyleDialog
 from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
                           COL_CHARS, COL_CPS, COL_TEXT, NEWLINE, ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
+from .timeline_sync import TimelineSyncDialog
 
 KIND_LABELS = {"vo": "正文", "sync": "同期声", "live": "现场声"}
 SPEECH_KINDS = ("sync", "live")
@@ -260,6 +261,9 @@ class MainWindow(QMainWindow):
         self.act_takeover.setToolTip(
             "获取时间线声音后，扫描 V2+ 上未记录的标题，勾选后接管为字幕句/图文卡")
         self.act_takeover.triggered.connect(self.takeover_from_timeline)
+        self.act_sync = QAction("从时间线同步…", self)
+        self.act_sync.setToolTip("一次读取时间线：同步声音/波形，可选择是否接管未记录标题")
+        self.act_sync.triggered.connect(lambda _checked=False: self.sync_timeline())
         self.act_media = QAction("打开文件…", self)
         self.act_media.setToolTip("备用：直接打开一个媒体文件（离线打轴）")
         self.act_media.triggered.connect(self.open_media)
@@ -322,6 +326,7 @@ class MainWindow(QMainWindow):
         icons = {
             self.act_timeline: ("audio-input-microphone",),
             self.act_takeover: ("document-open-recent", "edit-copy"),
+            self.act_sync: ("view-refresh", "document-open-recent"),
             self.act_media: ("document-open",),
             self.act_open: ("document-open-recent", "document-open"),
             self.act_save: ("document-save",),
@@ -341,8 +346,18 @@ class MainWindow(QMainWindow):
         }
         for action, names in icons.items():
             action.setIcon(themed_icon(*names))
-        bar.addAction(self.act_timeline)
-        bar.addAction(self.act_takeover)
+        self.sync_button = QToolButton(self)
+        self.sync_button.setText("从时间线同步")
+        self.sync_button.setIcon(themed_icon("view-refresh", "document-open-recent"))
+        self.sync_button.setToolTip("一次读取时间线：同步声音/波形，可选择是否接管标题")
+        self.sync_button.setPopupMode(QToolButton.MenuButtonPopup)
+        self.sync_menu = QMenu(self.sync_button)
+        self.sync_menu.addAction(self.act_sync)
+        self.sync_menu.addAction(self.act_timeline)
+        self.sync_menu.addAction(self.act_takeover)
+        self.sync_button.setMenu(self.sync_menu)
+        self.sync_button.clicked.connect(lambda _checked=False: self.sync_timeline())
+        bar.addWidget(self.sync_button)
         bar.addAction(self.act_fetch_doc)
         bar.addSeparator()
         self.mode_box = QComboBox()
@@ -912,15 +927,16 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("媒体：%s（%.1f 秒）" % (os.path.basename(path), duration))
 
     # ------------------------------------------------------------------ 粗剪
-    def take_timeline(self, quiet: bool = False) -> bool:
+    def take_timeline(self, quiet: bool = False, cut=None) -> bool:
         """从打开着的工程抽时间线音频：对白/同期声已经在粗剪里。不改工程。"""
         if not self._connect(quiet=quiet):
             return False
-        try:
-            cut = timeline.read(self.kino)
-        except KinoError as error:
-            QMessageBox.critical(self, "读不了工程", error.message)
-            return False
+        if cut is None:
+            try:
+                cut = timeline.read(self.kino)
+            except KinoError as error:
+                QMessageBox.critical(self, "读不了工程", error.message)
+                return False
         spans = cut.usable()
         if not spans:
             self.statusBar().showMessage("粗剪里没有可用的音频片段（静音、关掉或没有声轨）")
@@ -969,13 +985,61 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
         self._update_title()
-        self._scan_external()
+        self._scan_external(cut.title_clips)
         self._update_timeline_actions()
         extra = ("；可接管 %d 条宿主标题" % len(self._external)) if self._external else ""
         self.statusBar().showMessage("粗剪：%d 段音频，%.1f 秒，%g fps%s%s"
                                      % (len(spans), duration, cut.fps, note, extra))
         self._schedule_preview(0)
         return True
+
+    def sync_timeline(self) -> None:
+        """一个入口：声音/波形 + 可选接管标题；接管仍是显式勾选。"""
+        if not self._connect():
+            return
+        dialog = TimelineSyncDialog(self.kino, self.document, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if dialog.cut is None:
+            self.statusBar().showMessage("没有读到时间线")
+            return
+        clips = dialog.selected_clips()
+        if dialog.wants_audio():
+            if not self.take_timeline(cut=dialog.cut):
+                if not clips:
+                    return
+                answer = QMessageBox.question(
+                    self, "从时间线同步",
+                    "声音/波形同步失败。仍接管选中的 %d 条标题？" % len(clips),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if answer != QMessageBox.Yes:
+                    return
+        elif clips and not self._adopt_fps(dialog.cut.fps):
+            return
+        notes = []
+        result = {}
+        if dialog.wants_audio():
+            notes.append("声音/波形已更新")
+        if clips:
+            self._snapshot()
+            result = publish.adopt_titles(
+                self.kino, self.document, clips,
+                as_card=dialog.wants_card(), template_id=dialog.template_id())
+            if result["errors"]:
+                QMessageBox.warning(self, "从时间线接管",
+                                    "\n".join(result["errors"][:12]))
+            if result["cues"] or result["cards"]:
+                notes.append("接管 %d 句 / %d 卡" % (result["cues"], result["cards"]))
+                self.dirty = True
+        self._refresh_all()
+        if result.get("new_cues"):
+            self.select_cue(self.document.cues.index(result["new_cues"][0]))
+        elif result.get("new_cards"):
+            self._select_card(len(self.document.cards) - 1)
+        if notes:
+            self.statusBar().showMessage("同步完成：" + "；".join(notes))
+        else:
+            self.statusBar().showMessage("没有同步任何内容")
 
     def _adopt_fps(self, new_fps: float) -> bool:
         """工程帧率与文档不一致时，问一句要不要换算已经打好的句子。"""
@@ -1165,13 +1229,14 @@ class MainWindow(QMainWindow):
         if row is not None:
             self.table.selectRow(row)
 
-    def _scan_external(self) -> None:
+    def _scan_external(self, candidates=None) -> None:
         """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。"""
         self._external = []
         if not getattr(self.kino, "connected", True):
             return
         try:
-            self._external = publish.scan_tool_titles(self.kino, self.document)
+            self._external = publish.scan_tool_titles(
+                self.kino, self.document, candidates=candidates)
         except publish.KinoError:
             self._external = []
 

@@ -55,49 +55,58 @@ def known_clip_ids(document) -> set:
     return ids
 
 
-def scan_titles(kino, document, marked_only: bool = False) -> list:
+def scan_titles(kino, document, marked_only: bool = False,
+                candidates=None) -> list:
     """枚举 V2+ 上、当前文档没记录的标题剪辑。
 
     @p marked_only 为 True 时只看名字带 `titlefx:` 的（M5.3 外部行）；
     为 False 时把用户在宿主里新建的普通 Title 也列出来（W1 批量接管用）。
     V1 是画面轨，不扫描，避免把画面上的外部标题当字幕。
+    @p candidates 是 `timeline.read()` 预读的 V2+ 标题；传入后不再发命令。
     """
     known = known_clip_ids(document)
     found = []
-    try:
-        tracks = kino.video_tracks()
-    except KinoError:
-        return found
-    for track in tracks:
+    if candidates is not None:
+        items = list(candidates or [])
+    else:
+        try:
+            tracks = kino.video_tracks()
+        except KinoError:
+            return found
+        items = []
+        for track in tracks:
+            if track == "V1":
+                continue
+            try:
+                items.extend(kino.clip_list(track) or [])
+            except KinoError:
+                continue
+    for clip in items:
+        track = str(clip.get("track") or "")
         if track == "V1":
             continue
-        try:
-            items = kino.clip_list(track)
-        except KinoError:
+        kind = str(clip.get("kind") or "")
+        if kind and kind != "title":
             continue
-        for clip in items or []:
-            kind = str(clip.get("kind") or "")
-            if kind and kind != "title":
-                continue
-            name = str(clip.get("name") or "")
-            marked = name.startswith(MARK_PREFIX)
-            if marked_only and not marked:
-                continue
-            clip_id = int(clip.get("id") or 0)
-            if clip_id <= 0 or clip_id in known:
-                continue
-            found.append({"id": clip_id, "name": name, "track": track,
-                          "start": int(clip.get("start") or 0),
-                          "duration": max(1, int(clip.get("duration") or 1)),
-                          "marked": marked,
-                          "basis": "标记" if marked else "未标记"})
+        name = str(clip.get("name") or "")
+        marked = name.startswith(MARK_PREFIX)
+        if marked_only and not marked:
+            continue
+        clip_id = int(clip.get("id") or 0)
+        if clip_id <= 0 or clip_id in known:
+            continue
+        found.append({"id": clip_id, "name": name, "track": track,
+                      "start": int(clip.get("start") or 0),
+                      "duration": max(1, int(clip.get("duration") or 1)),
+                      "marked": marked,
+                      "basis": "标记" if marked else "未标记"})
     found.sort(key=lambda item: (item["start"], item["id"]))
     return found
 
 
-def scan_tool_titles(kino, document) -> list:
+def scan_tool_titles(kino, document, candidates=None) -> list:
     """枚举时间线上带 `titlefx:` 名字、但文档没有记录的标题剪辑。"""
-    return scan_titles(kino, document, marked_only=True)
+    return scan_titles(kino, document, marked_only=True, candidates=candidates)
 
 
 def read_title_layers(kino, clip_id: int) -> list:
