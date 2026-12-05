@@ -925,7 +925,14 @@ def test_dialog():
 
     dialog.clip_box.setCurrentIndex(0)
     page = dialog.sub_page
-    check("图层列表常驻在页面底部", page.list_box.parent() is page)
+    check("图层列表在左栏", page.list_box.parent() is dialog.layer_host)
+    dialog.clip_box.setCurrentIndex(dialog.clip_box.count() - 1)
+    check("切换剪辑后图层列表跟随",
+          dialog.np_page.list_box.parent() is dialog.layer_host)
+    dialog.clip_box.setCurrentIndex(0)
+    page = dialog.sub_page
+    check("切回剪辑后图层列表仍跟随",
+          page.list_box.parent() is dialog.layer_host)
     check("动效默认折叠", page.anim_section.body.isHidden())
     page.anim_section.toggle.click()
     check("动效可展开", not page.anim_section.body.isHidden())
@@ -948,6 +955,18 @@ def test_dialog():
     page.composition_box.setCurrentText("LowerThird")
     check("合成下拉写进剪辑", page.clip().get("composition") == "LowerThird",
           page.clip().get("composition"))
+    page.select_by_id("sub")
+    slot_form = page._slot_forms["sub"]
+    slot_form.widgets["source"].setText("cue.speaker.name")
+    slot_form.widgets["prefix"].setText("记者：")
+    page._flush()
+    sub_element = [item for item in dialog.draft["elements"] if item["id"] == "sub"][0]
+    check("槽位写进元素",
+          sub_element.get("slot") == {"source": "cue.speaker.name", "prefix": "记者："},
+          sub_element.get("slot"))
+    slot_form.widgets["source"].setText("")
+    page._flush()
+    check("清空数据后移除槽位", "slot" not in sub_element, sub_element.get("slot"))
     page.composition_box.setCurrentText("（不使用）")
     page.composition_box.setCurrentIndex(0)
     check("清掉节点合成", page.clip().get("composition") in ("", "（不使用）"),

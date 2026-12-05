@@ -459,6 +459,7 @@ class ClipPage(QWidget):
         self.lines = tuple(lines) or ("这是一条字幕示例", "看看位置对不对")
         self.original_structure = self.structure()
         self._element_forms: dict = {}
+        self._slot_forms: dict = {}
         self._form_defaults: dict = {}
         self.snapshot = snapshot or (lambda: None)
 
@@ -578,12 +579,13 @@ class ClipPage(QWidget):
         outer.addWidget(scroll, 1)
 
         elements_box = QGroupBox("图层（底 → 顶）", self)
-        elements_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        elements_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         elements_layout = QVBoxLayout(elements_box)
         elements_layout.setContentsMargins(6, 4, 6, 4)
         elements_layout.setSpacing(3)
         self.list = QListWidget(elements_box)
-        self.list.setMaximumHeight(96)
+        self.list.setMinimumHeight(120)
+        self.list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.list.currentItemChanged.connect(lambda *_: self._show_element())
         elements_layout.addWidget(self.list)
@@ -669,6 +671,7 @@ class ClipPage(QWidget):
     def reload_from_draft(self, select: str = "") -> None:
         """撤销/重做后按草稿重载列表和表单，不能先用旧表单 _flush 覆盖回去。"""
         self._element_forms = {}
+        self._slot_forms = {}
         self._form_defaults = {}
         self._rebuild(select=select)
 
@@ -692,6 +695,21 @@ class ClipPage(QWidget):
                         and defaults.get(key) == value):
                     continue
                 element[key] = value
+        for element_id, form in self._slot_forms.items():
+            element = self._element(element_id)
+            if element is None:
+                continue
+            values = {key: str(value or "").strip()
+                      for key, value in form.values().items()}
+            if not values.get("source"):
+                element.pop("slot", None)
+                continue
+            slot = {"source": values["source"]}
+            if values.get("fallback"):
+                slot["fallback"] = values["fallback"]
+            if values.get("prefix"):
+                slot["prefix"] = values["prefix"]
+            element["slot"] = slot
 
     def _show_element(self) -> None:
         self._flush()
@@ -701,6 +719,7 @@ class ClipPage(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self._element_forms = {}
+        self._slot_forms = {}
         self._form_defaults = {}
         row = self.list.currentRow()
         ids = self.element_ids()
@@ -710,11 +729,25 @@ class ClipPage(QWidget):
         spec = (self.fields.get("kinds") or {}).get(element.get("kind"), [])
         if not spec:
             return
-        form = FieldForm(element.get("name") or element["id"], spec, element, self.element_host)
+        form = FieldForm(element.get("name") or element["id"], spec, element, self.element_host,
+                         columns=1)
         form.changed.connect(self.changed)
         self.element_layout.addWidget(form)
         self._element_forms[element["id"]] = form
         self._form_defaults[element["id"]] = dict(form.values())
+        slot_form = FieldForm(
+            "内容绑定",
+            [{"key": "source", "label": "数据",
+              "type": "text",
+              "placeholder": "cue.text / cue.speaker.name / field:name / fixed:文字"},
+             {"key": "fallback", "label": "回退", "type": "text",
+              "placeholder": "数据为空时用"},
+             {"key": "prefix", "label": "前缀", "type": "text",
+              "placeholder": "如「记者：」"}],
+            element.get("slot") or {}, self.element_host, columns=1)
+        slot_form.changed.connect(self.changed)
+        self.element_layout.addWidget(slot_form)
+        self._slot_forms[element["id"]] = slot_form
         self.selected.emit(element["id"])
 
     def _composition_changed(self, text: str) -> None:
@@ -1025,6 +1058,7 @@ class StyleDialog(QDialog):
             button.setToolTip(tip)
             button.setCheckable(True)
             button.setChecked(tool == "select")
+            button.setFixedWidth(54)
             button.clicked.connect(lambda _checked=False, value=tool: self.canvas.set_tool(value))
             self.tool_buttons.addButton(button)
             tool_row.addWidget(button)
@@ -1042,11 +1076,15 @@ class StyleDialog(QDialog):
         self.redo_button = redo_button
         tool_row.addWidget(undo_button)
         tool_row.addWidget(redo_button)
-        self.guides_box = QCheckBox("参考线")
+        self.guides_box = QToolButton()
+        self.guides_box.setCheckable(True)
         self.guides_box.setChecked(True)
+        self.guides_box.setIcon(_icon("view-grid", QStyle.SP_FileDialogListView))
+        self.guides_box.setToolTip("参考线")
         tool_row.addWidget(self.guides_box)
         self.align_button = QToolButton()
         self.align_button.setText("对齐")
+        self.align_button.setFixedWidth(54)
         self.align_button.setPopupMode(QToolButton.InstantPopup)
         self.align_button.setIcon(_icon("format-justify-center", QStyle.SP_FileDialogListView))
         align_menu = QMenu(self.align_button)
@@ -1071,8 +1109,6 @@ class StyleDialog(QDialog):
         self.canvas.changed.connect(self._canvas_restored)
         self.canvas.setMinimumWidth(460)
         right_layout.addWidget(self.canvas, 1)
-        columns.addWidget(right, 2)
-
         np_page = QWidget(self)
         np_layout = QVBoxLayout(np_page)
         np_layout.setContentsMargins(0, 0, 0, 0)
@@ -1113,7 +1149,7 @@ class StyleDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
-        actions.addWidget(QLabel("输出"))
+        actions.addWidget(QLabel("剪辑"))
         actions.addWidget(self.clip_box, 1)
         add_button = QPushButton()
         add_button.setIcon(_icon("list-add", QStyle.SP_FileDialogNewFolder))
@@ -1135,7 +1171,25 @@ class StyleDialog(QDialog):
         self.clip_warning.setWordWrap(True)
         self.clip_warning.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.clip_warning.hide()
+
+        left = QWidget(body)
+        left.setMinimumWidth(190)
+        left.setMaximumWidth(250)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(4)
+        left_layout.addLayout(actions)
+        self.layer_host = QWidget(left)
+        self.layer_layout = QVBoxLayout(self.layer_host)
+        self.layer_layout.setContentsMargins(0, 0, 0, 0)
+        self.layer_layout.setSpacing(4)
+        left_layout.addWidget(self.layer_host, 1)
+        left_layout.addWidget(self.clip_warning)
+        self._mounted_box = None
+
         properties = QWidget(body)
+        properties.setMinimumWidth(330)
+        properties.setMaximumWidth(430)
         properties_layout = QVBoxLayout(properties)
         properties_layout.setContentsMargins(0, 0, 0, 0)
         properties_layout.setSpacing(4)
@@ -1144,10 +1198,10 @@ class StyleDialog(QDialog):
             properties_layout.addWidget(self.card_form)
         if self.nameplate_form is not None:
             properties_layout.addWidget(self.nameplate_form)
-        properties_layout.addLayout(actions)
-        properties_layout.addWidget(self.clip_warning)
         properties_layout.addWidget(self.stack, 1)
-        columns.insertWidget(0, properties, 2)
+        columns.addWidget(left, 1)
+        columns.addWidget(right, 3)
+        columns.addWidget(properties, 2)
 
         self.clip_box.currentIndexChanged.connect(self._select_clip)
         self.canvas.selectedChanged.connect(self._canvas_selected)
@@ -1279,6 +1333,25 @@ class StyleDialog(QDialog):
         self.clip_box.setCurrentIndex(max(0, min(select, self.clip_box.count() - 1)))
         self._select_clip(self.clip_box.currentIndex())
 
+    def _mount_layers(self, page) -> None:
+        """把当前剪辑的图层列表挂到左侧；各页自己保留数据与按钮。"""
+        box = getattr(page, "list_box", None)
+        if box is None:
+            return
+        if box is self._mounted_box:
+            return
+        if self._mounted_box is not None:
+            self._mounted_box.hide()
+            self.layer_layout.removeWidget(self._mounted_box)
+        layout = page.layout()
+        if layout is not None:
+            layout.removeWidget(box)
+        box.setParent(self.layer_host)
+        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.layer_layout.addWidget(box, 1)
+        box.show()
+        self._mounted_box = box
+
     def _select_clip(self, index: int) -> None:
         self._warn_clip("")
         clips = tplmod.clips(self.draft)
@@ -1286,10 +1359,12 @@ class StyleDialog(QDialog):
             page = self._ensure_page(clips[index])
             self.sub_page = page
             self.stack.setCurrentWidget(page)
+            self._mount_layers(page)
             self.canvas.set_lines(page.lines)
             self.canvas.set_template(page.draft, page.clip_id)
         else:
             self.stack.setCurrentWidget(self.np_container)
+            self._mount_layers(self.np_page)
             self.canvas.set_lines(self.np_page.lines)
             self.canvas.set_template(self.np_page.draft, "nameplate")
         self._refresh_shared()

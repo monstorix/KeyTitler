@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **762** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **766** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -46,7 +46,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   762 项无界面自检（FakeKino）
+  tests/selftest.py                   766 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -124,13 +124,14 @@ docs/ 与 README.md                    仓库根文档
   cue.speaker.title / fixed:…`；人名条不再强制换行；
 - 覆盖：`doc.style_override` 稀疏 `{layout,elements{id:{}},animation,clips{id:{}}}`，
   结构改动写全量 `{"template":…}`；`doc.nameplate_override` 同构；
-- 对话框：**两栏（属性 | 画布）**，输出剪辑用下拉切换；左栏列表已撤掉（由画布+模板库承担）；
+- 对话框：**三栏（图层 | 画布 | 检查器）**，输出剪辑用下拉切换；图层列表在左栏，
+  随输出剪辑切换；右栏只放当前剪辑/选中元素的上下文属性；
 - 画布（`canvas.py`）：选中/拖动写 `dx/dy`、方向键、吸附（0.5/其它元素中心，±0.4%）、
   形状 8 控制点缩放、双击改字、对齐菜单（左中右/上中下/画面居中）、参考线、Ctrl+Z/Y；
   抓取半径 7px、控制点顺序对齐 Kinoklip `TransformGesture`；
 - 属性栏：剪辑行两列 + 「选择底板素材…」「节点合成」下拉 + 可折叠
   「组位置 / 动效 / 选中元素属性」+ **程序化底板**（类型/颜色/角度/长度/半径/关键帧表）+
-  **特效表**（id / `k=v;…` / `param@帧=值;…`）；图层列表钉在底部；
+  **特效表**（id / `k=v;…` / `param@帧=值;…`）；高级项折叠；
 - 图标：`QIcon.fromTheme` → `QStyle` 标准图标兜底（不另造资源）；按钮尽量纯图标 + tooltip。
 
 ## 6. 动画底板（三种来源，优先级 generator > composition > media）
@@ -180,7 +181,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 762 项，全绿才提交
+python3 -B tests/selftest.py           # 766 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -316,9 +317,9 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 762 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 766 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
-5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；
+5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
 6. 改规则只动 `data/languages/*.json`，不要往代码里写词表；
 7. 提交前：删缓存跑自检 → `pack.py` → 确认 `dotenv`/`.env`/`dist` 没进暂存区。
