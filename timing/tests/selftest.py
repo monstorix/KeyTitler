@@ -2040,7 +2040,8 @@ def test_template_library():
     except Exception:
         print("  skip  没装 PySide6")
         return
-    from titlefx_timing.templatelib import TemplateLibrary, render_card, render_style
+    from titlefx_timing.templatelib import (NameplatePreviewDialog, TemplateLibrary,
+                                            render_card, render_style)
 
     application = QApplication.instance() or QApplication([])
     ids = docmod.style_ids()
@@ -2062,6 +2063,36 @@ def test_template_library():
     dialog.usage_box.setCurrentIndex(dialog.usage_box.findData("card"))
     check("模板库能只看图文卡", dialog.grid.count() == len(docmod.card_template_ids()),
           dialog.grid.count())
+    dialog.usage_box.setCurrentIndex(0)
+
+    np_entry = None
+    dialog.usage_box.setCurrentIndex(dialog.usage_box.findData("nameplate"))
+    for row in range(dialog.grid.count()):
+        dialog.grid.setCurrentRow(row)
+        candidate = dialog._entry()
+        if candidate and candidate["usage"] == "nameplate":
+            np_entry = candidate
+            break
+    check("人名条模板可选中", np_entry is not None, np_entry)
+    preview = NameplatePreviewDialog(docmod.load_nameplate_template(np_entry["id"]),
+                                     np_entry["id"])
+    texts = [element.get("text") for element in preview.canvas.draft["elements"]
+             if element.get("kind") == "text"]
+    check("人名条独立预览填示例文字", "张三" in texts, texts)
+    preview.close()
+
+    library = TemplateLibrary(None, "", None)
+    library.usage_box.setCurrentIndex(library.usage_box.findData("nameplate"))
+    library.grid.setCurrentRow(0)
+    entry = library._entry()
+    check("人名条可套用", entry is not None and entry["usage"] == "nameplate", entry)
+    check("人名条预览按钮只对人名条启用", library.preview_button.isEnabled(),
+          library.preview_button.isEnabled())
+    library._apply()
+    check("套用后记录人名条选择",
+          library.chosen_nameplate == entry["id"] and not library.chosen,
+          (library.chosen_nameplate, library.chosen))
+    library.close()
     dialog.usage_box.setCurrentIndex(0)
     dialog.driver_box.setCurrentIndex(dialog.driver_box.findData("single"))
     check("模板库能按单条驱动筛选", dialog.grid.count() == len(

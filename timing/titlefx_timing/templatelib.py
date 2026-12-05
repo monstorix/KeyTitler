@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 
 from PySide6.QtCore import QSize, Qt
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 
 from . import doc as docmod
 from . import template as tplmod
-from .canvas import paint_element
+from .canvas import CanvasEditor, paint_element
 
 THUMB = (176, 99)
 
@@ -105,6 +106,60 @@ def render_template(entry: dict, size: tuple = THUMB) -> QImage:
     return render_style(str(entry.get("id") or ""), size)
 
 
+class NameplatePreviewDialog(QDialog):
+    """独立预览一条人名条模板，确认后再套用到当前文档。"""
+
+    def __init__(self, template: dict, name: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("人名条预览 · %s" % (name or "模板"))
+        self.setMinimumSize(720, 460)
+        outer = QVBoxLayout(self)
+        self.canvas = CanvasEditor(self)
+        self.canvas.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.canvas.setFocusPolicy(Qt.NoFocus)
+        self.canvas.set_lines(["张三", "记者"])
+        draft, clip_id = _preview_draft(template, "nameplate")
+        self.canvas.set_template(draft, clip_id)
+        outer.addWidget(self.canvas, 1)
+        self.caption = QLabel("示例：张三 · 记者", self)
+        outer.addWidget(self.caption)
+        row = QDialogButtonBox(self)
+        row.addButton("套用", QDialogButtonBox.AcceptRole)
+        row.addButton("关闭", QDialogButtonBox.RejectRole)
+        row.accepted.connect(self.accept)
+        row.rejected.connect(self.reject)
+        outer.addWidget(row)
+
+
+def _preview_draft(template: dict, role: str) -> tuple[dict, str]:
+    """解析模板坐标并填入示例文字，供只读画布预览。"""
+    draft = copy.deepcopy(template)
+    resolved = {element.get("id"): element for element in tplmod.resolve(template)}
+    clip = (tplmod.clip_by_role(draft, role) or
+            (tplmod.clips(draft) or [{}])[0])
+    elements = []
+    for source in tplmod.clip_elements(draft, clip, only_enabled=False):
+        element = dict(resolved.get(source.get("id"), source))
+        if element.get("kind") == "text":
+            element["text"] = _nameplate_sample(element)
+        elements.append(element)
+    draft["elements"] = elements
+    return draft, str(clip.get("id") or "")
+
+
+def _nameplate_sample(element: dict) -> str:
+    bind = str(element.get("bind") or "")
+    slot = element.get("slot")
+    if isinstance(slot, dict):
+        bind = str(slot.get("source") or bind)
+    rid = ("%s %s" % (element.get("id") or "", element.get("role") or "")).lower()
+    if bind.endswith(".title") or "title" in rid:
+        return "记者"
+    if bind.endswith(".name") or bind.endswith("speaker") or "name" in rid:
+        return "张三"
+    return str(element.get("text") or "示例")
+
+
 class TemplateLibrary(QDialog):
     def __init__(self, parent=None, current: str = "", document=None, editor=None):
         super().__init__(parent)
@@ -155,11 +210,12 @@ class TemplateLibrary(QDialog):
         self.grid.setMovement(QListWidget.Static)
         self.grid.setSpacing(10)
         self.grid.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.grid.itemDoubleClicked.connect(lambda _item: self._apply())
+        self.grid.itemDoubleClicked.connect(lambda _item: self._double_click())
         outer.addWidget(self.grid, 1)
 
         row = QDialogButtonBox()
         self.new_button = row.addButton("新建…", QDialogButtonBox.ActionRole)
+        self.preview_button = row.addButton("预览…", QDialogButtonBox.ActionRole)
         self.apply_button = row.addButton("套用", QDialogButtonBox.AcceptRole)
         self.edit_button = row.addButton("编辑…", QDialogButtonBox.ActionRole)
         self.rename_button = row.addButton("重命名", QDialogButtonBox.ActionRole)
@@ -171,6 +227,7 @@ class TemplateLibrary(QDialog):
         row.accepted.connect(self._apply)
         row.rejected.connect(self.reject)
         self.new_button.clicked.connect(self._new)
+        self.preview_button.clicked.connect(self._preview)
         self.edit_button.clicked.connect(self._edit)
         self.rename_button.clicked.connect(self._rename)
         self.delete_button.clicked.connect(self._delete)
@@ -271,6 +328,7 @@ class TemplateLibrary(QDialog):
             self.apply_button.setText("套用")
         self.edit_button.setEnabled(entry is not None)
         self.convert_button.setEnabled(entry is not None)
+        self.preview_button.setEnabled(bool(entry and usage == "nameplate"))
         self.export_button.setEnabled(entry is not None and usage != "nameplate")
         self.import_button.setEnabled(usage != "nameplate")
 
@@ -369,6 +427,29 @@ class TemplateLibrary(QDialog):
             self.chosen_card = ""
             self.chosen_nameplate = ""
         self.accept()
+
+    def _double_click(self) -> None:
+        entry = self._entry()
+        if entry and entry["usage"] == "nameplate":
+            self._preview()
+        else:
+            self._apply()
+
+    def _preview(self) -> None:
+        entry = self._entry()
+        if not entry or entry["usage"] != "nameplate":
+            return
+        if not self._preview_nameplate(entry):
+            return
+        self.chosen_nameplate = entry["id"]
+        self.chosen = ""
+        self.chosen_card = ""
+        self.accept()
+
+    def _preview_nameplate(self, entry: dict) -> bool:
+        template = docmod.load_nameplate_template(entry["id"])
+        dialog = NameplatePreviewDialog(template, entry.get("name") or entry["id"], self)
+        return dialog.exec() == QDialog.Accepted
 
     def _rename(self) -> None:
         entry = self._entry()
