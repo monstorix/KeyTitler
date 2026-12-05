@@ -1,6 +1,8 @@
 {
   "version": 2,
   "usage": "card",
+  "driver": ["single"],
+
   "name": "新闻标题条",
   "template": true,
   "card": {"mode": "static", "wrap": 0},

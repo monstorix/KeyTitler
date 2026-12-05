@@ -2,6 +2,8 @@
   "id": "variety",
   "version": 2,
   "usage": "subtitle",
+  "driver": ["sequence"],
+
   "name": "综艺",
   "description": "大字、粗描边、渐变填充 + 外发光。综艺、短视频、花字。",
   "layout": { "x": 0.5, "y": 0.11 },

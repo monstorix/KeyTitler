@@ -2,6 +2,8 @@
   "id": "cards/lower_third",
   "version": 2,
   "usage": "card",
+  "driver": ["single"],
+
   "name": "人名条",
   "template": true,
   "card": {"mode": "static", "wrap": 0},

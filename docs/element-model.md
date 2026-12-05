@@ -12,6 +12,7 @@
 ```json
 {
   "id": "newsbar", "name": "播控·底板条", "version": 2, "template": true,
+  "usage": "subtitle", "driver": ["sequence"],
   "layout": { "x": 0.5, "y": 0.11 },
   "elements": [
     { "id": "sub", "kind": "text", "role": "subtitle", "name": "字幕文字",
@@ -37,6 +38,10 @@
 
 三层分工：
 
+- **usage**：内容域，只影响模板库分组（`subtitle` / `card` / `nameplate`）。
+- **driver**：这批内容怎么变成剪辑，可多选：`sequence`（连续多句）、
+  `single`（单个区间 + 字段）、`merged`（同人合并）。缺省按 `usage` 推断。
+- **presentation**：`static` / `scroll` / `pages`，只在 `single` 驱动下生效。
 - **layout**：字幕组的基准点，归一化坐标（0–1，y 从画面底部量）。
 - **elements**：每个元素 = 一个图层。**字段是扁平的**，直接对应 `title.*` / `layer_*`
   的参数名；不再有 `pos/font/outline/text` 子对象。`kind` 只认 `text` / `shape`。
@@ -64,7 +69,7 @@ abs(frame)   = (0.5, 0.5)      // 画面中心
 
 `size` `font` `color` `bold` `italic` `underline` `strikethrough` `align` `anchor`
 `tracking` `lineSpacing` `outlineColor` `outlineWidth` `shadow`
-`bgEnabled` `bgColor` `bgOpacity` `enabled` `to` `dx` `dy` `bind`
+`bgEnabled` `bgColor` `bgOpacity` `enabled` `to` `dx` `dy` `bind` `slot`
 
 ### 3.2 形状元素
 
@@ -94,6 +99,29 @@ abs(frame)   = (0.5, 0.5)      // 画面中心
 `bind` 可写在元素或剪辑上，元素优先。支持：
 
 `cue.text`（默认）、`cue.speaker`、`cue.speaker.name`、`cue.speaker.title`、`fixed:任意文本`。
+
+### 3.5 元素槽位 `slot`
+
+`slot` 是 `bind` 的显式版，发布器优先读它；旧模板不写 `slot` 时行为不变。
+
+```json
+{
+  "id": "name", "kind": "text",
+  "slot": {
+    "source": "cue.speaker.name",
+    "fallback": "field:name",
+    "prefix": "记者："
+  },
+  "text": "备用文本"
+}
+```
+
+- 解析顺序：`source` → `fallback` → 元素自带 `text` → 空（空层不建，发布时跳过）。
+- `source` 支持 `cue.text` / `cue.speaker` / `cue.speaker.name` / `cue.speaker.title` /
+  `cue.kind` / `field:<名字>` / `fixed:<文本>`。
+- `prefix` 只在取到值时拼接；放在槽位里，样式模板不携带具体内容。
+- `field:` 在卡片里指字段；字幕发布没有字段上下文，会落到 `fallback`。
+- `slot` 参与结构指纹，改绑定会触发重建，不会继续用旧剪辑。
 
 ## 4. animation 与 effects
 

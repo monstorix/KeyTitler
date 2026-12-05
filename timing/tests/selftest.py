@@ -4216,6 +4216,111 @@ def test_card_pages():
     check("转场失败有提示", any("转场" in note for note in report.notes), report.notes)
 
 
+def test_slots_and_drivers():
+    print("槽位与驱动")
+    check("驱动缺省按卡片推断",
+          template.infer_driver({"card": {"mode": "static"}}) == ["single"])
+    check("驱动缺省按人名条推断",
+          template.infer_driver({"usage": "nameplate"}) == ["merged"])
+    check("驱动缺省按连续字幕",
+          template.infer_driver({"usage": "subtitle"}) == ["sequence"])
+    check("显式驱动保留顺序",
+          template.infer_driver({"driver": ["merged", "sequence"]}) == ["merged", "sequence"])
+    normalized = template.normalize({
+        "usage": "card", "card": {"mode": "scroll"},
+        "elements": [{"id": "a", "kind": "text"}],
+    })
+    check("归一化写入驱动与呈现",
+          normalized.get("driver") == ["single"] and normalized.get("presentation") == "scroll",
+          (normalized.get("driver"), normalized.get("presentation")))
+    check("槽位字符串简写",
+          template.slot_of({"slot": "cue.speaker.name"}) == {"source": "cue.speaker.name"})
+    slot = template.slot_of({"slot": {"source": "field:name",
+                                    "fallback": "cue.text", "prefix": "记者："}})
+    check("槽位字典", slot.get("source") == "field:name"
+          and slot.get("fallback") == "cue.text" and slot.get("prefix") == "记者：", slot)
+    check("呈现方式显式优先",
+          template.presentation_of({"presentation": "pages",
+                                  "card": {"mode": "static"}}) == "pages")
+
+    original = docmod.load_card_template
+    card_template = {
+        "id": "slotcard", "version": 2, "usage": "card",
+        "card": {"mode": "static"},
+        "elements": [
+            {"id": "bg", "kind": "shape", "role": "plate", "to": "frame",
+             "dx": 0, "dy": -0.3, "w": 800, "h": 120},
+            {"id": "title", "kind": "text", "to": "frame", "dy": 0.1, "size": 30,
+             "slot": {"source": "field:title", "fallback": "cue.text",
+                      "prefix": "标题："}},
+        ],
+        "clips": [{"id": "card", "role": "card", "elements": ["bg", "title"],
+                   "copies": "none"}],
+    }
+    docmod.load_card_template = lambda _template_id: card_template
+    try:
+        document = make_doc("block", 1)
+        document.cues[0].text = "第一句"
+        document.ensure_cue_uids()
+        card = docmod.Card(id=1, kind="static", start=0, end=40,
+                           template="slotcard", cue_uid=document.cues[0].uid,
+                           fields={"title": "栏目标题"})
+        document.cards = [card]
+        kino = FakeKino(tracks=("V1", "V2"))
+        publish.publish(kino, document)
+        adds = kino.named("title.add")
+        check("卡片槽位取字段并加前缀",
+              bool(adds) and adds[-1].get("text") == "标题：栏目标题", adds)
+
+        card.fields = {}
+        card.sig = ""
+        kino = FakeKino(tracks=("V1", "V2"))
+        publish.publish(kino, document)
+        adds = kino.named("title.add")
+        check("卡片槽位回退到绑定句",
+              bool(adds) and adds[-1].get("text") == "标题：第一句", adds)
+
+        card_template["driver"] = ["sequence"]
+        card.sig = ""
+        kino = FakeKino(tracks=("V1", "V2"))
+        report = publish.publish(kino, document)
+        check("不支持单条的模板不硬发",
+              report.cards == 0 and any("不支持单条图文" in note for note in report.notes),
+              (report.cards, report.notes))
+    finally:
+        docmod.load_card_template = original
+
+    original_style = docmod.load_style
+    style = make_style(size=40)
+    style["elements"].append({"id": "label", "kind": "text", "role": "label",
+                              "to": "frame", "dy": 0.2, "size": 24,
+                              "slot": {"source": "fixed:直播中"}})
+    style["clips"].append({"id": "label1", "name": "角标", "role": "label",
+                           "elements": ["label"], "copies": "per_cue", "track": "auto"})
+    docmod.load_style = lambda _style_id: style
+    try:
+        document = make_doc("block", 1)
+        kino = FakeKino(tracks=("V1", "V2"))
+        publish.publish(kino, document)
+        texts = [item.get("text") for item in kino.named("title.add")]
+        texts += [item.get("text") for item in kino.named("title.layer_add")]
+        check("额外文本层用槽位取字", "直播中" in texts, texts)
+
+        block_style = make_style(size=40)
+        block_style["elements"].append(
+            {"id": "tag", "kind": "text", "role": "tag", "to": "sub",
+             "dy": 0.1, "size": 18, "slot": {"source": "fixed:录播"}})
+        block_style["clips"][0]["elements"].append("tag")
+        docmod.load_style = lambda _style_id: block_style
+        document = make_doc("block", 1)
+        kino = FakeKino(tracks=("V1", "V2"))
+        publish.publish(kino, document)
+        texts = [item.get("text") for item in kino.named("title.layer_add")]
+        check("字幕额外层用槽位取字", "录播" in texts, texts)
+    finally:
+        docmod.load_style = original_style
+
+
 def test_card_ui():
     print("图文卡界面")
     try:
@@ -4423,6 +4528,7 @@ def main():
     test_dialog()
     test_publish_options()
     test_cards()
+    test_slots_and_drivers()
     test_publish_scope()
     test_coexist()
     test_card_pages()

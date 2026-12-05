@@ -91,6 +91,12 @@ def normalize(data: dict) -> dict:
         merged = dict(defaults, **{key: value for key, value in item.items()})
         merged.setdefault("id", "el%d" % (index + 1))
         merged.setdefault("name", merged["id"])
+        if "slot" in merged:
+            slot = slot_of(merged)
+            if slot:
+                merged["slot"] = slot
+            else:
+                merged.pop("slot", None)
         elements.append(merged)
     if not elements:
         elements = [dict(TEXT_DEFAULTS, id="sub", role="subtitle", name="字幕文字")]
@@ -111,10 +117,20 @@ def normalize(data: dict) -> dict:
     template["clips"] = clips
     template.setdefault("animation", "")
     template.setdefault("effects", [])
+    template["driver"] = infer_driver(template)
+    if "presentation" in template or template.get("card"):
+        template["presentation"] = presentation_of(template)
     return template
 
 
 USAGES = ("subtitle", "card", "nameplate")
+
+# 模板怎么变成时间线剪辑：连续多句 / 单个区间 / 同人合并。
+# 这是能力声明，不是目录分类；一个模板可以同时支持多种驱动。
+DRIVERS = ("sequence", "single", "merged")
+
+# `single` 驱动的呈现方式；其它驱动忽略。
+PRESENTATIONS = ("static", "scroll", "pages")
 
 
 def infer_usage(template: dict) -> str:
@@ -134,6 +150,78 @@ def infer_usage(template: dict) -> str:
         if name == "nameplate" or role == "nameplate":
             return "nameplate"
     return "subtitle"
+
+
+def infer_driver(template: dict) -> list:
+    """模板支持的驱动方式；缺省按旧的 usage/card 元数据推断。
+
+    `driver` 是列表，顺序不重要；未知值被忽略。旧模板没有这个键时：
+    card 模板 → single，人名条 → merged，其余 → sequence。
+    """
+    raw = (template or {}).get("driver")
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        items = []
+    result = []
+    for item in items:
+        value = str(item or "").strip().lower()
+        if value in DRIVERS and value not in result:
+            result.append(value)
+    if result:
+        return result
+    usage = str((template or {}).get("usage") or "").strip().lower()
+    if usage == "nameplate":
+        return ["merged"]
+    if usage == "card" or (template or {}).get("card"):
+        return ["single"]
+    for clip in (template or {}).get("clips") or []:
+        name = str(clip.get("name") or "").strip().lower()
+        role = str(clip.get("role") or "").strip().lower()
+        if name == "nameplate" or role == "nameplate":
+            return ["merged"]
+    return ["sequence"]
+
+
+def supports_driver(template: dict, driver: str) -> bool:
+    return str(driver or "") in infer_driver(template)
+
+
+def presentation_of(template: dict) -> str:
+    """`single` 驱动的呈现方式：显式 presentation 优先，其次卡片元数据。"""
+    raw = str((template or {}).get("presentation") or "").strip().lower()
+    if raw in PRESENTATIONS:
+        return raw
+    mode = str(((template or {}).get("card") or {}).get("mode") or "").strip().lower()
+    return mode if mode in PRESENTATIONS else "static"
+
+
+def slot_of(element: dict) -> dict:
+    """元素的槽位定义：`{source, fallback, prefix}`。
+
+    允许字符串简写 `"slot": "cue.text"`；旧模板只有 `bind` 时由调用方回退。
+    """
+    raw = (element or {}).get("slot")
+    if isinstance(raw, str):
+        raw = {"source": raw}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    source = str(raw.get("source") or "").strip()
+    if source:
+        out["source"] = source
+    fallback = str(raw.get("fallback") or "").strip()
+    if fallback:
+        out["fallback"] = fallback
+    if raw.get("prefix") is not None and str(raw.get("prefix")):
+        out["prefix"] = str(raw.get("prefix"))
+    return out
+
+
+def slot_source(element: dict, fallback: str = "") -> str:
+    return slot_of(element).get("source") or str(fallback or "")
 
 
 def template_asset(template: dict) -> str:

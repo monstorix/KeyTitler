@@ -2,6 +2,8 @@
   "id": "broadcast",
   "version": 2,
   "usage": "subtitle",
+  "driver": ["sequence"],
+
   "name": "播控",
   "description": "白字黑边 + 轻微投影，贴底居中。新闻、访谈、口播。",
   "layout": { "x": 0.5, "y": 0.08 },

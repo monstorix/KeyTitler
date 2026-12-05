@@ -406,3 +406,19 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
   仅保留快捷键与必要状态提示。
 - 未做（下一轮）：接管“先删宿主再写文档”的事务化、FakeKino 的覆盖写/关键帧保真、
   `anchor` 对已发布卡片的整体平移（当前靠签名重建）。
+
+## 标题设计器 P1：模板驱动与元素槽位（2026-12-06）
+
+- 模板新增 `driver`（`sequence` / `single` / `merged`，可多选）与 `presentation`
+  （`static` / `scroll` / `pages`，仅 `single` 使用）；`normalize` 负责推断/写回，旧模板
+  没有这两个键时按 `usage`/`card` 元数据推断，行为不变。
+- 元素新增 `slot: {source, fallback, prefix}`，作为 `bind` 的显式版本；发布器按
+  `source → fallback → 元素 text → 空` 解析，支持 `cue.*`、`field:*`、`fixed:*`。
+- `publish._Session.element_text()` 统一主文本层与额外文本层取字；字幕块/逐条/人名条/
+  辅助逐条/底板额外层的 `bind` 调用全部改走它，旧 `bind` 模板保持原行为。
+- `_card_text()` 优先走 `slot`，卡片静态/滚动/翻页共用；`publish_cards` 按
+  `presentation_of()` 分派，并检查模板 `driver` 是否支持 `single`。
+- 9 份内置模板显式写 `driver`；测试新增 13 项（驱动推断、槽位解析、卡片字段/绑定回退、
+  不支持驱动的卡不硬发、字幕额外层槽位），自检 762 项全过。
+- 尚未做（P2）：把块/逐条/人名条/卡片的构建过程抽成统一 `render()`；设计器改为
+  画布主区+图层列表+上下文检查器+底部时间条；文本区域框宽与折行。

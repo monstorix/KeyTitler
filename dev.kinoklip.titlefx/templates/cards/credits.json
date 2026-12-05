@@ -2,6 +2,8 @@
   "id": "cards/credits",
   "version": 2,
   "usage": "card",
+  "driver": ["single"],
+
   "name": "片尾滚动字幕",
   "template": true,
   "card": {"mode": "scroll", "wrap": 24},

@@ -522,13 +522,42 @@ class _Session:
 
     # ---- 上屏文本 ----
     def shown(self, cue, clip: dict | None = None, element: dict | None = None) -> str:
-        """真正发到 Kinoklip 的文本：元素级 `bind` > 剪辑级 `bind` > cue.text。
+        """真正发到 Kinoklip 的文本：元素槽位 > 元素级 `bind` > 剪辑级 `bind` > cue.text。
 
         支持 `cue.text` / `cue.speaker` / `cue.speaker.name` / `cue.speaker.title` /
         `fixed:…`，这样人名条该一行还是两行由数据决定，不由代码写死。
         """
+        if element is not None and tplmod.slot_of(element):
+            return self.element_text(element, cue=cue, clip=clip)
         bind = (element or {}).get("bind") or (clip or {}).get("bind") or "cue.text"
         return self.text_for_bind(bind, cue.speaker, cue)
+
+    def element_text(self, element: dict | None, cue=None, clip: dict | None = None,
+                     speaker: str = "", inherit_bind: bool = True) -> str:
+        """按元素的槽位/绑定取字，供主文本层与额外文本层共用。
+
+        槽位解析顺序：source → fallback → 元素自带 text → 空。
+        没有槽位的旧模板继续走 `bind`，行为不变。
+        """
+        element = element or {}
+        if cue is not None and not speaker:
+            speaker = str(getattr(cue, "speaker", "") or "")
+        slot = tplmod.slot_of(element)
+        if slot:
+            raw = _source_value(slot.get("source"), cue=cue,
+                                strip=self.doc.clean_punctuation, speaker=speaker)
+            if raw in (None, ""):
+                raw = _source_value(slot.get("fallback"), cue=cue,
+                                    strip=self.doc.clean_punctuation, speaker=speaker)
+            if raw in (None, ""):
+                raw = element.get("text")
+            return _value_text(raw, slot.get("prefix") or "")
+        bind = element.get("bind")
+        if not bind and inherit_bind:
+            bind = (clip or {}).get("bind")
+        if not bind:
+            return str(element.get("text") or "")
+        return self.text_for_bind(bind, speaker, cue)
 
     def text_for_bind(self, bind: str, speaker: str = "", cue=None) -> str:
         """按绑定取文本；speaker 用于人名条（没有 cue 的场合）。"""
@@ -566,7 +595,7 @@ class _Session:
     def structure_hash(self, style: dict, clip: dict | None = None) -> str:
         """图层的“身份”指纹：变了解释不了就整块重建，别拿增量硬套。
 
-        含元素 id/kind/role/to/bind/text/enabled 与剪辑的轨/底板来源/复制规则；
+        含元素 id/kind/role/to/bind/slot/text/enabled 与剪辑的轨/底板来源/复制规则；
         字号、颜色这些可由 `title.set` 刷新的属性不算结构。
         """
         template = tplmod.normalize(style or {})
@@ -576,7 +605,7 @@ class _Session:
         for element_id in spec.get("elements") or []:
             element = elements.get(element_id) or {}
             identity.append({key: element.get(key) for key in
-                             ("id", "kind", "role", "to", "bind", "text", "enabled")})
+                             ("id", "kind", "role", "to", "bind", "slot", "text", "enabled")})
         payload = {"elements": identity,
                    "bind": spec.get("bind"),
                    "copies": spec.get("copies"),
@@ -1572,9 +1601,8 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
                                      shape=element.get("shape", "rect"),
                                      set=tplmod.shape_params(element))
             else:
-                bind = element.get("bind") or ""
-                text_value = (session.text_for_bind(bind, cue.speaker, cue)
-                              if bind else element.get("text", ""))
+                text_value = session.element_text(element, cue=cue, clip=local_clip,
+                                                 inherit_bind=False)
                 if not text_value:
                     continue
                 layer = session.call("title.layer_add", clip=clip_id, kind="text",
@@ -1738,10 +1766,10 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
                                      shape=element.get("shape", "rect"),
                                      set=tplmod.shape_params(element))
             else:
-                bind = element.get("bind") or ""
                 first_cue = group[0] if group else None
-                text_value = (session.text_for_bind(bind, first_cue.speaker, first_cue)
-                              if bind and first_cue else element.get("text", ""))
+                text_value = (session.element_text(element, cue=first_cue, clip=clip_spec,
+                                                   inherit_bind=False)
+                              if first_cue else element.get("text", ""))
                 if not text_value:
                     continue
                 layer = session.call("title.layer_add", clip=clip_id, kind="text",
@@ -1896,7 +1924,8 @@ def publish_nameplates(session: _Session) -> None:
     for group in groups:
         origin = max(0, int(document.anchor) + group["start"] - lead)
         duration = max(1, group["end"] - group["start"] + lead + lag)
-        text = session.text_for_bind(bind, group["speaker"])
+        text = session.element_text(text_element, cue=None, clip=clip,
+                                    speaker=group["speaker"])
         result = session.call("title.add", preset=document.preset, track=track,
                               at=int(origin), duration=int(duration), text=text,
                               set=tplmod.text_params(text_element))
@@ -1913,7 +1942,8 @@ def publish_nameplates(session: _Session) -> None:
         for element in extras:
             if element.get("kind") != "text":
                 continue
-            text = session.text_for_bind(element.get("bind") or bind, group["speaker"])
+            text = session.element_text(element, cue=None, clip=clip,
+                                        speaker=group["speaker"], inherit_bind=False)
             if not text:
                 continue
             layer = session.call("title.layer_add", clip=clip_id, kind="text",
@@ -2126,7 +2156,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
         bind = text_element.get("bind") or clip.get("bind") or "cue.text"
         rows = []
         for cue in timed:
-            text = session.text_for_bind(bind, cue.speaker, cue)
+            text = session.element_text(text_element, cue=cue, clip=clip)
             if text.strip():
                 rows.append((cue, text))
         if not rows:
@@ -2228,8 +2258,8 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
             for element in extras:
                 if element.get("kind") != "text":
                     continue
-                extra_text = session.text_for_bind(element.get("bind") or bind,
-                                                  cue.speaker, cue)
+                extra_text = session.element_text(element, cue=cue, clip=clip,
+                                                  inherit_bind=False)
                 if not extra_text:
                     continue
                 layer = session.call("title.layer_add", clip=clip_id, kind="text",
@@ -2308,10 +2338,72 @@ def _cue_value(cue, key: str) -> str:
     return ""
 
 
+def _source_value(source: str, cue=None, strip: bool = False, speaker: str = "") -> str | None:
+    """槽位数据源：cue.* / fixed:*；field:* 由卡片文本自己查字段。
+
+    返回 None 表示“没有取到”，让调用方继续走 fallback / 元素自带文本；
+    返回空串表示“明确为空”，同样会被当作无值处理。
+    """
+    source = str(source or "").strip()
+    if not source:
+        return None
+    if source.startswith("fixed:"):
+        return source[6:]
+    if source.startswith("field:"):
+        return None
+    if not source.startswith("cue."):
+        return None
+    key = source[4:]
+    if cue is None:
+        if key == "speaker":
+            return speaker or None
+        if key in ("speaker.name", "speaker.title"):
+            parts = str(speaker or "").split()
+            if not parts:
+                return None
+            return parts[-1] if key == "speaker.name" else " ".join(parts[:-1])
+        return None
+    value = _cue_value(cue, key)
+    if not value:
+        return None
+    if strip and key == "text":
+        value = segmentation.strip_punctuation(value)
+    return value
+
+
+def _value_text(value, prefix: str = "") -> str:
+    """把槽位值转成上屏文本：列表按行，前缀只在有值时拼。"""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        text = "\n".join(str(item) for item in value)
+    else:
+        text = str(value)
+    if text and prefix:
+        text = str(prefix) + text
+    return text
+
+
+def _slot_value(spec: str, data: dict | None, cue=None):
+    """槽位取值的单点入口：field:* 查字段，其余走 _source_value。"""
+    spec = str(spec or "").strip()
+    if spec.startswith("field:"):
+        return (data or {}).get(spec[6:])
+    return _source_value(spec, cue=cue)
+
+
 def _card_text(card, element: dict, fields: dict | None = None, cue=None) -> str:
-    """元素 id 就是字段名；也支持 `field:` / `fixed:` / `cue.*` / 元素自带的文本。"""
-    value = None
+    """元素槽位优先；旧规则：元素 id 就是字段名，也支持 bind/文本。"""
     data = card.fields if fields is None else fields
+    slot = tplmod.slot_of(element)
+    if slot:
+        value = _slot_value(slot.get("source"), data, cue)
+        if value in (None, ""):
+            value = _slot_value(slot.get("fallback"), data, cue)
+        if value in (None, ""):
+            value = element.get("text")
+        return _value_text(value, slot.get("prefix") or "")
+    value = None
     element_id = element.get("id")
     if element_id in (data or {}):
         value = data[element_id]
@@ -2596,8 +2688,18 @@ def publish_cards(session: _Session) -> None:
                 session.report.notes.append(
                     "图文卡 %d：找不到模板 %s" % (card.id, card.template or "（空）"))
                 continue
-            mode = str((template.get("card") or {}).get("mode") or card.kind or "static")
-            if mode not in ("static", "scroll", "pages"):
+            if not tplmod.supports_driver(template, "single"):
+                session.report.notes.append(
+                    "图文卡 %d：模板 %s 不支持单条图文（driver=%s）"
+                    % (card.id, card.template or "（空）",
+                       "/".join(tplmod.infer_driver(template))))
+                continue
+            mode = tplmod.presentation_of(template)
+            if "presentation" not in template \
+                    and not (template.get("card") or {}).get("mode") \
+                    and str(card.kind) in tplmod.PRESENTATIONS:
+                mode = str(card.kind)
+            if mode not in tplmod.PRESENTATIONS:
                 session.report.notes.append(
                     "图文卡 %d：未知模式 %s" % (card.id, mode))
                 continue
@@ -2691,11 +2793,21 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
                   if cue.duration() > 0 and cue.text.strip()} or {document.style})
     if wants_subtitle:
         for style_id in style_ids:
-            session.validate_track_refs(session.style(style_id))
+            style = session.style(style_id)
+            session.validate_track_refs(style)
+            if not tplmod.supports_driver(style, "sequence"):
+                session.report.notes.append(
+                    "样式 %s 不支持连续字幕（driver=%s），仍按旧路径发布"
+                    % (style_id, "/".join(tplmod.infer_driver(style))))
     has_speaker = any(cue.kind in ("sync", "live") and cue.speaker.strip()
                       and cue.duration() > 0 for cue in document.cues)
     if wants_nameplate and document.nameplate and has_speaker:
-        session.validate_track_refs(docmod.nameplate_spec_for(document))
+        spec = docmod.nameplate_spec_for(document)
+        session.validate_track_refs(spec)
+        if not tplmod.supports_driver(spec, "merged"):
+            session.report.notes.append(
+                "人名条模板不支持合并驱动（driver=%s），仍按旧路径发布"
+                % "/".join(tplmod.infer_driver(spec)))
     # copies 是唯一真源，必须先于 force 判断：否则“块 → 逐条”切换时会沿用
     # 旧 mode 算出 force=False，旧块剪辑不删，新逐条剪辑叠上去变重影。
     first_style = (session.style(document.cues[0].style or document.style)
