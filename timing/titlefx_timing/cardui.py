@@ -61,7 +61,7 @@ def _scroll_hint(template: dict, text: str, fps: float) -> str:
         wrapped = _wrap_card_text(part, width) if width > 0 else part
         lines += max(1, len(wrapped.splitlines()))
     if not lines:
-        return "滚动速度：先填一段文字，这里会给出建议时长"
+        return "滚动时长按行数估算"
     seconds = 3.0 + 2.0 * lines
     frames = int(round(max(1.0, fps) * seconds))
     return "滚动速度：约 %d 行，建议至少 %d 帧（%.1f 秒）" % (lines, frames, seconds)

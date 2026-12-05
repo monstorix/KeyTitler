@@ -1076,7 +1076,7 @@ class StyleDialog(QDialog):
         np_page = QWidget(self)
         np_layout = QVBoxLayout(np_page)
         np_layout.setContentsMargins(0, 0, 0, 0)
-        self.np_enabled = QCheckBox("启用这个人名条剪辑（单独一条轨道）")
+        self.np_enabled = QCheckBox("启用（独立轨）")
         self.np_enabled.setChecked(bool(document.nameplate))
         np_layout.addWidget(self.np_enabled)
         self.np_page = ClipPage(self.spec, "nameplate", self.fields,

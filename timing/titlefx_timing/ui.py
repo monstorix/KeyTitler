@@ -775,7 +775,7 @@ class MainWindow(QMainWindow):
         
         self.anchor_spin = spin(-1000000, 1000000,
                                 "整段字幕在时间线上的额外偏移（帧）。对着粗剪打轴时保持 0；"
-                                "要整体挪动就改这里再重发", self._anchor_changed)
+                                "整体平移已发布字幕", self._anchor_changed)
         offset = QHBoxLayout()
         offset.setSpacing(4)
         offset.addWidget(self.anchor_spin, 1)
@@ -2751,7 +2751,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(False)
         for entry in entries:
             action = menu.addAction(entry["name"])
-            action.setToolTip("用这个模板在当前播放头新建卡片")
+            action.setToolTip("以当前模板在当前帧新建卡片")
             action.triggered.connect(
                 lambda _checked=False, value=entry["id"]: self._new_card(value))
         menu.addSeparator()
@@ -2793,7 +2793,7 @@ class MainWindow(QMainWindow):
         self.act_takeover.setText("从时间线接管…" + ("（%d）" % count if count else ""))
         if count:
             self.act_takeover.setToolTip(
-                "时间线上有 %d 条未记录的宿主标题；点这里勾选接管为字幕/图文卡" % count)
+                "有 %d 条标题未接管" % count)
         else:
             self.act_takeover.setToolTip(
                 "获取时间线声音后，扫描 V2+ 上未记录的标题，勾选后接管为字幕句/图文卡")
