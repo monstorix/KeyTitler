@@ -222,21 +222,31 @@ def resolve(template: dict) -> list:
     """把 `to/dx/dy` 解析成绝对 `(x, y)`；返回按数组顺序（底 → 顶）的元素列表。"""
     layout = template.get("layout") or {}
     group = {"x": float(layout.get("x", 0.5)), "y": float(layout.get("y", 0.1))}
+    elements = list(template.get("elements") or [])
+    by_id = {element.get("id"): element for element in elements}
     resolved: dict = {}
-    out = []
-    for element in template.get("elements") or []:
+
+    def place(element, stack=()):
+        element_id = element.get("id")
+        if element_id in resolved:
+            return resolved[element_id]
         anchor = element.get("to") or "group"
         if anchor == "frame":
             parent = {"x": 0.5, "y": 0.5}
         elif anchor == "group":
             parent = group
+        elif anchor in by_id and anchor not in stack:
+            # 允许前向引用：先解析被引用的元素，再算自己。
+            parent = place(by_id[anchor], stack + (element_id,))
         else:
             parent = resolved.get(anchor, group)
         x = float(parent["x"]) + float(element.get("dx") or 0)
         y = float(parent["y"]) + float(element.get("dy") or 0)
         item = dict(element, x=x, y=y)
-        resolved[element["id"]] = item
-        out.append(item)
+        resolved[element_id] = item
+        return item
+
+    out = [place(element) for element in elements]
     return out
 
 
@@ -326,10 +336,8 @@ def clip_parts(template: dict, clip: dict, only_enabled: bool = True) -> tuple:
 
 
 def subtitle_parts(template: dict) -> tuple:
-    """字幕要用的 (文本元素, 其他元素)：文本元素必须是第一个（副本从它复制）。"""
-    elements = [item for item in resolve(template) if item.get("enabled", True)]
-    text = find(elements, role="subtitle") or find(elements, kind="text")
-    if text is None:
+    """字幕要用的 (文本元素, 其他元素)：只取字幕剪辑自己的元素。"""
+    clip = clip_by_role(template, "subtitle")
+    if clip is None:
         return None, []
-    extras = [item for item in elements if item is not text]
-    return text, extras
+    return clip_parts(template, clip)

@@ -1708,6 +1708,78 @@ def test_plate_media():
         docmod.load_style = original
 
 
+
+def test_plate_ownership():
+    print("底板属主与腾轨")
+    original = docmod.load_style
+    style = make_style(plate={"fill": "#10131a", "w": 0.8, "h": 0.2})
+    style["clips"][0]["media"] = "/tmp/sub-plate.mov"
+    docmod.load_style = lambda style_id: style
+    try:
+        document = make_doc("block", 2)
+        document.nameplate = True
+        document.cues[0].kind, document.cues[0].speaker = "sync", "李四"
+        document.nameplate_override = {"clips": {"nameplate": {"media": "/tmp/np-plate.mov"}}}
+        kino = FakeKino(tracks=("V1", "V2"))
+        kino.media_frames = 200
+        first = publish.publish(kino, document, "block")
+        owners = dict(document.plate_owners)
+        np_plates = [int(key) for key, owner in owners.items() if owner == "nameplate"]
+        sub_plates = [int(key) for key, owner in owners.items() if owner == "subtitle"]
+        check("底板按属主分账", bool(np_plates) and bool(sub_plates),
+              (np_plates, sub_plates, document.plate_owners))
+        check("底板发布成功", not first.errors, first.errors)
+        kino.deleted.clear()
+        publish.publish(kino, document, "block")
+        alive = {clip["id"] for track in kino.tracks for clip in kino.clip_list(track)}
+        check("重发不删人名条底板",
+              all(clip_id in alive for clip_id in np_plates)
+              and not (set(np_plates) & {int(value) for value in kino.deleted}),
+              (np_plates, kino.deleted, alive))
+
+        # 轨道上已有 V3/V4：腾轨必须用宿主新建的 V5，不能算术猜成 V3
+        kino = FakeKino(tracks=("V1", "V2", "V3", "V4"),
+                        clips={"V3": [{"id": 900, "start": 0, "duration": 50}]})
+        kino.media_frames = 200
+        fresh = make_doc("block", 2)
+        fresh.tracks = ["V2"]
+        report = publish.publish(kino, fresh, "block")
+        check("腾轨用宿主新建的轨", fresh.tracks == ["V5"], fresh.tracks)
+        check("不把字幕挪到已有轨",
+              not [item for item in kino.named("clip.move")
+                   if item.get("track") == "V3"], kino.named("clip.move"))
+        check("原有剪辑还在", [clip["id"] for clip in kino.clip_list("V3")] == [900],
+              kino.clip_list("V3"))
+        check("腾轨成功并有提示", fresh.plate_track == "V2"
+              and any("腾给底板" in note for note in report.notes), report.notes)
+
+        # 底板轨有别人的剪辑：先报错，不覆盖
+        busy = make_doc("block", 2)
+        busy.tracks = ["V3"]
+        busy.plate_track = "V2"
+        kino = FakeKino(tracks=("V1", "V2", "V3"),
+                        clips={"V2": [{"id": 901, "start": 0, "duration": 80}]})
+        kino.media_frames = 200
+        try:
+            publish.publish(kino, busy, "block")
+            raised = False
+        except publish.KinoError as error:
+            raised = error.code == "track_busy"
+        check("底板轨占用时拒绝", raised and [clip["id"] for clip in kino.clip_list("V2")] == [901],
+              (raised, kino.clip_list("V2")))
+    finally:
+        docmod.load_style = original
+
+
+def test_trailing_visible_span():
+    print("接管末尾句子")
+    kino = FakeKino()
+    kino.layers[7] = [{"layer": 0, "kind": "text", "text": "末句", "visible": True}]
+    kino.keyframes[(7, 0)] = [(25, 100)]
+    specs = publish.title_cue_specs(kino, {"id": 7, "start": 0, "duration": 50})
+    check("没有淡出键的末句也要收段", specs == [{"start": 25, "end": 50,
+                                                 "text": "末句", "layer": 0}], specs)
+
 def test_line_start_rules():
     print("行首禁则")
     texts = ["今天我们要学习的是关于河道治理的办法与措施",
@@ -3868,6 +3940,19 @@ def test_protocol():
 
 def test_cards():
     print("定时图文卡")
+    first = docmod.Card.from_json({"cue": 0, "cue_uid": 5})
+    check("卡片绑定第 0 句不会丢", first.cue == 0 and first.cue_uid == 5,
+          (first.cue, first.cue_uid))
+    legacy = docmod.Card.from_json({"cue": 2})
+    check("旧卡片绑定下标仍可读", legacy.cue == 2 and legacy.cue_uid == 0,
+          (legacy.cue, legacy.cue_uid))
+    binder = docmod.Document(fps=25)
+    binder.cues = [docmod.Cue(text="甲"), docmod.Cue(text="乙")]
+    binder.cards = [docmod.Card(id=1, cue=1)]
+    binder.ensure_cue_uids()
+    check("旧下标绑定迁移成 uid",
+          binder.cards[0].cue_uid == binder.cues[1].uid
+          and binder.cues[1].uid != 0, binder.cards[0].cue_uid)
     kino = FakeKino(tracks=("V1", "V2"))
     document = make_doc("block", 1)
     document.anchor = 10
@@ -4172,7 +4257,8 @@ def test_card_ui():
     check("拖动后预览坐标更新",
           abs(float(moved["name"]["x"]) - expected_x) < 1e-6, moved["name"])
     check("卡片可绑定台词", dialog.cue_box.count() == 2
-          and dialog.cue_box.itemData(1) == 0, dialog.cue_box.count())
+          and dialog.cue_box.itemData(1) == dialog.document.cues[0].uid,
+          dialog.cue_box.count())
     dialog.cue_box.setCurrentIndex(1)
     dialog.field_widgets["name"].clear()
     dialog.field_widgets["title"].clear()
@@ -4181,7 +4267,8 @@ def test_card_ui():
                              for element in (dialog.canvas.draft or {}).get("elements") or [])
     check("预览解析 cue 绑定", "李四" in bound_preview and "央视" in bound_preview,
           bound_preview)
-    check("取值带 cue 下标", dialog.values()["cue"] == 0, dialog.values())
+    check("取值带 cue 下标", dialog.values()["cue"] == 0
+          and dialog.values()["cue_uid"] == dialog.document.cues[0].uid, dialog.values())
     dialog.close()
 
     card = docmod.Card(id=7, kind="pages", start=0, end=100, template="announcement",
@@ -4227,6 +4314,12 @@ def test_card_ui():
           and window.kind_box.isEnabled(),
           (window.current_card, window.current))
     check("统一列表有新建图文卡入口", window.card_add.text() == "+ 图文卡")
+    window._snapshot()
+    window.document.cards[0].fields["name"] = "王五"
+    window.undo()
+    check("撤销覆盖图文卡改动",
+          window.document.cards[0].fields.get("name") == "李四",
+          window.document.cards[0].fields)
     window.dirty = False
     window.close()
     check("新闻条模板带记者前缀",
@@ -4303,6 +4396,8 @@ def main():
     test_line_start_rules()
     test_plate_media()
     test_clip_media_bind()
+    test_plate_ownership()
+    test_trailing_visible_span()
     test_canvas()
     test_clip_effects()
     test_generator_plate()

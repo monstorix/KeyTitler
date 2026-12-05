@@ -79,10 +79,11 @@ abs(frame)   = (0.5, 0.5)      // 画面中心
 `id` `name` `role` `elements` `bind` `copies` `track` `plate_track`
 `media` `composition` `generator` `effects`
 
-- `copies` 只实现了两种，且是**唯一真源**：
+- `copies` 是**唯一真源**，按剪辑用途分派：
   - `per_block`：每块（默认最多 20 句）一条剪辑，块内每句是一个文本副本层；
-  - `per_cue`：每句一条剪辑。
-  - 其它值（`merged` / `none`）不会被分派，按模式等同 `per_block`。
+  - `per_cue`：每句一条剪辑（字幕与非字幕都支持）；
+  - `none`：整段只发一条固定文本（绑 `fixed:`）；
+  - `merged`：人名条规则使用的合并标记，只在该用途下生效。
 - `track` / `plate_track`：`auto`（默认）、`above`、`V3` 这样的显式轨名。
   显式轨不存在时**发布前**拒绝，不会删完旧剪辑才发现。
 - 底板来源优先级：`generator` > `composition` > `media`；三者都空则不发布底板，
@@ -136,7 +137,8 @@ abs(frame)   = (0.5, 0.5)      // 画面中心
 ## 7. 其余约定
 
 - **v1（`title`/`plate` 两槽）不迁移、不兼容**：`normalize()` 只读 `elements`/`clips`，
-  旧文件会得到一份空模板。这是有意的取舍，`goal-and-scope.md` 也写明“无旧样式包袱”。
+  旧文件会降级为一份默认单字幕模板（`normalize()` 会补默认元素与剪辑）。
+  这是有意的取舍，`goal-and-scope.md` 也写明“无旧样式包袱”。
 - 人名条不是一份 `clips[].when` 配置，而是独立的
   `timing/data/nameplate.json`（字段 `lead_frames` / `lag_frames` / `merge_gap_frames`），
   发布器按 `sync` / `live` 且有说话人的 cue 自动分组。

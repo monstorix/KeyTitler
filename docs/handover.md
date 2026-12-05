@@ -2,7 +2,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **734** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **749** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -23,12 +23,16 @@
 dev.kinoklip.titlefx/        插件：effects/*.glsl、styles/、templates/、plugin.json
 timing/
   titlefx_timing/
-    ui.py            主窗口（菜单/工具栏/cue 表/波形/预览/稿件拉取入口）
+    ui.py            主窗口（工作模式/工具栏/统一对象表/波形/预览/接管入口）
     doc.py           Document/Cue 数据模型、JSON、样式/字段/语言加载
     publish.py       发布器：块/逐条、自愈、关键帧、底板、特效、语言应用
     template.py      模板 v2：elements/clips、resolve、override、clip_elements
     styledlg.py      模板编辑器（属性 + 画布 + 程序化底板/特效表单）
     canvas.py        画布（选中/拖动/缩放/对齐/工具/撤销）
+    objecttable.py   统一对象表模型（字幕句 + 图文卡 + 外部标题）
+    cardui.py        图文卡编辑对话框与卡片控制器
+    timeline_sync.py 时间线同步对话框（声音/波形/接管）
+    takeoverdlg.py   从时间线接管标题的勾选对话框
     templatelib.py   统一模板库（字幕+图文卡，缩略图/套用/新建卡/派生/导入导出）
     api.py           稿件系统客户端 + 段落→cue 映射 + 版本对等
     manuscriptdlg.py 「从稿件系统拉取」对话框
@@ -42,7 +46,7 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   734 项无界面自检（FakeKino）
+  tests/selftest.py                   749 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -172,7 +176,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 734 项，全绿才提交
+python3 -B tests/selftest.py           # 749 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
 ```
 
@@ -308,7 +312,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 734 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 749 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层列表钉底"两条；

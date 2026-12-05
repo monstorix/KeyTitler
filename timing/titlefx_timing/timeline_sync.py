@@ -40,11 +40,11 @@ class TimelineSyncDialog(QDialog):
         outer.addWidget(self.summary)
 
         self.audio_check = QCheckBox("声音与波形")
-        self.audio_check.setToolTip("读取时间轴音频并重建波形；不改宿主工程")
+        self.audio_check.setToolTip("读取时间轴音频")
         outer.addWidget(self.audio_check)
 
         self.title_check = QCheckBox("接管标题")
-        self.title_check.setToolTip("扫描 V2+ 上未记录的标题，勾选后接管为字幕/图文卡")
+        self.title_check.setToolTip("接管未记录的标题")
         self.title_check.toggled.connect(self._toggle_titles)
         outer.addWidget(self.title_check)
 
@@ -91,7 +91,7 @@ class TimelineSyncDialog(QDialog):
         title_layout.addLayout(mode_row)
         outer.addWidget(self.title_panel, 1)
 
-        hint = QLabel("接管会删除宿主上的原剪辑，下次发布按当前模板重绘；未标记的标题请先确认。")
+        hint = QLabel("接管会删除宿主上的原剪辑。")
         hint.setWordWrap(True)
         outer.addWidget(hint)
 
@@ -100,8 +100,9 @@ class TimelineSyncDialog(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
-        self._load()
         self.title_panel.setEnabled(False)
+        self._load()
+        self._toggle_titles(self.title_check.isChecked())
 
     # ------------------------------------------------------------------ 扫描
     def _load(self) -> None:

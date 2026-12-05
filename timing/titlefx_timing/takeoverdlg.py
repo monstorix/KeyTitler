@@ -75,7 +75,7 @@ class TakeoverDialog(QDialog):
         mode_row.addWidget(self.card_box, 1)
         outer.addLayout(mode_row)
 
-        hint = QLabel("接管会删除宿主上的原剪辑，下次发布按当前模板重绘；未标记的标题请先确认。")
+        hint = QLabel("接管会删除宿主上的原剪辑。")
         hint.setWordWrap(True)
         outer.addWidget(hint)
 

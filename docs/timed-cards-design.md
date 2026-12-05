@@ -104,7 +104,7 @@
 
 ### 2.5 Kinoklip 自带模板/预设怎么用
 
-- **Titles 预设**：宿主 Effects 库里有 `text_title`、`title_lower_third_left/middle/right`、`title_scroll`、`title_typewriter`、`title_text_box`（`core/TitlePresets.h`）。它们只是同一组标题参数的默认值；MCP 的 `title.add` 没有 `preset` 参数，所以卡片模板**固化等价的参数**，不依赖预设 id，也不复制宿主的预设实现。
+- **Titles 预设**：宿主 Effects 库里有 `text_title`、`title_lower_third_left/middle/right`、`title_scroll`、`title_typewriter`、`title_text_box`（`core/TitlePresets.h`）。它们只是同一组标题参数的默认值；MCP 的 `title.add` 支持 `preset` 参数；滚动卡固定用 `title_scroll`，其余卡片把等价参数固化在模板里，不复制宿主的预设实现。
 - **手工路径仍然可用**：Effects > Titles 选 Lower Third / Scroll 直接建条，适合临时改一两条；卡片路径把同样的参数存进模板，适合批量、可重复。
 - **插件样式字典**：`styles/` 的 `broadcast` / `film` / `variety` 是打轴台读取的样式字典，卡片模板直接采用它们的字号/位置/描边等参数即可。插件不再提供“拖到剪辑”的预设。
 - **插件着色器**：`reveal`、`glow`、`gradient_fill`、`glitch` 以 `plugin:dev.kinoklip.titlefx/<id>` 挂在卡片模板的 `effects` 上；`reveal` 同时是页间转场的兜底（宿主 `transition.add` 放不下时）。
@@ -317,9 +317,9 @@ sig = docmod.style_hash([
 
 ### 6.2 打轴台界面（M3 已实现）
 
-- 主区改为 `QTabWidget`：**台词**（现有表）/ **图文卡**；
-- 图文卡页：表格列 `开始 | 结束 | 模板 | 模式 | 内容`，按钮 `新建卡/编辑/删除`；
-  双击行也可编辑；删除只改文档，旧剪辑由下次发布清理；
+- 主区是一张统一对象表（`QTableView` + `ObjectTableModel`）：字幕句与图文卡按时间合并；
+- 卡片行只读，双击打开卡片对话框；删除只改文档，旧剪辑由下次发布清理；
+- `CardPanel` 仅作为卡片编辑/删除的控制器存在，不再占页签；
 - 编辑对话框（`timing/titlefx_timing/cardui.py`）：
   - 新建卡默认以打轴台当前播放头为起点、3 秒；`字幕 → 在当前帧新建图文卡…` / 工具条「当前帧卡」
     可显式从当前帧开始；对话框内「看开始帧」用 `frame.view` 确认画面、「用当前播放头」重设起点；

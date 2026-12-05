@@ -86,6 +86,7 @@ def seconds_to_frames(seconds: float, fps: float) -> int:
 
 @dataclass
 class Cue:
+    uid: int = 0            # 文档内稳定身份；卡片绑定用它，不用数组下标
     start: int = 0
     end: int = 0
     text: str = ""
@@ -124,7 +125,8 @@ class Cue:
         return shown is None or self.pub.get("shown") == shown
 
     def to_json(self) -> dict:
-        return {"start": self.start, "end": self.end, "text": self.text,
+        return {"uid": self.uid,
+                "start": self.start, "end": self.end, "text": self.text,
                 "kind": self.kind, "content": self.content,
                 "paragraph": self.paragraph, "speaker": self.speaker,
                 "style": self.style, "motion": self.motion,
@@ -134,6 +136,7 @@ class Cue:
     @staticmethod
     def from_json(data: dict) -> "Cue":
         cue = Cue()
+        cue.uid = int(data.get("uid") or 0)
         cue.start = int(data.get("start") or 0)
         cue.end = int(data.get("end") or 0)
         cue.text = data.get("text") or ""
@@ -167,7 +170,8 @@ class Card:
     fields: dict = field(default_factory=dict)
     track: str = ""             # 留空 = 自动分到图文轨
     transition: dict = field(default_factory=dict)  # pages：{"type": "wipe", "frames": 12}
-    cue: int = -1               # 绑定 document.cues 的下标（-1 = 不绑定）
+    cue: int = -1               # 旧文档的绑定下标（仅兼容；新写入用 cue_uid）
+    cue_uid: int = 0            # 绑定 cue 的稳定 uid（0 = 不绑定）
     positions: dict = field(default_factory=dict)   # 元素 id → {x, y, w, h} 覆盖
     clip_ids: list = field(default_factory=list)   # 上次发布生成的剪辑（发布时先删）
     sig: str = ""               # 上次发布的结构指纹（一致就跳过重建）
@@ -180,7 +184,7 @@ class Card:
                 "start": self.start, "end": self.end,
                 "template": self.template, "fields": copy.deepcopy(self.fields),
                 "track": self.track, "transition": copy.deepcopy(self.transition),
-                "cue": self.cue,
+                "cue": self.cue, "cue_uid": self.cue_uid,
                 "positions": copy.deepcopy(self.positions),
                 "clip_ids": list(self.clip_ids), "sig": self.sig}
 
@@ -196,7 +200,9 @@ class Card:
         card.track = data.get("track") or ""
         raw = data.get("transition")
         card.transition = copy.deepcopy(raw) if isinstance(raw, dict) else ({"type": raw} if raw else {})
-        card.cue = int(data.get("cue") or -1)
+        raw_cue = data.get("cue", -1)
+        card.cue = -1 if raw_cue in (None, "") else int(raw_cue)
+        card.cue_uid = int(data.get("cue_uid") or 0)
         card.positions = copy.deepcopy(data.get("positions") or {})
         card.clip_ids = [int(value) for value in data.get("clip_ids") or []]
         card.sig = str(data.get("sig") or "")
@@ -208,6 +214,7 @@ class Document:
     path: str = ""
     fps: float = 25.0
     anchor: int = 0                 # 发布偏移：文档 0 帧 → 时间线的第几帧
+    anchor_published: int = -1      # 上次发布用的锚点；-1=没发布过，锚点变了要整体重建
     source: str = "file"            # timeline（从粗剪拼的）| file（直接打开的媒体）
     media: str = ""                 # timeline：拼出来的 WAV；file：源文件
     preset: str = "text_title"      # title.add 用的预设 id
@@ -240,6 +247,7 @@ class Document:
     aux_sig: str = ""               # 上次非字幕逐条的结构指纹
     plate_track: str = ""           # 字幕底板腾出来的轨（发布时自动记住）
     plate_clips: list = field(default_factory=list)
+    plate_owners: dict = field(default_factory=dict)  # 底板剪辑 id → 属主（subtitle/nameplate/static/aux）
     nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
     cards: list = field(default_factory=list)      # 定时图文卡（人名条/标题条/滚动字幕/公告）
     card_lanes: int = 2         # 并排的图文轨数量（不够会自动加轨）
@@ -267,6 +275,7 @@ class Document:
     # ---- 文件 ----
     def to_json(self) -> dict:
         return {"format": FORMAT, "fps": self.fps, "anchor": self.anchor,
+                "anchor_published": self.anchor_published,
                 "source": self.source, "media": self.media,
                 "preset": self.preset, "style": self.style, "language": self.language,
                 "api": dict(self.api),
@@ -288,6 +297,7 @@ class Document:
                 "aux_clips": list(self.aux_clips),
                 "aux_sig": self.aux_sig,
                 "plate_track": self.plate_track, "plate_clips": list(self.plate_clips),
+                "plate_owners": dict(self.plate_owners),
                 "nameplate_override": copy.deepcopy(self.nameplate_override),
                 "cards": [card.to_json() for card in self.cards],
                 "card_lanes": self.card_lanes,
@@ -313,6 +323,8 @@ class Document:
         doc = Document(path=path)
         doc.fps = float(data.get("fps") or 25.0)
         doc.anchor = int(data.get("anchor") or 0)
+        doc.anchor_published = int(data.get("anchor_published", -1)
+                                   if data.get("anchor_published") is not None else -1)
         doc.source = data.get("source") or "file"
         doc.media = data.get("media") or ""
         doc.preset = data.get("preset") or "text_title"
@@ -348,14 +360,17 @@ class Document:
         doc.aux_sig = str(data.get("aux_sig") or "")
         doc.plate_track = data.get("plate_track") or ""
         doc.plate_clips = [int(value) for value in data.get("plate_clips") or []]
+        doc.plate_owners = {str(key): str(value)
+                            for key, value in (data.get("plate_owners") or {}).items()}
         doc.nameplate_override = copy.deepcopy(data.get("nameplate_override") or {})
         doc.cards = [Card.from_json(item) for item in data.get("cards") or []]
         doc.card_lanes = max(1, int(data.get("card_lanes") or 2))
         doc.card_clips = [int(value) for value in data.get("card_clips") or []]
-        doc.hidden_columns = list(data.get("hidden_columns", ["类型", "时长", "字数", "CPS"]))
+        doc.hidden_columns = list(data.get("hidden_columns") or ["类型", "时长", "字数", "CPS"])
         doc.latency_ms = int(data.get("latency_ms") or 0)
         doc.cues = [Cue.from_json(item) for item in data.get("cues") or []]
         doc.retired = [int(value) for value in data.get("retired") or []]
+        doc.ensure_cue_uids()
         doc.sanitize_tracks()
         return doc
 
@@ -388,9 +403,27 @@ class Document:
         return changed
 
     # ---- 编辑 ----
+    def ensure_cue_uids(self) -> bool:
+        """给旧文档/新插入的 cue 补稳定 uid；卡片的下标绑定迁移成 uid。"""
+        used = set()
+        next_uid = max([cue.uid for cue in self.cues] + [0]) + 1
+        changed = False
+        for cue in self.cues:
+            if cue.uid <= 0 or cue.uid in used:
+                cue.uid = next_uid
+                next_uid += 1
+                changed = True
+            used.add(cue.uid)
+        for card in self.cards:
+            if not card.cue_uid and 0 <= card.cue < len(self.cues):
+                card.cue_uid = self.cues[card.cue].uid
+                changed = True
+        return changed
+
     def insert(self, index: int, start: int, end: int, text: str = "", style: str = "") -> Cue:
         # style 留空 = 跟随文档样式；切换文档样式时这些句子会跟着变
-        cue = Cue(start=start, end=max(start + 1, end), text=text,
+        cue = Cue(uid=max([item.uid for item in self.cues] + [0]) + 1,
+                  start=start, end=max(start + 1, end), text=text,
                   style=style, motion="fade")
         index = max(0, min(index, len(self.cues)))
         self.cues.insert(index, cue)
@@ -399,6 +432,16 @@ class Document:
     def remove(self, index: int) -> None:
         if 0 <= index < len(self.cues):
             self.cues.pop(index)
+
+    def retire_clip_ids(self, clip_ids) -> None:
+        """把已删除对象留下的宿主剪辑 id 记进 retired，发布时先删。"""
+        for value in clip_ids or []:
+            try:
+                clip_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if clip_id > 0 and clip_id not in self.retired:
+                self.retired.append(clip_id)
 
     def next_card_id(self) -> int:
         return max([card.id for card in self.cards] + [0]) + 1
@@ -564,20 +607,22 @@ def template_entries(usage: str | None = None) -> list:
     entries = []
     if usage in (None, "", "subtitle"):
         for style_id in style_ids():
-            template = load_style(style_id)
-            builtin = not is_user_template(style_id)
+            loaded = load_template(style_id, "subtitle")
+            template, source = loaded if loaded else (load_style(style_id), "plugin")
+            builtin = source != "user"
             entries.append({"id": style_id, "usage": "subtitle",
                             "name": str(template.get("name") or style_id),
-                            "source": "plugin" if builtin else "user",
+                            "source": source,
                             "builtin": builtin,
                             "asset": tplmod.template_asset(template)})
     if usage in (None, "", "card"):
         for card_id in card_template_ids():
-            template = load_card_template(card_id)
-            builtin = not is_user_card_template(card_id)
+            loaded = load_template(card_id, "card")
+            template, source = loaded if loaded else (load_card_template(card_id), "plugin")
+            builtin = source != "user"
             entries.append({"id": card_id, "usage": "card",
                             "name": str(template.get("name") or card_id),
-                            "source": "plugin" if builtin else "user",
+                            "source": source,
                             "builtin": builtin,
                             "asset": tplmod.template_asset(template)})
     if usage in (None, "", "nameplate"):
@@ -866,6 +911,8 @@ def delete_card_template(template_id: str) -> bool:
 
 def export_card_template(template_id: str, path: str) -> str:
     data = load_card_template(template_id)
+    if not data:
+        return ""
     data.pop("template", None)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)
@@ -889,6 +936,10 @@ def import_any_template(path: str):
         new_id = unique_card_template_id(name)
         save_card_template(new_id, data, name)
         return new_id, "card"
+    if usage == "nameplate":
+        new_id = unique_nameplate_template_id(name)
+        save_nameplate_template(new_id, data, name)
+        return new_id, "nameplate"
     new_id = unique_template_id(name)
     save_template(data, new_id, name)
     return new_id, "subtitle"
@@ -896,6 +947,8 @@ def import_any_template(path: str):
 
 def export_template(style_id: str, path: str) -> str:
     data = load_style(style_id)
+    if not data or not data.get("elements"):
+        return ""
     data.pop("template", None)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)
@@ -963,10 +1016,7 @@ def nameplate_spec(override: dict | None = None, template_id: str = "") -> dict:
     `template_id` 为空/`default` 时用内置 `data/nameplate.json`；
     其他 id 从 `templates/nameplates/` 读取（用户目录优先）。
     """
-    if template_id and template_id != "default":
-        template = load_nameplate_template(template_id)
-    else:
-        template = load_nameplate()
+    template = load_nameplate_template(template_id or "default")
     if not template:
         template = load_nameplate()      # 模板文件被删/换机：回落内置，不让发布拿到空模板
     return tplmod.apply_override(tplmod.normalize(template), override)

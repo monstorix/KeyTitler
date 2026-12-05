@@ -136,11 +136,6 @@ class TemplateLibrary(QDialog):
         filter_row.addWidget(QLabel("资产："))
         filter_row.addWidget(self.asset_box)
         filter_row.addStretch(1)
-        hint = QLabel("双击：字幕模板套用到文档，图文卡模板新建一张卡。"
-                      "「新建…」从内置默认模板复制一份再编辑；编辑内置模板会保存为"
-                      "同名用户覆盖版（删除后回退内置）。字幕/图文卡共用「标题设计器」。")
-        hint.setWordWrap(True)
-        outer.addWidget(hint)
         outer.addLayout(filter_row)
 
         self.grid = QListWidget(self)

@@ -99,11 +99,10 @@ class CardDialog(QDialog):
                 self.template_box.setCurrentIndex(index)
         self.template_box.currentIndexChanged.connect(self._on_template_changed)
         self.save_template_button = QPushButton("存为模板…")
-        self.save_template_button.setToolTip("把当前模板另存到用户模板目录，之后可重复使用")
+        self.save_template_button.setToolTip("另存为用户模板")
         self.save_template_button.clicked.connect(self._save_template)
         self.edit_template_button = QPushButton("编辑模板…")
-        self.edit_template_button.setToolTip(
-            "在统一标题设计器里改视觉；内置模板改后保存为用户覆盖版，可直接重命名/删除")
+        self.edit_template_button.setToolTip("编辑模板")
         self.edit_template_button.clicked.connect(self._edit_template)
         template_row = QHBoxLayout()
         template_row.addWidget(self.template_box, 1)
@@ -122,8 +121,9 @@ class CardDialog(QDialog):
         self.end_spin.setValue(int(end))
 
         self.track_edit = QLineEdit(card.track if card else "")
-        self.track_edit.setPlaceholderText("auto 或 V4（不填=自动选最上面的空轨）")
+        self.track_edit.setPlaceholderText("auto / V4")
 
+        document.ensure_cue_uids()
         self.cue_box = QComboBox()
         self.cue_box.addItem("不绑定", -1)
         for index, cue in enumerate(document.cues):
@@ -132,9 +132,12 @@ class CardDialog(QDialog):
             label = "%d  %s  %s" % (index + 1,
                                     docmod.format_tc(cue.start, document.fps),
                                     cue.text[:18])
-            self.cue_box.addItem(label, index)
-        if card and 0 <= int(card.cue) < len(document.cues):
-            at = self.cue_box.findData(int(card.cue))
+            self.cue_box.addItem(label, int(cue.uid))
+        if card:
+            wanted = int(card.cue_uid or 0)
+            if not wanted and 0 <= int(card.cue) < len(document.cues):
+                wanted = int(document.cues[int(card.cue)].uid)
+            at = self.cue_box.findData(wanted)
             if at >= 0:
                 self.cue_box.setCurrentIndex(at)
         self.cue_box.currentIndexChanged.connect(self._update_preview)
@@ -155,10 +158,10 @@ class CardDialog(QDialog):
         form.addRow("转场", self.transition_box)
         form.addRow("转场时长", self.frames_spin)
         self.look_button = QPushButton("看开始帧")
-        self.look_button.setToolTip("用 Kinoklip 的 frame.view 确认开始帧画面（只读）")
+        self.look_button.setToolTip("预览开始帧")
         self.look_button.clicked.connect(self._show_start_frame)
         self.now_button = QPushButton("用当前播放头")
-        self.now_button.setToolTip("把开始帧设为打轴台当前播放头，并保留原时长")
+        self.now_button.setToolTip("设为当前帧")
         self.now_button.clicked.connect(self._use_current_frame)
         frame_row = QHBoxLayout()
         frame_row.addWidget(self.look_button)
@@ -198,7 +201,7 @@ class CardDialog(QDialog):
         self.canvas.set_lines(lines)
 
         right = QVBoxLayout()
-        right.addWidget(QLabel("预览（只读）"))
+        right.addWidget(QLabel("预览"))
         right.addWidget(self.canvas, 1)
         self.frame_preview = PreviewLabel()
         self.frame_preview.setMinimumHeight(150)
@@ -206,7 +209,7 @@ class CardDialog(QDialog):
         self.previewer = Previewer(self)
         self.previewer.ready.connect(self._preview_ready)
         self.previewer.failed.connect(self._preview_failed)
-        right.addWidget(QLabel("Kinoklip 画面（frame.view）"))
+        right.addWidget(QLabel("Kinoklip 画面"))
         right.addWidget(self.frame_preview)
 
         row = QHBoxLayout(self)
@@ -383,7 +386,7 @@ class CardDialog(QDialog):
             self.field_widgets[key] = widget
             self.fields_layout.addRow(label, widget)
         if not self.field_widgets:
-            self.fields_layout.addRow(QLabel("这个模板没有可填的文字层。"))
+            self.fields_layout.addRow(QLabel("没有文字层"))
 
     def _remove_page(self) -> None:
         if self.pages_table is None:
@@ -457,12 +460,12 @@ class CardDialog(QDialog):
         if data is None:
             return None
         try:
-            index = int(data)
+            uid = int(data)
         except (TypeError, ValueError):
             return None
-        if index < 0 or index >= len(self.document.cues):
+        if uid <= 0:
             return None
-        return self.document.cues[index]
+        return next((cue for cue in self.document.cues if int(cue.uid) == uid), None)
 
     def _update_preview(self, *_args) -> None:
         template = self._template()
@@ -526,6 +529,7 @@ class CardDialog(QDialog):
         if _mode(template) == "pages":
             transition = {"type": self.transition_box.currentData() or "wipe",
                           "frames": int(self.frames_spin.value())}
+        bound = self._bound_cue()
         return {
             "kind": _mode(template),
             "start": int(self.start_spin.value()),
@@ -534,7 +538,8 @@ class CardDialog(QDialog):
             "fields": fields,
             "track": self.track_edit.text().strip(),
             "transition": transition,
-            "cue": int(self.cue_box.currentData() if self.cue_box.currentData() is not None else -1),
+            "cue": (self.document.cues.index(bound) if bound is not None else -1),
+            "cue_uid": int(bound.uid) if bound is not None else 0,
             "positions": copy.deepcopy(self._positions),
         }
 
@@ -582,12 +587,8 @@ class CardPanel(QWidget):
         bar.addWidget(edit)
         bar.addWidget(remove)
         bar.addStretch(1)
-        hint = QLabel("图文卡按「开始/结束」独立发布，不占用台词；翻页卡支持页间转场。")
-        hint.setStyleSheet("color:#8a94a6;")
-        hint.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.addLayout(bar)
-        layout.addWidget(hint)
         layout.addWidget(self.table, 1)
 
     def set_document(self, document) -> None:

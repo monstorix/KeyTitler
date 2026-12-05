@@ -160,6 +160,9 @@ def title_cue_specs(kino, clip: dict, include_unkeyed: bool = False) -> list:
             elif value < 50 and start_at is not None:
                 spans.append((start_at, max(start_at + 1, at)))
                 start_at = None
+        if start_at is not None:
+            clip_end = int(clip.get("start") or 0) + max(1, int(clip.get("duration") or 1))
+            spans.append((start_at, max(start_at + 1, clip_end)))
         if not spans:
             continue
         for start, end in spans:
@@ -956,10 +959,20 @@ class _Session:
             # 字幕已经在最底的 V1，没有更低的轨可放底板；硬腾会把底板放到文字轨上。
             self.report.notes.append("动画底板：字幕轨在 V1，底板没有更低的轨可放，本次不腾轨")
             return ""
+        before = set(self.kino.video_tracks())
         self.call("track.add", type="video")
         existing = self.kino.video_tracks()
-        new_track = "V%d" % (number + 1)
-        if new_track not in existing:
+        created = [name for name in existing if name not in before]
+        if not created:
+            self.report.notes.append("动画底板：宿主没有报告新轨，本次不腾轨")
+            return ""
+        new_track = max(created, key=lambda name: int(name[1:]) if name[1:].isdigit() else 0)
+        if _vnum(new_track) <= number:
+            self.report.notes.append("动画底板：新轨 %s 不在字幕轨 %s 上方，本次不腾轨"
+                                     % (new_track, base))
+            return ""
+        if self.kino.clip_list(new_track):
+            self.report.notes.append("动画底板：新轨 %s 上已经有剪辑，本次不腾轨" % new_track)
             return ""
         starts = {int(clip.get("id") or 0): int(clip.get("start") or 0)
                   for clip in self.kino.clip_list(base)}
@@ -1319,6 +1332,26 @@ class _Session:
         except KinoError as error:
             self.report.notes.append("剪辑 %d 的标记没写上：%s" % (clip_id, error.message))
 
+    def own_plate(self, owner: str, clip_id: int) -> None:
+        """登记一块底板，记住是谁铺的；清理时只删自己的那批。"""
+        clip_id = int(clip_id or 0)
+        if clip_id <= 0:
+            return
+        self.doc.plate_clips.append(clip_id)
+        self.doc.plate_owners[str(clip_id)] = owner
+
+    def delete_plates(self, owner: str) -> None:
+        """删掉某个属主上次铺的底板（老文档没记属主的按字幕底板处理）。"""
+        mine = [int(clip_id) for clip_id in self.doc.plate_clips
+                if self.doc.plate_owners.get(str(clip_id), "subtitle") == owner]
+        for clip_id in mine:
+            self.delete_clip(clip_id)
+            try:
+                self.doc.plate_clips.remove(clip_id)
+            except ValueError:
+                pass
+            self.doc.plate_owners.pop(str(clip_id), None)
+
     def check_occupancy(self, ranges_by_track: dict, extra_own=()) -> None:
         """目标范围里不能有别人的剪辑（不然 title.add 会把它盖掉）。"""
         own = {cue.clip for cue in self.doc.cues if cue.clip} | {int(v) for v in extra_own}
@@ -1539,8 +1572,13 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
                                      shape=element.get("shape", "rect"),
                                      set=tplmod.shape_params(element))
             else:
+                bind = element.get("bind") or ""
+                text_value = (session.text_for_bind(bind, cue.speaker, cue)
+                              if bind else element.get("text", ""))
+                if not text_value:
+                    continue
                 layer = session.call("title.layer_add", clip=clip_id, kind="text",
-                                     text=element.get("text", ""), duplicate=0,
+                                     text=text_value, duplicate=0,
                                      set=tplmod.text_params(element))
                 session.call("title.layer_set", clip=clip_id,
                              layer=int(layer.get("layer") or 0), visible=True)
@@ -1700,8 +1738,14 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
                                      shape=element.get("shape", "rect"),
                                      set=tplmod.shape_params(element))
             else:
+                bind = element.get("bind") or ""
+                first_cue = group[0] if group else None
+                text_value = (session.text_for_bind(bind, first_cue.speaker, first_cue)
+                              if bind and first_cue else element.get("text", ""))
+                if not text_value:
+                    continue
                 layer = session.call("title.layer_add", clip=clip_id, kind="text",
-                                     text=element.get("text", ""), duplicate=0,
+                                     text=text_value, duplicate=0,
                                      set=tplmod.text_params(element))
                 session.call("title.layer_set", clip=clip_id,
                              layer=int(layer.get("layer") or 0), visible=True)
@@ -1761,9 +1805,12 @@ def publish_nameplates(session: _Session) -> None:
     anim = docmod.load_animation(spec.get("animation"))
     groups = _nameplate_groups(document, int(spec.get("merge_gap_frames") or 50))
     old = [int(value) for value in document.nameplate_clips]
+    old_plates = [int(value) for value in document.plate_clips
+                  if document.plate_owners.get(str(value), "") == "nameplate"]
     if not document.nameplate or not groups:
         for clip_id in old:
             session.delete_clip(clip_id)
+        session.delete_plates("nameplate")
         document.nameplate_clips = []
         document.nameplate_sig = ""
         if document.nameplate and not groups:
@@ -1774,7 +1821,10 @@ def publish_nameplates(session: _Session) -> None:
     base = document.tracks[-1] if document.tracks else "V1"
     own = set(old)
     # 人名条自己的旧轨不算“更高”，否则每次重发都会往上爬一条。
-    used = list(document.card_clips) + list(document.static_clips) + list(document.plate_clips)
+    mine = own | set(old_plates)
+    used = [value for value in
+            list(document.card_clips) + list(document.static_clips) + list(document.plate_clips)
+            if int(value) not in mine]
     top = session.highest_clip_track(used)
     if top and base.startswith("V") and base[1:].isdigit() and top.startswith("V") \
             and top[1:].isdigit() and int(top[1:]) > int(base[1:]):
@@ -1830,16 +1880,19 @@ def publish_nameplates(session: _Session) -> None:
     ranges = {track: spans}
     if plate_track:
         ranges[plate_track] = spans
-    session.check_occupancy(ranges, old)
+    session.check_occupancy(ranges, old + old_plates)
     sig = docmod.style_hash([tplmod.normalize(spec), groups, track, plate_track, bind,
-                             lead, lag, document.preset, document.clean_punctuation])
+                             lead, lag, document.preset, document.clean_punctuation,
+                             document.anchor])
     if document.nameplate_sig == sig \
-            and session.clips_exist(old, [track, plate_track or track]):
+            and session.clips_exist(old + old_plates, [track, plate_track or track]):
         session.report.notes.append("人名条：%d 条无变化，跳过重建" % len(old))
         return
     for clip_id in old:
         session.delete_clip(int(clip_id))
+    session.delete_plates("nameplate")
     document.nameplate_clips = []
+    built_ok = True
     for group in groups:
         origin = max(0, int(document.anchor) + group["start"] - lead)
         duration = max(1, group["end"] - group["start"] + lead + lag)
@@ -1849,6 +1902,9 @@ def publish_nameplates(session: _Session) -> None:
                               set=tplmod.text_params(text_element))
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
+            built_ok = False
+            session.report.errors.append(
+                "人名条「%s」没有建上（宿主返回 id 0）" % group["speaker"])
             continue
         session.mark_clip(clip_id, MARK_NAMEPLATE)
         document.nameplate_clips.append(clip_id)
@@ -1868,7 +1924,7 @@ def publish_nameplates(session: _Session) -> None:
         if plate_track:
             media_clip = session.place_plate(plate_source, plate_track, origin, duration)
             if media_clip:
-                document.plate_clips.append(media_clip)
+                session.own_plate("nameplate", media_clip)
         # 基础层就是文字：直接给它首尾动画
         session.apply_intro_outro(clip_id, 0, anim, origin, duration,
                                   base_x=text_element.get("x"),
@@ -1883,7 +1939,7 @@ def publish_nameplates(session: _Session) -> None:
             session.ensure_plate_bottom(clip_id, plate_id)
             session.apply_intro_outro(clip_id, plate_id, anim, origin, duration,
                                       base_x=plate.get("x"), base_y=plate.get("y"))
-    document.nameplate_sig = sig
+    document.nameplate_sig = sig if built_ok else ""
 
 
 def publish_statics(session: _Session, template: dict) -> None:
@@ -1898,16 +1954,20 @@ def publish_statics(session: _Session, template: dict) -> None:
              if clip.get("copies") == "none"
              and str(clip.get("bind") or "").startswith("fixed:")]
     old = [int(value) for value in document.static_clips]
+    old_plates = [int(value) for value in document.plate_clips
+                  if document.plate_owners.get(str(value), "") == "static"]
     if not timed or not clips:
         for clip_id in old:
             session.delete_clip(clip_id)
+        session.delete_plates("static")
         document.static_clips = []
         document.static_sig = ""
         return
     base = document.tracks[-1] if document.tracks else "V1"
+    mine = set(old) | set(old_plates)
     top = session.highest_clip_track(
-        list(document.card_clips) + list(document.plate_clips)
-        + list(document.nameplate_clips))
+        [value for value in list(document.card_clips) + list(document.plate_clips)
+         + list(document.nameplate_clips) if int(value) not in mine])
     if top and top.startswith("V") and top[1:].isdigit() and base.startswith("V") \
             and base[1:].isdigit() and int(top[1:]) > int(base[1:]):
         base = top
@@ -1957,6 +2017,7 @@ def publish_statics(session: _Session, template: dict) -> None:
     if not plans:
         for clip_id in old:
             session.delete_clip(clip_id)
+        session.delete_plates("static")
         document.static_clips = []
         document.static_sig = ""
         return
@@ -1965,16 +2026,18 @@ def publish_statics(session: _Session, template: dict) -> None:
         ranges.setdefault(track_for_clip, []).append((start, start + duration))
         if plate_track:
             ranges.setdefault(plate_track, []).append((start, start + duration))
-    session.check_occupancy(ranges, old)
-    sig = docmod.style_hash([normalized, first, last, document.preset,
+    session.check_occupancy(ranges, old + old_plates)
+    sig = docmod.style_hash([normalized, first, last, document.preset, document.anchor,
                              [(item[0].get("id"), item[5], item[4], item[1].get("bind"))
                               for item in plans]])
-    if document.static_sig == sig and session.clips_exist(old, list(ranges)):
+    if document.static_sig == sig and session.clips_exist(old + old_plates, list(ranges)):
         session.report.notes.append("固定文本：%d 条无变化，跳过重建" % len(old))
         return
     for clip_id in old:
         session.delete_clip(clip_id)
+    session.delete_plates("static")
     document.static_clips = []
+    built_ok = True
     for clip, text_element, extras, plate_source, plate_track, track_for_clip in plans:
         result = session.call("title.add", preset=document.preset, track=track_for_clip,
                               at=start, duration=duration,
@@ -1982,6 +2045,9 @@ def publish_statics(session: _Session, template: dict) -> None:
                               set=tplmod.text_params(text_element))
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
+            built_ok = False
+            session.report.errors.append(
+                "固定文本「%s」没有建上（宿主返回 id 0）" % clip.get("id"))
             continue
         session.mark_clip(clip_id, MARK_STATIC)
         document.static_clips.append(clip_id)
@@ -1989,7 +2055,7 @@ def publish_statics(session: _Session, template: dict) -> None:
         if plate_track and plate_source:
             media_clip = session.place_plate(plate_source, plate_track, start, duration)
             if media_clip:
-                document.plate_clips.append(media_clip)
+                session.own_plate("static", media_clip)
         plate_id = 0
         for element in extras:
             if element.get("kind") == "shape":
@@ -2001,7 +2067,7 @@ def publish_statics(session: _Session, template: dict) -> None:
             session.ensure_plate_bottom(clip_id, plate_id)
         session.apply_effects(clip_id, template)
         session.clip_effects(clip_id, clip, start)
-    document.static_sig = sig
+    document.static_sig = sig if built_ok else ""
 
 
 def _vnum(name) -> int:
@@ -2022,23 +2088,29 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
     clips = [clip for clip in tplmod.clips(normalized)
              if clip.get("role") != "subtitle" and clip.get("copies") == "per_cue"]
     old = [int(value) for value in document.aux_clips]
+    old_plates = [int(value) for value in document.plate_clips
+                  if document.plate_owners.get(str(value), "") == "aux"]
     if not timed or not clips:
         for clip_id in old:
             session.delete_clip(clip_id)
+        session.delete_plates("aux")
         document.aux_clips = []
         document.aux_sig = ""
         return
 
     base = document.tracks[-1] if document.tracks else "V1"
+    mine = set(old) | set(old_plates)
     top = session.highest_clip_track(
-        list(document.card_clips) + list(document.plate_clips)
-        + list(document.nameplate_clips) + list(document.static_clips))
+        [value for value in list(document.card_clips) + list(document.plate_clips)
+         + list(document.nameplate_clips) + list(document.static_clips)
+         if int(value) not in mine])
     if top and _vnum(top) > _vnum(base):
         base = top
     if base == "V1":
         session.report.notes.append("辅助逐条：需要第二条视频轨，暂不生成")
         for clip_id in old:
             session.delete_clip(clip_id)
+        session.delete_plates("aux")
         document.aux_clips = []
         document.aux_sig = ""
         return
@@ -2104,12 +2176,13 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
             for cue, _text in rows:
                 ranges.setdefault(plate_track, []).append(
                     (document.anchor + cue.start, document.anchor + cue.end))
-        session.check_occupancy(ranges, own)
+        session.check_occupancy(ranges, own | set(old_plates))
         plans.append((clip, text_element, extras, plate, plate_source, plate_track,
                       tracks, rows, lane_of, bind))
     if not plans:
         for clip_id in old:
             session.delete_clip(clip_id)
+        session.delete_plates("aux")
         document.aux_clips = []
         document.aux_sig = ""
         return
@@ -2118,17 +2191,19 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
         normalized,
         [(cue.start, cue.end, cue.text, cue.speaker) for cue in timed],
         [(item[0].get("id"), item[5], item[6], item[9]) for item in plans],
-        document.preset, document.clean_punctuation,
+        document.preset, document.clean_punctuation, document.anchor,
     ])
     all_tracks = {track for item in plans for track in item[6]}
     all_tracks |= {item[5] for item in plans if item[5]}
-    if document.aux_sig == sig and session.clips_exist(old, all_tracks):
+    if document.aux_sig == sig and session.clips_exist(old + old_plates, all_tracks):
         session.report.notes.append("辅助逐条：%d 条无变化，跳过重建" % len(old))
         return
     for clip_id in old:
         session.delete_clip(clip_id)
+    session.delete_plates("aux")
     document.aux_clips = []
     anim = docmod.load_animation(normalized.get("animation"))
+    built_ok = True
     for clip, text_element, extras, plate, plate_source, plate_track, tracks, rows, lane_of, bind in plans:
         for (cue, text), lane in zip(rows, lane_of):
             start = int(document.anchor + cue.start)
@@ -2138,6 +2213,9 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
                                   set=tplmod.text_params(text_element))
             clip_id = int((result.get("clip") or {}).get("id") or 0)
             if clip_id <= 0:
+                built_ok = False
+                session.report.errors.append(
+                    "辅助逐条「%s」没有建上（宿主返回 id 0）" % clip.get("id"))
                 continue
             session.mark_clip(clip_id, MARK_AUX)
             document.aux_clips.append(clip_id)
@@ -2162,7 +2240,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
             if plate_track and plate_source:
                 media_clip = session.place_plate(plate_source, plate_track, start, duration)
                 if media_clip:
-                    document.plate_clips.append(media_clip)
+                    session.own_plate("aux", media_clip)
             plate_id = 0
             for element in extras:
                 if element.get("kind") == "shape":
@@ -2173,7 +2251,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
             if plate_id:
                 session.ensure_plate_bottom(clip_id, plate_id)
             session.clip_effects(clip_id, clip, start)
-    document.aux_sig = sig
+    document.aux_sig = sig if built_ok else ""
 
 
 def publish_plate_media(session: _Session, template: dict) -> None:
@@ -2182,6 +2260,7 @@ def publish_plate_media(session: _Session, template: dict) -> None:
     clip = tplmod.clip_by_role(tplmod.normalize(template), "subtitle") or {}
     plate = session.clip_plate(clip, style=template)
     if not plate:
+        session.delete_plates("subtitle")
         return
     pinned = session.explicit_track(clip, "track")
     track = session.resolve_plate_track(clip, lambda: document.plate_track or "",
@@ -2194,10 +2273,18 @@ def publish_plate_media(session: _Session, template: dict) -> None:
     if track in text_tracks:
         session.report.notes.append("字幕底板：底板轨不能与文字轨相同（%s）" % track)
         return
-    for start, duration in session.plate_spans():
+    spans = list(session.plate_spans())
+    if not spans:
+        return
+    old_plates = [int(value) for value in document.plate_clips
+                  if document.plate_owners.get(str(value), "subtitle") == "subtitle"]
+    ranges = {track: [(start, start + duration) for start, duration in spans]}
+    session.check_occupancy(ranges, old_plates)
+    session.delete_plates("subtitle")
+    for start, duration in spans:
         clip_id = session.place_plate(plate, track, start, duration)
         if clip_id:
-            document.plate_clips.append(clip_id)
+            session.own_plate("subtitle", clip_id)
             session.report.plates += 1
 
 
@@ -2482,6 +2569,7 @@ def _build_scroll_card(session: _Session, card, template: dict, track: str,
 def publish_cards(session: _Session) -> None:
     """定时图文卡：人名条/标题条/滚动字幕/翻页公告。"""
     document = session.doc
+    document.ensure_cue_uids()
     cards = document.timed_cards()
     if not cards:
         for clip_id in document.card_clips:
@@ -2536,11 +2624,19 @@ def publish_cards(session: _Session) -> None:
         published = []
         for card, template, mode, track, start, duration in plans:
             cue = None
-            if 0 <= int(card.cue) < len(document.cues):
+            if int(card.cue_uid or 0):
+                cue = next((item for item in document.cues
+                            if int(item.uid) == int(card.cue_uid)), None)
+                if cue is None:
+                    session.report.errors.append(
+                        "图文卡 %d：绑定的台词已不存在，本次按模板字段发布" % card.id)
+            elif 0 <= int(card.cue) < len(document.cues):
                 cue = document.cues[int(card.cue)]
             template = _apply_card_positions(template, card.positions)
             sig = docmod.style_hash([template, card.fields, card.kind, card.transition,
-                                     card.cue, card.positions, start, duration, track])
+                                     card.cue_uid, card.positions, start, duration, track,
+                                     cue.snapshot() if cue is not None else None,
+                                     cue.speaker if cue is not None else None])
             if card.sig == sig and session.clips_exist(card.clip_ids, [track]):
                 published.extend(card.clip_ids)
                 session.report.skipped += 1
@@ -2602,7 +2698,8 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         session.validate_track_refs(docmod.nameplate_spec_for(document))
     # copies 是唯一真源，必须先于 force 判断：否则“块 → 逐条”切换时会沿用
     # 旧 mode 算出 force=False，旧块剪辑不删，新逐条剪辑叠上去变重影。
-    first_style = session.style(document.cues[0].style) if document.cues else {}
+    first_style = (session.style(document.cues[0].style or document.style)
+                   if document.cues else {})
     clip_spec = tplmod.clip_by_role(tplmod.normalize(first_style), "subtitle")
     copies = (clip_spec or {}).get("copies")
     if wants_subtitle and copies in ("per_block", "per_cue"):
@@ -2611,7 +2708,13 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     if wants_subtitle:
         # 轨道被删/改号后，旧剪辑可能还挂在改名后的轨上：整批删掉重建，
         # 否则会继续 title.set 那些“换了轨”的剪辑，新记录的轨道名与实际不符。
-        session.force = force or session.replanned or _representation_mismatch(document)
+        moved = (document.anchor_published >= 0
+                 and int(document.anchor_published) != int(document.anchor))
+        session.force = (force or session.replanned or moved
+                         or _representation_mismatch(document))
+        if moved:
+            session.report.notes.append("发布锚点从 %d 改为 %d，整批重建"
+                                        % (document.anchor_published, document.anchor))
         if session.force:
             session.reset_representation()
         lost = session.validate_published()
@@ -2621,10 +2724,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
                 session.report.notes.append("被删的剪辑只能按样式文件重建（没有基础层可参照）")
     try:
         if wants_subtitle:
-            # 底板剪辑先清掉；字幕有底板而还没分轨时，先腾轨再发字幕（顺序很重要）
-            for clip_id in document.plate_clips:
-                session.delete_clip(int(clip_id))
-            document.plate_clips = []
+            # 底板按属主各自清；这里不再全局删光，否则跳过重建的人名条/固定文本底板会永久消失。
             pinned = session.explicit_track(clip_spec, "track")
             explicit_plate = session.explicit_track(clip_spec, "plate_track")
             if (clip_spec and session.clip_plate(clip_spec, style=first_style)
@@ -2656,6 +2756,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         except Exception:
             pass
         raise
+    document.anchor_published = int(document.anchor)
     if document.save_after:
         try:
             kino.call("project.save")

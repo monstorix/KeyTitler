@@ -71,12 +71,14 @@ class ObjectTableModel(QAbstractTableModel):
         self.row_of_cue: dict = {}
         self.row_of_card: dict = {}
         self.row_of_external: dict = {}
+        self._card_modes: dict = {}
 
     # ------------------------------------------------------------------ 行
     def set_context(self, document, external=(), view_filter: str = "all") -> None:
         self.document = document
         self.external = list(external or ())
         self.view_filter = view_filter or "all"
+        self._card_modes = {}
 
     def rebuild(self) -> None:
         allowed = {"all": {"cue", "card", "external"},
@@ -95,6 +97,7 @@ class ObjectTableModel(QAbstractTableModel):
             if "external" in allowed:
                 rows.append(ObjectRow("external", index, int(clip.get("start") or 0), 2))
         rows.sort(key=lambda row: (row.start, row.order, row.index))
+        self._card_modes = {}
         self.beginResetModel()
         self.rows = rows
         self.row_of_cue = {row.index: row_no for row_no, row in enumerate(rows)
@@ -194,9 +197,10 @@ class ObjectTableModel(QAbstractTableModel):
                 if (cue.start, cue.end) == (start, cue.end) and cue.end > start:
                     return True
                 self._before_edit()
+                length = max(1, cue.end - cue.start)
                 cue.start = start
                 if cue.end <= cue.start:
-                    cue.end = cue.start + 40
+                    cue.end = cue.start + length
             else:
                 end = max(cue.start + 1, frames)
                 if cue.end == end:
@@ -260,10 +264,16 @@ class ObjectTableModel(QAbstractTableModel):
             return cue_index
         return None
 
+    def _card_mode(self, card) -> str:
+        key = str(card.template or "")
+        if key not in self._card_modes:
+            template = docmod.load_card_template(key)
+            self._card_modes[key] = str((template.get("card") or {}).get("mode")
+                                        or card.kind or "")
+        return self._card_modes[key]
+
     def _card_data(self, card, card_index: int, column: int, role: int):
         if role in (Qt.DisplayRole, Qt.EditRole):
-            template = docmod.load_card_template(card.template)
-            mode = str((template.get("card") or {}).get("mode") or card.kind or "")
             pages = card.fields.get("pages") if isinstance(card.fields.get("pages"), list) else []
             if pages:
                 summary = "%d 页 · %s" % (len(pages), card.template or "")
@@ -281,10 +291,9 @@ class ObjectTableModel(QAbstractTableModel):
                       summary.replace("\n", NEWLINE)]
             return values[column]
         if role == Qt.ToolTipRole and column == COL_TEXT:
-            template = docmod.load_card_template(card.template)
-            mode = str((template.get("card") or {}).get("mode") or card.kind or "")
             return ("模板 %s · 模式 %s · 轨道 %s"
-                    % (card.template or "—", mode or "—", card.track or "自动"))
+                    % (card.template or "—", self._card_mode(card) or "—",
+                       card.track or "自动"))
         if role == Qt.BackgroundRole:
             return QBrush(CARD_BG)
         if role == Qt.UserRole:
@@ -293,7 +302,7 @@ class ObjectTableModel(QAbstractTableModel):
 
     def _external_data(self, clip, clip_index: int, column: int, role: int):
         if role in (Qt.DisplayRole, Qt.EditRole):
-            fps = max(self.document.fps, 1e-6)
+            fps = max(getattr(self.document, "fps", 25.0), 1e-6)
             end = int(clip.get("start") or 0) + int(clip.get("duration") or 0)
             values = ["外%d" % (clip_index + 1), "外部标题",
                       docmod.format_tc(int(clip.get("start") or 0), fps),
@@ -302,7 +311,7 @@ class ObjectTableModel(QAbstractTableModel):
             return values[column]
         if role == Qt.ToolTipRole:
             if column == 0:
-                return "不在当前文档里；右键或双击接管"
+                return "右键或双击接管"
             if column == COL_TEXT:
                 return "%s · %s · %d 帧" % (clip.get("name") or "", clip.get("track") or "",
                                             int(clip.get("duration") or 0))
