@@ -105,10 +105,9 @@
 ### 2.5 Kinoklip 自带模板/预设怎么用
 
 - **Titles 预设**：宿主 Effects 库里有 `text_title`、`title_lower_third_left/middle/right`、`title_scroll`、`title_typewriter`、`title_text_box`（`core/TitlePresets.h`）。它们只是同一组标题参数的默认值；MCP 的 `title.add` 没有 `preset` 参数，所以卡片模板**固化等价的参数**，不依赖预设 id，也不复制宿主的预设实现。
-- **手工路径仍然可用**：Effects > Titles 选 Lower Third / Scroll，再套插件预设，适合临时改一两条；卡片路径把同样的参数存进模板，适合批量、可重复。
-- **插件预设**：`look_broadcast` / `look_film` / `look_variety` 是 `title.set` + 关键帧的宏；卡片模板直接采用它们的字号/位置/描边等参数即可。第一版不解析 `presets/*.json`，避免把脚本层依赖带进发布器。
+- **手工路径仍然可用**：Effects > Titles 选 Lower Third / Scroll 直接建条，适合临时改一两条；卡片路径把同样的参数存进模板，适合批量、可重复。
+- **插件样式字典**：`styles/` 的 `broadcast` / `film` / `variety` 是打轴台读取的样式字典，卡片模板直接采用它们的字号/位置/描边等参数即可。插件不再提供“拖到剪辑”的预设。
 - **插件着色器**：`reveal`、`glow`、`gradient_fill`、`glitch` 以 `plugin:dev.kinoklip.titlefx/<id>` 挂在卡片模板的 `effects` 上；`reveal` 同时是页间转场的兜底（宿主 `transition.add` 放不下时）。
-- **插件批量脚本**：`titlefx_build` / `titlefx_markers` / `titlefx_export` 面向逐句字幕，不参与卡片；卡片只由打轴台经 MCP 发布。
 
 ---
 

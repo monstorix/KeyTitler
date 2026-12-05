@@ -9,7 +9,8 @@
 两个东西，一个仓库：
 
 1. **TitleFX 插件**（`dev.kinoklip.titlefx/`）：给 Kinoklip 用的字幕特效插件（4 个 GLSL：
-   扫显、外发光、渐变填充、故障），带 13 个预设；**不改 Kinoklip 源码**。
+   扫显、外发光、渐变填充、故障），带 `styles/`、`templates/` 样式与图文卡模板资产，
+   供打轴台读取；**不改 Kinoklip 源码**。
 2. **打轴台**（`timing/`）：独立 PySide6 工具。读粗剪时间轴的音频、对齐稿件、打轴，
    再通过 Local Control 把字幕"发布"成 Kinoklip 的时间线剪辑。
 
@@ -19,7 +20,7 @@
 ## 2. 目录地图（接手先看这些）
 
 ```
-dev.kinoklip.titlefx/        插件：effects/*.glsl、presets/*.json、plugin.json
+dev.kinoklip.titlefx/        插件：effects/*.glsl、styles/、templates/、plugin.json
 timing/
   titlefx_timing/
     ui.py            主窗口（菜单/工具栏/cue 表/波形/预览/稿件拉取入口）
@@ -272,10 +273,10 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 - **W3.1 边界补齐**（2026-12-05）：人名条独立模板（`templates/nameplates/`，`default` 为内置），
   `Document.nameplate_template` 随文档保存，规则进设计器；模板库「改为其他用途…」支持
   字幕/图文卡/人名条跨用途复制。见 `docs/workflow-ideal.md`。
-- **插件 Title 预设**（2026-12-05）：插件包新增「打轴台同步」3 个 clip 预设
-  （字幕/图文卡/人名条），把选中的宿主 Title 标记为 `titlefx:*` 并套样式；
-  打轴台「从时间线同步」默认勾选这些已标记标题。内置模板改为只读参考，
-  不再要求“先另存为用户模板”。见 `docs/template-editor-ux.md`。
+- **插件瘦身为纯渲染资产包**（2026-12-05）：删除插件全部 13 个 clip 预设、6 个批量脚本、
+  配置与样例（`titlefx.config.json`、`samples/`），插件只保留 4 个着色器 + `styles/` +
+  `templates/`；`plugin.json` 升 0.3.0、清空权限。编辑/打轴/发布一律在打轴台完成。
+  内置模板仍只读，需自定义时在打轴台「另存为用户模板」再编辑。见 `docs/goal-and-scope.md`。
 - **主界面 A/B**（2026-12-05）：列表加“视图：全部/字幕/图文卡”（只过滤显示，不改发布范围），
   选中/新建自动切视图；波形下部画卡片区间带，点带选中卡片。
 - **主界面 C/D1**（2026-12-05）：工具栏「打轴 / 图文」模式与按类型发布
@@ -296,8 +297,8 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
   “新建卡片”入口，以及从字幕样式“派生为图文卡”（继承版式/配色/底板）；
   用户卡片模板在 `~/.local/share/titlefx/templates/cards/`。
 - 模板直接编辑：库内“编辑…”用同一个 `StyleDialog`（`template_mode`）打开模板文件，
-  不写文档覆盖；内置模板只读，用户模板原地保存；新视觉走插件「打轴台 · …」Title 预设，字幕/图文卡分别写回
-  `templates/` 与 `templates/cards/`。套件/group 未做。
+  不写文档覆盖；内置模板只读，用户模板原地保存；需要自定义视觉时先“另存为用户模板”再编辑，
+  字幕/图文卡分别写回 `templates/` 与 `templates/cards/`。套件/group 未做。
 - 同显避轨：人名条、固定文本、图文卡都从“空轨优先、最上面补轨”分配；
   先字幕→人名条→图文卡时卡片自动避让，先卡片→后加人名条时人名条向上让，
   三类对象可同帧并存。显示区域是否重叠仍由模板坐标决定。

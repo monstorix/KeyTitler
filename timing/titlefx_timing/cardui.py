@@ -103,7 +103,7 @@ class CardDialog(QDialog):
         self.save_template_button.clicked.connect(self._save_template)
         self.edit_template_button = QPushButton("编辑模板…")
         self.edit_template_button.setToolTip(
-            "用户模板可在统一标题设计器里改视觉；内置模板只读，改走插件「打轴台」预设")
+            "用户模板可在统一标题设计器里改视觉；内置模板只读，可另存为用户模板后再编辑")
         self.edit_template_button.clicked.connect(self._edit_template)
         template_row = QHBoxLayout()
         template_row.addWidget(self.template_box, 1)
@@ -295,7 +295,7 @@ class CardDialog(QDialog):
         QMessageBox.information(self, "存为模板", "已保存：\n%s" % path)
 
     def _edit_template(self) -> None:
-        """用户模板原地编辑；内置模板只读，样式改走 Kinoklip 插件预设。"""
+        """用户模板原地编辑；内置模板只读，需自定义时另存为用户模板。"""
         template_id = self.template_box.currentData() or self._template_id
         template = docmod.load_card_template(template_id)
         if not template:
@@ -304,9 +304,9 @@ class CardDialog(QDialog):
         if not docmod.is_user_card_template(template_id):
             QMessageBox.information(
                 self, "内置模板只读",
-                "内置模板是固定参考，不在这里另存。\n\n"
-                "请在 Kinoklip 里拖入一条 Title，套用插件的「打轴台」预设，\n"
-                "再用打轴台的「从时间线同步」接管。")
+                "内置模板是固定参考，不直接改。\n\n"
+                "需要自定义视觉时，用「存为模板…」另存为用户模板再编辑；\n"
+                "也可拖入宿主 Title，用「从时间线同步」接管文本与时间。")
             return
         from .styledlg import TitleDesigner
 

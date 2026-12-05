@@ -1,12 +1,12 @@
 {
   "id": "dev.kinoklip.titlefx",
   "name": "字幕特效（Title FX）",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "The Kinoklip contributors",
   "license": "GPL-3.0-or-later",
-  "description": "特效字幕的两步工作流：Effects > Titles > Text 新建一条（自动选中）→ 双击本插件的「套用 · …」预设，样式、进场/退场关键帧、渐变/发光特效一次到位（一个撤销步）。另有着色器 4 个、动效预设 6 个，以及批量导入 SRT/VTT/唱词、打点打轴、QC、导出用的 6 个脚本。规则移植自 LibreTitle（MIT）。",
+  "description": "Kinoklip 的字幕特效渲染资产包：4 个着色器（扫显 / 外发光 / 渐变填充 / 故障）。styles/ 与 templates/ 是配套打轴台（titlefx/timing）读取的样式与图文卡模板；编辑、打轴与发布都在打轴台完成，本插件只提供渲染端资产。",
   "api": 1,
-  "permissions": ["project.read", "project.edit", "files.read", "files.write"],
+  "permissions": [],
   "effects": [
     {
       "id": "reveal",
@@ -71,156 +71,6 @@
         { "key": "density", "label": "条带占比", "type": "number", "min": 0, "max": 100, "default": 30, "step": 1, "unit": "%" },
         { "key": "speed", "label": "跳变速度", "type": "number", "min": 0, "max": 60, "default": 12, "step": 1, "unit": "fps" }
       ]
-    }
-  ],
-  "presets": [
-    {
-      "id": "look_broadcast",
-      "name": "套用 · 播控（样式 + 淡入淡出）",
-      "description": "先双击 Effects > Titles > Text 新建一条（会自动选中），再双击本预设：白字黑边 + 投影、贴底居中、淡入淡出，一个撤销步。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/look_broadcast.json"
-    },
-    {
-      "id": "look_variety",
-      "name": "套用 · 综艺（渐变 + 发光 + 弹入）",
-      "description": "先新建一条 Title，再双击本预设：大字粗描边、渐变填充、外发光、弹入与淡出，一个撤销步。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/look_variety.json"
-    },
-    {
-      "id": "look_film",
-      "name": "套用 · 影片（细字 + 淡入淡出）",
-      "description": "先新建一条 Title，再双击本预设：细字、无描边、宽字距、贴底，长淡入长淡出。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/look_film.json"
-    },
-    {
-      "id": "anim_fade_in",
-      "name": "动效 · 淡入",
-      "description": "只加入场：不透明度 0 → 100（前 12 帧）。可以与任一「套用」预设叠加。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/anim_fade_in.json"
-    },
-    {
-      "id": "anim_fade_out",
-      "name": "动效 · 淡出",
-      "description": "只加退场：不透明度 100 → 0（最后 12 帧）。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/anim_fade_out.json"
-    },
-    {
-      "id": "anim_pop_in",
-      "name": "动效 · 弹入",
-      "description": "从 82% 放大到位并淡入（前 10 帧）。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/anim_pop_in.json"
-    },
-    {
-      "id": "anim_slide_up",
-      "name": "动效 · 上滑",
-      "description": "从下方 40 px 滑到位并淡入（前 12 帧），最后 10 帧淡出。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/anim_slide_up.json"
-    },
-    {
-      "id": "anim_slide_down",
-      "name": "动效 · 下滑",
-      "description": "从上方 40 px 滑到位并淡入（前 12 帧）。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/anim_slide_down.json"
-    },
-    {
-      "id": "anim_typewriter",
-      "name": "动效 · 打字机",
-      "description": "Write On End 在前 16 帧内 0 → 1，逐字出现。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/anim_typewriter.json"
-    },
-    {
-      "id": "stack_glow_soft",
-      "name": "特效栈 · 柔光",
-      "description": "给选中的字幕条加一层轻微模糊与本插件的外发光，不动文字与时间。",
-      "group": "字幕特效",
-      "target": "clip",
-      "file": "presets/stack_glow_soft.json"
-    },
-    {
-      "id": "titlefx_subtitle",
-      "name": "打轴台 · 字幕（标记 + 播控样式）",
-      "description": "先把一条 Title 拖入时间线并选中，再双击/拖上本预设：标记为 titlefx:subtitle 并套用播控样式。打轴台的「从时间线同步」会默认勾选接管；视觉以打轴台模板为准。",
-      "group": "打轴台同步",
-      "target": "clip",
-      "file": "presets/titlefx_subtitle.json"
-    },
-    {
-      "id": "titlefx_card",
-      "name": "打轴台 · 图文卡（标记 + 人名条样式）",
-      "description": "先创建并选中一条 Title，再套用本预设：标记为 titlefx:card，并加底板、姓名、职务三层。适合现场声人名条/静态图文卡；接管后按打轴台卡片模板重绘。",
-      "group": "打轴台同步",
-      "target": "clip",
-      "file": "presets/titlefx_card.json"
-    },
-    {
-      "id": "titlefx_nameplate",
-      "name": "打轴台 · 人名条（标记 + 姓名底板）",
-      "description": "先创建并选中一条 Title，再套用本预设：标记为 titlefx:nameplate，并加姓名底板。接管后按打轴台当前字幕/卡片模板重绘；人名条规则仍在打轴台里配。",
-      "group": "打轴台同步",
-      "target": "clip",
-      "file": "presets/titlefx_nameplate.json"
-    }
-  ],
-  "scripts": [
-    {
-      "id": "titlefx_build",
-      "name": "字幕 · 批量：从 SRT/VTT/唱词生成",
-      "description": "读配置选定的输入（媒体池字幕 / 唱词文本 / 已有字幕条），断行后生成 Title 剪辑。",
-      "file": "scripts/titlefx_build.py",
-      "permissions": ["project.read", "project.edit", "files.read"]
-    },
-    {
-      "id": "titlefx_markers",
-      "name": "字幕 · 批量：标记转字幕（打轴）",
-      "description": "把时间轴标记按顺序配对成入/出点，配合唱词文本生成字幕条。",
-      "file": "scripts/titlefx_markers.py",
-      "permissions": ["project.read", "project.edit", "files.read"]
-    },
-    {
-      "id": "titlefx_qc",
-      "name": "字幕 · 检查（QC）",
-      "description": "按广播阈值检查字数/行数/时长/间隙/重叠/空格，输出报告。",
-      "file": "scripts/titlefx_qc.py",
-      "permissions": ["project.read"]
-    },
-    {
-      "id": "titlefx_export",
-      "name": "字幕 · 导出 SRT/VTT/ASS",
-      "description": "把 Title 字幕轨反写成字幕文件，放在工程旁边。",
-      "file": "scripts/titlefx_export.py",
-      "permissions": ["project.read", "files.write"]
-    },
-    {
-      "id": "titlefx_retext",
-      "name": "字幕 · 批量：只更新文本",
-      "description": "按状态文件把文本写回已生成的字幕条，不动样式与时间。",
-      "file": "scripts/titlefx_retext.py",
-      "permissions": ["project.read", "project.edit", "files.read"]
-    },
-    {
-      "id": "titlefx_glow",
-      "name": "字幕 · 批量：为已有字幕加柔光",
-      "description": "给配置里那几条轨道上的 Title 剪辑加一层本插件的发光（演示脚本通道）。",
-      "file": "scripts/titlefx_glow.py",
-      "permissions": ["project.read", "project.edit"]
     }
   ]
 }

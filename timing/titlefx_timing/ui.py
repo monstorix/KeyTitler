@@ -1881,16 +1881,16 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(dialog.note or "模板库已更新")
 
     def _edit_template_entry(self, entry: dict) -> str:
-        """用户模板原地保存；内置模板只读，样式改走 Kinoklip 插件预设。"""
+        """用户模板原地保存；内置模板只读，需自定义时另存为用户模板。"""
         loaded = docmod.load_template(entry["id"], entry["usage"])
         if loaded is None:
             return ""
         if entry["builtin"]:
             QMessageBox.information(
                 self, "内置模板只读",
-                "内置模板是固定参考，不在这里另存。\n\n"
-                "请在 Kinoklip 里拖入一条 Title，套用插件的「打轴台」预设，\n"
-                "再用打轴台的「从时间线同步」接管。")
+                "内置模板是固定参考，不直接改。\n\n"
+                "需要自定义视觉时，用「另存为…」生成用户模板再编辑；\n"
+                "也可拖入宿主 Title，用「从时间线同步」接管文本与时间。")
             return ""
         template, _source = loaded
         usage = entry["usage"]
