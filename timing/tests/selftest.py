@@ -2105,16 +2105,31 @@ def test_w3_designer():
     check("卡片对话框有编辑模板入口",
           card_dialog.edit_template_button.text() == "编辑模板…",
           card_dialog.edit_template_button.text())
-    from PySide6.QtWidgets import QMessageBox
-    original_info = QMessageBox.information
-    before_templates = set(docmod.card_template_ids())
-    QMessageBox.information = lambda *args, **kwargs: QMessageBox.Ok
+
+    from titlefx_timing import styledlg
+    original_designer = styledlg.TitleDesigner
+
+    class _FakeDesignerBuiltin:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def exec(self):
+            return 1
+
+        def full_template(self):
+            changed = copy.deepcopy(docmod.load_card_template("lower_third"))
+            changed["card"] = dict(changed.get("card") or {}, mode="pages")
+            return changed
+
+    saved_as_user = False
     try:
+        styledlg.TitleDesigner = _FakeDesignerBuiltin
         card_dialog._edit_template()
+        saved_as_user = docmod.is_user_card_template("lower_third")
     finally:
-        QMessageBox.information = original_info
-    check("内置模板不再强迫另存",
-          set(docmod.card_template_ids()) == before_templates,
+        styledlg.TitleDesigner = original_designer
+        docmod.delete_card_template("lower_third")
+    check("内置模板可直接改并保存为用户覆盖版", saved_as_user,
           docmod.card_template_ids())
     card_dialog.close()
 
@@ -2168,6 +2183,43 @@ def test_w3_designer():
         if library is not None:
             library.close()
         docmod.delete_card_template(comp_id)
+    application.processEvents()
+
+
+def test_template_new():
+    print("新建模板")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication, QInputDialog
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.templatelib import TemplateLibrary, USAGE_CHOICES
+
+    library = TemplateLibrary(None)
+    check("模板库有新建入口", library.new_button.text() == "新建…",
+          library.new_button.text())
+    edited = []
+    library.editor = lambda entry: edited.append(entry)
+    original_item = QInputDialog.getItem
+    original_text = QInputDialog.getText
+    QInputDialog.getItem = lambda *args, **kwargs: (USAGE_CHOICES[0][1], True)
+    QInputDialog.getText = lambda *args, **kwargs: ("测试新建模板", True)
+    new_id = ""
+    saved_ok = False
+    try:
+        library._new()
+        new_id = edited[0]["id"] if edited else ""
+        saved_ok = bool(new_id) and docmod.is_user_template(new_id)
+    finally:
+        QInputDialog.getItem = original_item
+        QInputDialog.getText = original_text
+        if new_id:
+            docmod.delete_template(new_id)
+        library.close()
+    check("新建字幕模板成功",
+          saved_ok and edited and edited[0]["usage"] == "subtitle", edited)
     application.processEvents()
 
 
@@ -4259,6 +4311,7 @@ def main():
     test_template_library()
     test_template_edit()
     test_w3_designer()
+    test_template_new()
     test_nameplate_template()
     test_api()
     test_settings()

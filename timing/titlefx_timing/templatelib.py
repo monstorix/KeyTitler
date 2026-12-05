@@ -137,8 +137,8 @@ class TemplateLibrary(QDialog):
         filter_row.addWidget(self.asset_box)
         filter_row.addStretch(1)
         hint = QLabel("双击：字幕模板套用到文档，图文卡模板新建一张卡。"
-                      "字幕/图文卡共用「标题设计器」；节点合成作为「合成引用」，"
-                      "其余是「程序化模板」，宿主 Inspector 只做预览。")
+                      "「新建…」从内置默认模板复制一份再编辑；编辑内置模板会保存为"
+                      "同名用户覆盖版（删除后回退内置）。字幕/图文卡共用「标题设计器」。")
         hint.setWordWrap(True)
         outer.addWidget(hint)
         outer.addLayout(filter_row)
@@ -155,6 +155,7 @@ class TemplateLibrary(QDialog):
         outer.addWidget(self.grid, 1)
 
         row = QDialogButtonBox()
+        self.new_button = row.addButton("新建…", QDialogButtonBox.ActionRole)
         self.apply_button = row.addButton("套用", QDialogButtonBox.AcceptRole)
         self.edit_button = row.addButton("编辑…", QDialogButtonBox.ActionRole)
         self.save_button = row.addButton("另存为…", QDialogButtonBox.ActionRole)
@@ -167,6 +168,7 @@ class TemplateLibrary(QDialog):
         row.addButton("关闭", QDialogButtonBox.RejectRole)
         row.accepted.connect(self._apply)
         row.rejected.connect(self.reject)
+        self.new_button.clicked.connect(self._new)
         self.edit_button.clicked.connect(self._edit)
         self.save_button.clicked.connect(self._save_current)
         self.rename_button.clicked.connect(self._rename)
@@ -263,6 +265,37 @@ class TemplateLibrary(QDialog):
         self.import_button.setEnabled(usage != "nameplate")
 
     # ---- 动作 ----
+    def _new(self) -> None:
+        """新建模板：选用途 + 名字，从内置默认模板复制一份，再进设计器编辑。"""
+        labels = [label for _usage, label in USAGE_CHOICES]
+        label, ok = QInputDialog.getItem(self, "新建模板", "用途：", labels, 0, False)
+        if not ok or not label:
+            return
+        usage = USAGE_CHOICES[labels.index(label)][0]
+        name, ok = QInputDialog.getText(self, "新建模板", "模板名字：")
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        if usage == "card":
+            base = docmod.load_card_template("lower_third")
+            new_id = docmod.unique_card_template_id(name)
+            docmod.save_card_template(new_id, base, name)
+        elif usage == "nameplate":
+            base = docmod.load_nameplate_template("default")
+            new_id = docmod.unique_nameplate_template_id(name)
+            docmod.save_nameplate_template(new_id, base, name)
+        else:
+            base = docmod.load_style("broadcast")
+            new_id = docmod.unique_template_id(name)
+            docmod.save_template(base, new_id, name)
+        self.saved_template = new_id
+        self.usage_box.setCurrentIndex(self.usage_box.findData(usage))
+        self.reload(select=new_id)
+        if self.editor is not None:
+            self.editor({"id": new_id, "builtin": False, "usage": usage})
+            self.reload(select=new_id)
+        self.note = "已新建%s模板「%s」" % (USAGE_LABEL[usage], name)
+
     def _edit(self) -> None:
         entry = self._entry()
         if entry is None or self.editor is None:

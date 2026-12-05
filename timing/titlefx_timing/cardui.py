@@ -103,7 +103,7 @@ class CardDialog(QDialog):
         self.save_template_button.clicked.connect(self._save_template)
         self.edit_template_button = QPushButton("编辑模板…")
         self.edit_template_button.setToolTip(
-            "用户模板可在统一标题设计器里改视觉；内置模板只读，可另存为用户模板后再编辑")
+            "在统一标题设计器里改视觉；内置模板改后保存为用户覆盖版，可直接重命名/删除")
         self.edit_template_button.clicked.connect(self._edit_template)
         template_row = QHBoxLayout()
         template_row.addWidget(self.template_box, 1)
@@ -295,18 +295,11 @@ class CardDialog(QDialog):
         QMessageBox.information(self, "存为模板", "已保存：\n%s" % path)
 
     def _edit_template(self) -> None:
-        """用户模板原地编辑；内置模板只读，需自定义时另存为用户模板。"""
+        """编辑卡片模板并保存；内置模板改后落到用户目录（同名覆盖，删除即回退内置）。"""
         template_id = self.template_box.currentData() or self._template_id
         template = docmod.load_card_template(template_id)
         if not template:
             QMessageBox.warning(self, "编辑模板", "当前卡片模板不存在。")
-            return
-        if not docmod.is_user_card_template(template_id):
-            QMessageBox.information(
-                self, "内置模板只读",
-                "内置模板是固定参考，不直接改。\n\n"
-                "需要自定义视觉时，用「存为模板…」另存为用户模板再编辑；\n"
-                "也可拖入宿主 Title，用「从时间线同步」接管文本与时间。")
             return
         from .styledlg import TitleDesigner
 

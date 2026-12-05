@@ -179,8 +179,8 @@ def template_ids(usage) -> list[str]                    # 模板库/下拉用
 - `StyleDialog` 改名「标题设计器」（`TitleDesigner` 别名），按 `usage` 显示用途：
   字幕/人名条文档页签、图文卡模板页签；窗口标题与顶部徽标统一。
 - 图文卡模板可直接编辑：卡片元数据（`mode/wrap/transition`）进左栏表单，
-  `full_template()` 写回 `card`；`CardDialog` 新增「编辑模板…」；内置模板只读，
-  需自定义时「另存为用户模板」再编辑，或拖入宿主 Title 由「从时间线同步」接管。
+  `full_template()` 写回 `card`；`CardDialog` 新增「编辑模板…」；内置模板可直接改，
+  保存为用户覆盖版；模板库新增「新建…」。
 - 资产分类：`template_asset()` 把引用 `composition` 的模板标为「合成引用」，
   其余为「程序化模板」；模板库新增资产筛选与徽标，设计器顶部同步标注。
 - 宿主 Inspector 只作预览：视觉改在标题设计器，卡片对话框只负责时间、字段、转场实例值。
