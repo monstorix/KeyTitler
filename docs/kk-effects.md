@@ -29,8 +29,17 @@
 脚本仍无 argv / 对话框。本轮上游更新集中在 UI（Resolve 风格 hover/pressed）、滚轮缩放、
 启动 trace、反向缓存解码，**命令层与插件 API 零变化**。
 
-结论不变：**上游不需要动**；能用的是“生成器 + 剪辑特效 + 关键帧”，不能用的是“脚本建节点图”。
-上游能力缺口仍未补。
+再对照上游 `docs/roadmap.md` 的「Now / Version 1.2」规划，与我们的命令层缺口**零交集**：
+
+- 1.2 待办集中在 OpenTimelineIO、planar tracker、音频特效、缺失转场/特效/生成器、
+  stabilization、fade curves、hover preview、text title layers、emoji、Inspector 音频选项、
+  settings 导入导出、vim keys —— 没有 `title.get` / `playhead.get` / `clip.duplicate` /
+  `preset.apply` / `subtitle.*` / `comp.*` / 脚本参数；
+- 唯一沾边的「插件 API 2」（第二输入、mask 输入、multi-pass）是明确 `- [ ]` 未做，
+  且即便落地也不补上面这些缺口。
+
+结论不变：**上游不需要动，也没有在推进这些缺口的计划**。能用的是“生成器 + 剪辑特效 + 关键帧”，
+不能用的是“脚本建节点图”。W4 继续暂缓是正确选择。
 
 ## 1. 可调用能力（有命令）
 

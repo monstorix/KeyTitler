@@ -221,7 +221,8 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
 8. **token 不进日志/仓库**：只读环境或本地文件，错误信息打码。
 9. **上游能力暂缓（2026-12-05 明确，再核 `13087de4` 仍无）**：`playhead.get` / `title.get` /
    `clip.duplicate` / `comp.*` / `transport.*` / 批量撤销分组等，上游仍在迭代，不主动推动、不在本地模拟；
-   W4 保持未启动。经验：用“当前帧新建 + 时间线批量接管”覆盖半联动需求，
+   W4 保持未启动。上游 `docs/roadmap.md` 的 1.2 待办亦无这些能力（见 `docs/kk-effects.md` §0），
+   印证暂缓是正确选择。经验：用“当前帧新建 + 时间线批量接管”覆盖半联动需求，
    不靠猜选择集或改工程 JSON 绕过。
 
 ## 13. 踩坑清单（按出现过的问题）
