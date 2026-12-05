@@ -602,7 +602,8 @@ def is_user_card_template(template_id: str) -> bool:
 def template_entries(usage: str | None = None) -> list:
     """统一模板清单：字幕样式 + 图文卡模板，供模板库一次列出。
 
-    返回 [{id, usage, name, source, builtin}]；同名时字幕与卡片各自独立。
+    返回 [{id, usage, name, source, builtin, asset, driver, presentation}]；
+    usage 只是资产归属，driver/presentation 描述它怎么发布；同名时各自独立。
     """
     entries = []
     if usage in (None, "", "subtitle"):
@@ -614,7 +615,9 @@ def template_entries(usage: str | None = None) -> list:
                             "name": str(template.get("name") or style_id),
                             "source": source,
                             "builtin": builtin,
-                            "asset": tplmod.template_asset(template)})
+                            "asset": tplmod.template_asset(template),
+                            "driver": tplmod.infer_driver(template),
+                            "presentation": tplmod.presentation_of(template)})
     if usage in (None, "", "card"):
         for card_id in card_template_ids():
             loaded = load_template(card_id, "card")
@@ -624,7 +627,9 @@ def template_entries(usage: str | None = None) -> list:
                             "name": str(template.get("name") or card_id),
                             "source": source,
                             "builtin": builtin,
-                            "asset": tplmod.template_asset(template)})
+                            "asset": tplmod.template_asset(template),
+                            "driver": tplmod.infer_driver(template),
+                            "presentation": tplmod.presentation_of(template)})
     if usage in (None, "", "nameplate"):
         for nameplate_id in nameplate_template_ids():
             template = load_nameplate_template(nameplate_id)
@@ -633,7 +638,9 @@ def template_entries(usage: str | None = None) -> list:
                             "name": str(template.get("name") or nameplate_id),
                             "source": "plugin" if builtin else "user",
                             "builtin": builtin,
-                            "asset": tplmod.template_asset(template)})
+                            "asset": tplmod.template_asset(template),
+                            "driver": tplmod.infer_driver(template),
+                            "presentation": tplmod.presentation_of(template)})
     return entries
 
 

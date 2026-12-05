@@ -2062,6 +2062,17 @@ def test_template_library():
     dialog.usage_box.setCurrentIndex(dialog.usage_box.findData("card"))
     check("模板库能只看图文卡", dialog.grid.count() == len(docmod.card_template_ids()),
           dialog.grid.count())
+    dialog.usage_box.setCurrentIndex(0)
+    dialog.driver_box.setCurrentIndex(dialog.driver_box.findData("single"))
+    check("模板库能按单条驱动筛选", dialog.grid.count() == len(
+        [entry for entry in entries if "single" in entry["driver"]]),
+        dialog.grid.count())
+    dialog.driver_box.setCurrentIndex(dialog.driver_box.findData("merged"))
+    check("模板库能按合并驱动筛选", dialog.grid.count() == len(
+        [entry for entry in entries if "merged" in entry["driver"]]),
+        dialog.grid.count())
+    dialog.driver_box.setCurrentIndex(0)
+    dialog.usage_box.setCurrentIndex(dialog.usage_box.findData("card"))
     dialog.grid.setCurrentRow(0)
     entry = dialog._entry()
     check("图文卡条目按用途识别", entry is not None and entry["usage"] == "card", entry)

@@ -27,6 +27,7 @@ THUMB = (176, 99)
 USAGE_LABEL = {"subtitle": "字幕", "card": "图文卡", "nameplate": "人名条"}
 USAGE_CHOICES = (("subtitle", "字幕模板"), ("card", "图文卡模板"),
                  ("nameplate", "人名条模板"))
+DRIVER_LABEL = {"sequence": "连续", "single": "单条", "merged": "合并"}
 
 # 卡片预览的示例内容：库里的缩略图不该是一片空白。
 CARD_SAMPLES = {
@@ -125,6 +126,12 @@ class TemplateLibrary(QDialog):
         self.usage_box.addItem("图文卡模板", "card")
         self.usage_box.addItem("人名条模板", "nameplate")
         self.usage_box.currentIndexChanged.connect(lambda _index: self.reload())
+        self.driver_box = QComboBox()
+        self.driver_box.addItem("全部驱动", "")
+        for key, label in DRIVER_LABEL.items():
+            self.driver_box.addItem(label, key)
+        self.driver_box.setToolTip("按模板的发布驱动筛选")
+        self.driver_box.currentIndexChanged.connect(lambda _index: self.reload())
         self.asset_box = QComboBox()
         self.asset_box.addItem("全部资产", "")
         self.asset_box.addItem("程序化模板", "procedural")
@@ -133,6 +140,8 @@ class TemplateLibrary(QDialog):
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("用途："))
         filter_row.addWidget(self.usage_box)
+        filter_row.addWidget(QLabel("驱动："))
+        filter_row.addWidget(self.driver_box)
         filter_row.addWidget(QLabel("资产："))
         filter_row.addWidget(self.asset_box)
         filter_row.addStretch(1)
@@ -184,15 +193,25 @@ class TemplateLibrary(QDialog):
     def _asset_filter(self) -> str:
         return str(self.asset_box.currentData() or "")
 
+    def _driver_filter(self) -> str:
+        return str(self.driver_box.currentData() or "")
+
     def reload(self, select: str = "") -> None:
         self.grid.clear()
         entries = docmod.template_entries(self._usage_filter() or None)
+        driver = self._driver_filter()
+        if driver:
+            entries = [entry for entry in entries
+                       if driver in (entry.get("driver") or [])]
         asset = self._asset_filter()
         if asset:
             entries = [entry for entry in entries if entry.get("asset") == asset]
         for entry in entries:
-            label = "%s  [%s]" % (
-                entry["name"], USAGE_LABEL.get(entry["usage"], entry["usage"]))
+            drivers = "/".join(DRIVER_LABEL.get(key, key)
+                               for key in (entry.get("driver") or []))
+            label = "%s  [%s%s]" % (
+                entry["name"], USAGE_LABEL.get(entry["usage"], entry["usage"]),
+                " · " + drivers if drivers else "")
             if entry.get("asset") == "composition":
                 label += " · 合成"
             if not entry["builtin"]:
@@ -203,6 +222,7 @@ class TemplateLibrary(QDialog):
             item.setData(Qt.UserRole + 1, entry["builtin"])
             item.setData(Qt.UserRole + 2, entry["usage"])
             item.setData(Qt.UserRole + 3, entry.get("asset") or "procedural")
+            item.setData(Qt.UserRole + 4, entry.get("driver") or [])
             item.setToolTip("%s（%s%s%s）" % (
                 entry["id"], USAGE_LABEL.get(entry["usage"], entry["usage"]),
                 "，内置" if entry["builtin"] else "，用户模板",

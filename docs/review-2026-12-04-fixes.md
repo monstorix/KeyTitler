@@ -453,3 +453,11 @@ python3 -B ../dev.kinoklip.titlefx/scripts/titlefx_bridge_selftest.py # 34 项
 - 顺带修正逐条字幕底板的出入场基准：之前把句子起点又加了一次，现在按剪辑内
   偏移 0 计算。
 - 自检仍 **769** 项全过。
+
+## P3.1 模板库按驱动筛选（2026-12-06）
+
+- `doc.template_entries()` 为每条模板补 `driver`/`presentation`（由
+  `template.infer_driver()` 推断，旧模板没有 `driver` 时按 usage/card 元数据映射）。
+- 模板库新增“驱动”筛选（连续 / 单条 / 合并），条目徽标加上驱动；用途筛选保留，
+  因为套用、新建卡、派生仍按资产归属走。
+- 测试覆盖两种驱动筛选；自检 **771** 项全过。
