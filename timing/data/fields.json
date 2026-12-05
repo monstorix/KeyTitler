@@ -49,7 +49,8 @@
       { "key": "align", "label": "对齐", "type": "combo",
         "options": [["左", "left"], ["中", "center"], ["右", "right"]] },
       { "key": "lineSpacing", "label": "行距 %", "type": "int", "min": 50, "max": 300 },
-      { "key": "tracking", "label": "字距 %", "type": "int", "min": -50, "max": 200 }
+      { "key": "tracking", "label": "字距 %", "type": "int", "min": -50, "max": 200 },
+      { "key": "wrap", "label": "每行字数", "type": "int", "min": 0, "max": 60 }
     ],
     "shape": [
       { "key": "enabled", "label": "显示", "type": "bool" },

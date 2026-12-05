@@ -246,9 +246,9 @@ class CanvasEditor(QWidget):
         if element.get("kind") == "shape":
             return self.lines
         fixed = str(element.get("text") or "").strip()
-        if fixed:
-            return tuple(fixed.splitlines()) or self.lines
-        return self.lines
+        lines = tuple(fixed.splitlines()) if fixed else self.lines
+        width = int(element.get("wrap") or 0)
+        return _wrap_preview(lines, width) if width > 0 else lines
 
     def handle_at(self, pos: QPointF) -> int:
         """选中的形状上，哪个控制点被按到（-1 = 没有）。"""
@@ -644,3 +644,18 @@ class CanvasEditor(QWidget):
         while "el%d" % index in used:
             index += 1
         return "el%d" % index
+
+
+def _wrap_preview(lines, width: int) -> tuple:
+    """设计器里的折行预览；发布时 publish 会再按同一字数折一次。"""
+    out = []
+    for line in lines:
+        text = str(line)
+        while len(text) > width:
+            cut = max(text.rfind(mark, 0, width + 1)
+                      for mark in ("，", "。", "、", "；", "：", "！", "？", " "))
+            cut = cut + 1 if cut > 0 else width
+            out.append(text[:cut])
+            text = text[cut:]
+        out.append(text)
+    return tuple(out)

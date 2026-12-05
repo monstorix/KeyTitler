@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""「字幕样式」对话框：双栏模板编辑器。
+"""「字幕样式」对话框：三栏模板编辑器。
 
-左边是**输出剪辑**列表（字幕 / 人名条，来自模板的 `clips`），右边是选中剪辑的
-绑定信息、组位置、动效、**图层列表**（可增删/排序）与当前图层的字段——字段由
+左栏是**输出剪辑**（来自模板的 `clips`）与当前剪辑的图层列表；中间是可编辑
+画布与模板时间条；右栏是选中剪辑/元素的绑定、位置、动效、字段——字段由
 `data/fields.json` 描述，所以加属性只改 JSON。
 
 结构改动（增删剪辑/图层、改顺序）会把整份模板落成 `{"template": …}`；
@@ -551,6 +551,8 @@ class ClipPage(QWidget):
                                    {"animation": self.draft.get("animation") or ""}, self,
                                    columns=1)
         self.anim_form.changed.connect(self.changed)
+        self.anim_custom = isinstance(self.draft.get("animation"), dict)
+        self.anim_form.changed.connect(self._anim_form_changed)
         self.anim_section = Section("动效", body, expanded=False)
         self.anim_section.add_widget(self.anim_form)
         inner.addWidget(self.anim_section)
@@ -898,11 +900,17 @@ class ClipPage(QWidget):
         self.changed.emit()
 
     # ---- 结果 ----
+    def _anim_form_changed(self) -> None:
+        # 用户从下拉里换了预设，就以预设为准，丢掉时间条微调的帧数。
+        self.anim_custom = False
+
     def _sync(self, global_fields: bool = True) -> None:
         self._flush()
         if global_fields:
             self.draft["layout"] = self.layout_form.values()
-            self.draft["animation"] = self.anim_form.values().get("animation", "")
+            name = self.anim_form.values().get("animation", "")
+            if not self.anim_custom:
+                self.draft["animation"] = name
         values = self.clip_form.values()
         clip = self._clip_by_id()
         if values.get("name"):
@@ -953,6 +961,138 @@ def _sample_lines(document) -> tuple:
 
 USAGE_NAMES = {"subtitle": "字幕", "card": "图文卡", "nameplate": "人名条"}
 ASSET_NAMES = {"procedural": "程序化模板", "composition": "合成引用"}
+
+
+class TemplateTimeline(QWidget):
+    """模板的入场/出场时间条：拖两端手柄改淡入淡出帧数。
+
+    模板动效原本只能选一个预设名；这里允许在不换预设的前提下微调
+    in_frames/out_frames，发布器仍然用同一套关键帧。
+    """
+
+    changed = Signal(int, int)
+
+    MARGIN = 10
+    TOTAL = 3.0
+
+    def __init__(self, fps: float = 25.0, parent=None):
+        super().__init__(parent)
+        self.fps = float(fps or 25.0)
+        self.in_frames = 0
+        self.out_frames = 0
+        self.dragging = ""
+        self.setMinimumHeight(58)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setToolTip("拖动两端调整入场/出场；模板动效仍按时长取关键帧")
+
+    def sizeHint(self) -> QSize:
+        return QSize(420, 58)
+
+    def set_values(self, in_frames: int, out_frames: int, fps: float | None = None) -> None:
+        if fps:
+            self.fps = float(fps)
+        limit = int(self.TOTAL * self.fps * 0.45)
+        self.in_frames = max(0, min(limit, int(in_frames or 0)))
+        self.out_frames = max(0, min(limit, int(out_frames or 0)))
+        self.update()
+
+    def apply_frames(self, in_frames: int, out_frames: int) -> None:
+        self.set_values(in_frames, out_frames)
+        self.changed.emit(self.in_frames, self.out_frames)
+
+    def _x(self, seconds: float) -> float:
+        usable = max(1.0, self.width() - 2 * self.MARGIN)
+        return self.MARGIN + usable * max(0.0, min(self.TOTAL, seconds)) / self.TOTAL
+
+    def _seconds(self, x: float) -> float:
+        usable = max(1.0, self.width() - 2 * self.MARGIN)
+        return max(0.0, min(1.0, (x - self.MARGIN) / usable)) * self.TOTAL
+
+    def _handles(self) -> tuple:
+        end = self.TOTAL - self.out_frames / self.fps
+        return self._x(self.in_frames / self.fps), self._x(end)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        frame = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        painter.setPen(QPen(QColor("#2d3442")))
+        painter.setBrush(QColor("#151922"))
+        painter.drawRoundedRect(frame, 6, 6)
+
+        for step in range(7):
+            x = self._x(step * 0.5)
+            painter.setPen(QPen(QColor("#2d3442"), 1))
+            painter.drawLine(QPointF(x, 20), QPointF(x, self.height() - 8))
+            painter.setPen(QColor("#7b8497"))
+            font = painter.font()
+            font.setPointSize(7)
+            painter.setFont(font)
+            painter.drawText(QRectF(x - 16, 4, 32, 14), Qt.AlignCenter,
+                             "%.1fs" % (step * 0.5))
+
+        in_x = self._x(self.in_frames / self.fps)
+        out_x = self._x(self.TOTAL - self.out_frames / self.fps)
+        top = 22
+        bottom = self.height() - 10
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(59, 130, 246, 90))
+        painter.drawRect(QRectF(self.MARGIN, top, in_x - self.MARGIN, bottom - top))
+        painter.setBrush(QColor(245, 158, 11, 90))
+        painter.drawRect(QRectF(out_x, top, self._x(self.TOTAL) - out_x, bottom - top))
+
+        for x, color in ((in_x, QColor("#60a5fa")), (out_x, QColor("#fbbf24"))):
+            painter.setPen(QPen(color, 2))
+            painter.drawLine(QPointF(x, top - 4), QPointF(x, bottom + 2))
+            painter.setBrush(color)
+            painter.drawEllipse(QPointF(x, bottom + 2), 4, 4)
+
+        painter.setPen(QColor("#c7cedb"))
+        font = painter.font()
+        font.setPointSize(8)
+        painter.setFont(font)
+        painter.drawText(QRectF(self.MARGIN + 4, top + 2, 240, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                         "入场 %.2fs · 出场 %.2fs" % (self.in_frames / self.fps,
+                                                       self.out_frames / self.fps))
+
+    def _hit(self, x: float) -> str:
+        in_x, out_x = self._handles()
+        if abs(x - in_x) <= 8:
+            return "in"
+        if abs(x - out_x) <= 8:
+            return "out"
+        return ""
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.dragging = self._hit(event.position().x())
+            if self.dragging:
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if not self.dragging:
+            super().mouseMoveEvent(event)
+            return
+        seconds = self._seconds(event.position().x())
+        if self.dragging == "in":
+            self.in_frames = max(0, int(round(seconds * self.fps)))
+        else:
+            self.out_frames = max(0, int(round((self.TOTAL - seconds) * self.fps)))
+        limit = int(self.TOTAL * self.fps * 0.45)
+        self.in_frames = min(limit, self.in_frames)
+        self.out_frames = min(limit, self.out_frames)
+        self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.dragging:
+            self.dragging = ""
+            self.changed.emit(self.in_frames, self.out_frames)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class StyleDialog(QDialog):
@@ -1109,6 +1249,9 @@ class StyleDialog(QDialog):
         self.canvas.changed.connect(self._canvas_restored)
         self.canvas.setMinimumWidth(460)
         right_layout.addWidget(self.canvas, 1)
+        self.timeline = TemplateTimeline(getattr(document, "fps", 25.0), right)
+        self.timeline.changed.connect(self._timeline_changed)
+        right_layout.addWidget(self.timeline)
         np_page = QWidget(self)
         np_layout = QVBoxLayout(np_page)
         np_layout.setContentsMargins(0, 0, 0, 0)
@@ -1315,6 +1458,7 @@ class StyleDialog(QDialog):
                             snapshot=lambda: self.canvas.snapshot())
             page.changed.connect(self._refresh_shared)
             page.selected.connect(self.canvas.set_selected)
+            page.anim_form.changed.connect(lambda page=page: self._sync_timeline(page))
             self.stack.addWidget(page)
             self.page_for[clip["id"]] = page
         return page
@@ -1362,12 +1506,35 @@ class StyleDialog(QDialog):
             self._mount_layers(page)
             self.canvas.set_lines(page.lines)
             self.canvas.set_template(page.draft, page.clip_id)
+            self._sync_timeline(page)
         else:
             self.stack.setCurrentWidget(self.np_container)
             self._mount_layers(self.np_page)
             self.canvas.set_lines(self.np_page.lines)
             self.canvas.set_template(self.np_page.draft, "nameplate")
+            self._sync_timeline(self.np_page)
         self._refresh_shared()
+
+    def _sync_timeline(self, page) -> None:
+        anim = docmod.load_animation((page.draft or {}).get("animation"))
+        anim = anim if isinstance(anim, dict) else {}
+        self.timeline.set_values(int(anim.get("in_frames") or 0),
+                                 int(anim.get("out_frames") or 0),
+                                 getattr(self.document, "fps", 25.0))
+
+    def _timeline_changed(self, in_frames: int, out_frames: int) -> None:
+        page = getattr(self, "sub_page", None)
+        if page is None:
+            return
+        page._sync()
+        anim = docmod.load_animation((page.draft or {}).get("animation"))
+        anim = dict(anim) if isinstance(anim, dict) else {}
+        anim["in_frames"] = int(in_frames)
+        anim["out_frames"] = int(out_frames)
+        anim["name"] = str(page.anim_form.values().get("animation") or "")
+        page.draft["animation"] = anim
+        page.anim_custom = True
+        page.changed.emit()
 
     def _warn_clip(self, text: str) -> None:
         self.clip_warning.setText(text)

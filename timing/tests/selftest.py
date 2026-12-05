@@ -1035,6 +1035,17 @@ def test_dialog():
     after = form.widgets["size"].value()
     check("撤销后右栏表单同步", after == before, (before, after))
 
+    dialog.timeline.apply_frames(10, 6)
+    animation = dialog.sub_page.draft.get("animation")
+    check("时间条写入动效",
+          isinstance(animation, dict) and animation.get("in_frames") == 10
+          and animation.get("out_frames") == 6, animation)
+    saved = dialog.override()
+    saved_anim = saved.get("animation") or (saved.get("template") or {}).get("animation")
+    check("时间条动效进入覆盖",
+          isinstance(saved_anim, dict) and saved_anim.get("in_frames") == 10,
+          saved_anim)
+
     dialog.apply_button.click()
     check("应用按钮会接受", dialog.result() == int(dialog.DialogCode.Accepted), dialog.result())
     for window in (dialog, guard):
@@ -4336,6 +4347,19 @@ def test_slots_and_drivers():
         publish.publish(kino, document)
         texts = [item.get("text") for item in kino.named("title.layer_add")]
         check("字幕额外层用槽位取字", "录播" in texts, texts)
+
+        block_style["elements"][0]["wrap"] = 4
+        document = make_doc("block", 1)
+        document.cues[0].text = "一二三四五六七八九十"
+        kino = FakeKino(tracks=("V1", "V2"))
+        publish.publish(kino, document)
+        wraps = [str(item.get("text") or "") for item in kino.named("title.layer_add")]
+        wraps = [text for text in wraps if "\n" in text]
+        check("按每行字数折行",
+              bool(wraps) and all(len(line) <= 4
+                                  for text in wraps for line in text.splitlines()),
+              wraps[:1])
+        block_style["elements"][0].pop("wrap", None)
     finally:
         docmod.load_style = original_style
 

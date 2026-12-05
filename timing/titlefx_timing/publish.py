@@ -527,10 +527,8 @@ class _Session:
         支持 `cue.text` / `cue.speaker` / `cue.speaker.name` / `cue.speaker.title` /
         `fixed:…`，这样人名条该一行还是两行由数据决定，不由代码写死。
         """
-        if element is not None and tplmod.slot_of(element):
-            return self.element_text(element, cue=cue, clip=clip)
-        bind = (element or {}).get("bind") or (clip or {}).get("bind") or "cue.text"
-        return self.text_for_bind(bind, cue.speaker, cue)
+        return self.element_text(element, cue=cue, clip=clip,
+                                 speaker=str(cue.speaker or ""))
 
     def element_text(self, element: dict | None, cue=None, clip: dict | None = None,
                      speaker: str = "", inherit_bind: bool = True) -> str:
@@ -551,13 +549,18 @@ class _Session:
                                     strip=self.doc.clean_punctuation, speaker=speaker)
             if raw in (None, ""):
                 raw = element.get("text")
-            return _value_text(raw, slot.get("prefix") or "")
+            text = _value_text(raw, slot.get("prefix") or "")
+            wrap = int(element.get("wrap") or 0)
+            return _wrap_card_text(text, wrap) if wrap > 0 else text
         bind = element.get("bind")
         if not bind and inherit_bind:
             bind = (clip or {}).get("bind")
         if not bind:
-            return str(element.get("text") or "")
-        return self.text_for_bind(bind, speaker, cue)
+            text = str(element.get("text") or "")
+        else:
+            text = self.text_for_bind(bind, speaker, cue)
+        wrap = int(element.get("wrap") or 0)
+        return _wrap_card_text(text, wrap) if wrap > 0 else text
 
     def text_for_bind(self, bind: str, speaker: str = "", cue=None) -> str:
         """按绑定取文本；speaker 用于人名条（没有 cue 的场合）。"""
@@ -622,7 +625,7 @@ class _Session:
                       text: dict | None = None, clip: dict | None = None) -> int:
         """一句 = 基础层的副本 + 文本 + 显隐（及可选动画）关键帧。"""
         layer = self.call("title.layer_add", clip=clip_id, duplicate=0,
-                          text=self.shown(cue, clip))
+                          text=self.shown(cue, clip, text))
         layer_id = int(layer.get("layer") or 0)
         if layer_id <= 0:
             raise KinoError("publish", "title.layer_add 没有返回图层 id")
@@ -2402,7 +2405,9 @@ def _card_text(card, element: dict, fields: dict | None = None, cue=None) -> str
             value = _slot_value(slot.get("fallback"), data, cue)
         if value in (None, ""):
             value = element.get("text")
-        return _value_text(value, slot.get("prefix") or "")
+        text = _value_text(value, slot.get("prefix") or "")
+        wrap = int(element.get("wrap") or 0)
+        return _wrap_card_text(text, wrap) if wrap > 0 else text
     value = None
     element_id = element.get("id")
     if element_id in (data or {}):
@@ -2425,7 +2430,8 @@ def _card_text(card, element: dict, fields: dict | None = None, cue=None) -> str
         text = str(value)
     if text and element.get("prefix"):
         text = str(element["prefix"]) + text
-    return text
+    wrap = int(element.get("wrap") or 0)
+    return _wrap_card_text(text, wrap) if wrap > 0 else text
 
 
 def _wrap_card_text(text: str, width) -> str:
