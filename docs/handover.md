@@ -1,4 +1,4 @@
-# KeyTitler 项目交接与记忆（2026-12-03）
+# KeyTitler 键幕 项目交接与记忆（2026-12-03）
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；GitHub 仓库名暂未改；**SHA-256 对象格式**，需 git ≥ 2.42）。

@@ -59,9 +59,9 @@ EOF
     cat > "$APPS/keytitler.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=KeyTitler
+Name=KeyTitler 键幕
 Name[en]=KeyTitler
-Comment=键盘打轴的字幕设计与录入
+Comment=字幕打轴、设计与图文卡发布
 GenericName=Subtitle timing and design
 Exec=$BIN/keytitler-timing
 Icon=keytitler
@@ -78,7 +78,7 @@ EOF
         && gtk-update-icon-cache -q "$PREFIX/share/icons/hicolor" 2>/dev/null || true
 
     say "已安装到 $SHARE"
-    say "启动：桌面菜单搜「KeyTitler」，或终端 $BIN/keytitler-timing"
+    say "启动：桌面菜单搜「KeyTitler 键幕」，或终端 $BIN/keytitler-timing"
     if ! printf '%s' ":$PATH:" | grep -q ":$BIN:"; then
         say "提示：$BIN 不在 PATH 里，想用命令启动就把它加进去"
     fi

@@ -391,7 +391,7 @@ class Waveform(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("KeyTitler %s" % build_label())
+        self.setWindowTitle("KeyTitler 键幕 %s" % build_label())
         self.resize(1280, 760)
         self.document = docmod.Document()
         docmod.apply_language(self.document.language)
@@ -1848,7 +1848,7 @@ class MainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         name = os.path.basename(self.document.path) if self.document.path else "未命名"
-        self.setWindowTitle("%s%s · KeyTitler · %s" % ("*" if self.dirty else "", name, build_label()))
+        self.setWindowTitle("%s%s · KeyTitler 键幕 · %s" % ("*" if self.dirty else "", name, build_label()))
 
     # ------------------------------------------------------------------ 历史与粘贴
     @staticmethod
@@ -2176,8 +2176,10 @@ class MainWindow(QMainWindow):
 
     def show_about(self) -> None:
         QMessageBox.about(
-            self, "关于 KeyTitler",
-            "KeyTitler — 键盘打轴的字幕设计与录入软件\n\n插件目录：%s\n样式目录：%s\n本文档：%s"
+            self, "关于 KeyTitler 键幕",
+            "KeyTitler 键幕 — 字幕的时间与样子\n\n"
+            "打轴、字幕设计、图文卡与发布，都在同一份文档里完成。\n\n"
+            "插件目录：%s\n样式目录：%s\n本文档：%s"
             % (docmod.PLUGIN_DIR, docmod.STYLE_DIR,
                self.document.path or "（还没保存）"))
 

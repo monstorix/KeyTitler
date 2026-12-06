@@ -1,4 +1,4 @@
-# KeyTitler 字幕特效
+# KeyTitler 键幕 字幕特效
 
 Kinoklip 的**字幕特效渲染资产包**：4 个着色器（扫显 / 外发光 / 渐变填充 / 故障）。
 配套的 KeyTitler 打轴台（`titlefx/timing`）负责编辑、打轴与发布；本插件只提供渲染端资产与

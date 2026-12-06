@@ -1,10 +1,10 @@
-# KeyTitler — 键盘打轴的字幕设计与录入
+# KeyTitler 键幕 — 字幕的时间与样子
 
-KeyTitler 是给 [Kinoklip](https://github.com/monstorix/KeyTitler) 用的字幕工具：一个只提供渲染资产的
+KeyTitler 键幕是给 [Kinoklip](https://github.com/monstorix/KeyTitler) 用的字幕工具：一个只提供渲染资产的
 插件，加一个以键盘打轴为中心的打轴台。编辑对着粗剪按回车打点，文字、时间与样式一次做完，
 发布后就是时间线上的 Title 剪辑，不需要再拖位置。
 
-名字里的 Key 指键盘：连续打轴时手不离开键盘，空格播放、回车收句、Shift+Enter 留白、
+Key 指键盘：连续打轴时手不离开键盘，空格播放、回车收句、Shift+Enter 留白、
 Ctrl+N 新建，波形与画布只做校对。
 
 仓库：<https://github.com/monstorix/KeyTitler>（GitHub 上的仓库名暂未改；本项目自称 KeyTitler）。
