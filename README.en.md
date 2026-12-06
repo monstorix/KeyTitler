@@ -15,10 +15,10 @@ Ctrl+N creates a new cue, and the waveform and canvas are there only for checkin
 Repo: <https://github.com/monstorix/KeyTitler>.
 The initial import is in **SHA-256** object format, so no special setup is needed after cloning; older SHA-1 toolchains need git ≥ 2.42.
 
-**If you are taking over, read [`docs/handover.md`](docs/handover.en.md) first**: architecture, command contracts, release process, key decisions,
+**If you are taking over, read [`docs/handover.en.md`](docs/handover.en.md) first**: architecture, command contracts, release process, key decisions,
 the pitfall list, open TODOs and "the first step after taking over".
 
-**Goals and boundaries are governed by [`docs/goal-and-scope.md`](docs/goal-and-scope.en.md)** (the one-sentence goal, the north-star metric, the three invariants,
+**Goals and boundaries are governed by [`docs/goal-and-scope.en.md`](docs/goal-and-scope.en.md)** (the one-sentence goal, the north-star metric, the three invariants,
 and the fences cut away from LibreTitle). What follows is only the operator's manual.
 
 Everything is produced here, **not inside the Kinoklip source tree**; no Kinoklip source code is modified.
