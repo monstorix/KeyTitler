@@ -14,9 +14,7 @@
 2. **KeyTitler 打轴台**（`timing/`）：独立 PySide6 工具，键盘打轴。读粗剪时间轴的音频、对齐稿件、打轴，
    再通过 Local Control 把字幕"发布"成 Kinoklip 的时间线剪辑。
 
-**北极星**：编辑在打轴台里把"文字—时间—样式"一次做完，发布后不再回 Kinoklip 拖位置。KeyTitler 是独立项目，不是 Kinoklip 官方组件；当前只适配 Kinoklip，命令层与数据层保持独立。
-
-插件 id 为 `io.github.monstorix.keytitler`（旧 `dev.kinoklip.keytitler` 的工程特效引用会失效）。
+**北极星**：编辑在打轴台里把"文字—时间—样式"一次做完，发布后不再回 Kinoklip 拖位置。KeyTitler 以独立插件身份接入 Kinoklip：插件 id 为 `io.github.monstorix.keytitler`，打轴台是独立程序；两者都不改宿主源码。旧 `dev.kinoklip.keytitler` 的工程特效引用会失效，需要重新挂。
 详细目标/边界见 `docs/goal-and-scope.md`。
 
 ## 2. 目录地图（接手先看这些）

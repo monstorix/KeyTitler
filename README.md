@@ -1,14 +1,14 @@
 # KeyTitler 键幕 — 字幕打轴与图文编排
 
-KeyTitler 键幕是面向 [Kinoklip](https://github.com/SeniorMatt/kinoklip) 的独立字幕工具：一个提供渲染资产的
-插件，加一个以键盘打轴为中心的打轴台。当前版本只适配 Kinoklip；核心数据与命令层保持独立，
-不排除以后适配其他宿主。编辑对着粗剪按回车打点，文字、时间与样式一次做完，发布后就是时间线
-上的 Title 剪辑，不需要再拖位置。
+KeyTitler 键幕是一款以键盘打轴为中心的字幕工具，由两部分组成：一个面向
+[Kinoklip](https://github.com/SeniorMatt/kinoklip) 的标题渲染插件，和一个负责听打、对轴与发布的打轴台。
+插件以独立命名空间 `io.github.monstorix.keytitler` 发布，直接装进 Kinoklip。编辑对着粗剪按回车打点，
+文字、时间与样式一次做完，发布后就是时间线上的 Title 剪辑，不需要再拖位置。
 
 Key 指键盘：连续打轴时手不离开键盘，空格播放、回车收句、Shift+Enter 留白、
 Ctrl+N 新建，波形与画布只做校对。
 
-仓库：<https://github.com/monstorix/KeyTitler>。本项目是独立项目，不是 Kinoklip 官方组件。
+仓库：<https://github.com/monstorix/KeyTitler>。
 初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；老的 SHA-1 工具链需 git ≥ 2.42。
 
 **接手先读 [`docs/handover.md`](docs/handover.md)**：架构、命令契约、发布流程、关键决策、
@@ -135,7 +135,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zi
 
 ## 插件地址与旧标识
 
-插件 id 是 `io.github.monstorix.keytitler`，不是 Kinoklip 官方命名空间。安装脚本会把旧目录
+插件 id 是 `io.github.monstorix.keytitler`，使用项目自己的命名空间。安装脚本会把旧目录
 `dev.kinoklip.keytitler` 一并清掉；旧工程里引用 `plugin:dev.kinoklip.keytitler/...` 的特效需要重新挂。
 
 以下内部标识暂不改，避免破坏既有工程、模板与安装：
