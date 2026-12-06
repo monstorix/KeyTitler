@@ -1,4 +1,4 @@
-# KeyTitler 键幕 — 字幕的时间与样子
+# KeyTitler 键幕 — 字幕打轴与图文编排
 
 KeyTitler 键幕是给 [Kinoklip](https://github.com/monstorix/KeyTitler) 用的字幕工具：一个只提供渲染资产的
 插件，加一个以键盘打轴为中心的打轴台。编辑对着粗剪按回车打点，文字、时间与样式一次做完，

@@ -2177,7 +2177,7 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         QMessageBox.about(
             self, "关于 KeyTitler 键幕",
-            "KeyTitler 键幕 — 字幕的时间与样子\n\n"
+            "KeyTitler 键幕 — 字幕打轴与图文编排\n\n"
             "打轴、字幕设计、图文卡与发布，都在同一份文档里完成。\n\n"
             "插件目录：%s\n样式目录：%s\n本文档：%s"
             % (docmod.PLUGIN_DIR, docmod.STYLE_DIR,

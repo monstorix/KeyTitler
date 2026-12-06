@@ -61,7 +61,7 @@ EOF
 Type=Application
 Name=KeyTitler 键幕
 Name[en]=KeyTitler
-Comment=字幕打轴、设计与图文卡发布
+Comment=字幕打轴、图文编排与发布
 GenericName=Subtitle timing and design
 Exec=$BIN/keytitler-timing
 Icon=keytitler
