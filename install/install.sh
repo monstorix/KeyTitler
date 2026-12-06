@@ -85,13 +85,15 @@ EOF
 }
 
 do_uninstall() {
-    rm -rf "$SHARE"
+    # 只删程序与插件；$SHARE/templates 是用户模板，保留。
+    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.keytitle" "$SHARE/dev.kinoklip.titlefx"
+    rmdir "$SHARE" 2>/dev/null || true
     rm -f "$BIN/keytitle-timing" "$BIN/titlefx-timing" \
           "$APPS/keytitle.desktop" "$APPS/titlefx-timing.desktop" \
           "$ICONS/keytitle.svg" "$ICONS/titlefx-timing.svg"
     command -v update-desktop-database >/dev/null 2>&1 \
         && update-desktop-database "$APPS" 2>/dev/null || true
-    say "已卸载。你的 .titlefx.json 文档和 Kinoklip 工程没有被碰。"
+    say "已卸载。你的 .titlefx.json 文档、用户模板和 Kinoklip 工程没有被碰。"
 }
 
 case "$ACTION" in
