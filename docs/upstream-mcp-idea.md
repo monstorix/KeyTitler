@@ -8,7 +8,11 @@ Add MCP access to title, subtitle, and timeline context:
 - Return the current playhead frame/timecode, selected clips and tracks, and active timeline; a lightweight change feed would also let clients stop polling.
 - List subtitle tracks and read or write their cues (start, end, text) through the existing subtitle objects.
 
-On the write side the same gap remains: batch execution with one undo step, clip duplication, track delete/move, and undo/redo state are missing, so clients rebuild objects and flood the undo stack.
+The same gap appears on the write side:
+
+- Batch execution with one undo step, so a client can update many objects as a single transaction.
+- Undo/redo that a client can inspect and invoke, so it can tell whether that transaction is still reversible and step back if not.
+- Clip duplication and track delete/move, so it can reorganize existing work instead of rebuilding it.
 
 ## What would it help you with?
 
