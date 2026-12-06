@@ -1,52 +1,59 @@
-# Title FX — 给 Kinoklip 用的特效字幕插件（独立工作目录）
+# KeyTitle — 键盘打轴的字幕设计与录入
 
-仓库：<https://github.com/monstorix/KeyTitler>（初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；
-老的 SHA-1 工具链需 git ≥ 2.42）。
+KeyTitle 是给 [Kinoklip](https://github.com/monstorix/KeyTitler) 用的字幕工具：一个只提供渲染资产的
+插件，加一个以键盘打轴为中心的打轴台。编辑对着粗剪按回车打点，文字、时间与样式一次做完，
+发布后就是时间线上的 Title 剪辑，不需要再拖位置。
+
+名字里的 Key 指键盘：连续打轴时手不离开键盘，空格播放、回车收句、Shift+Enter 留白、
+Ctrl+N 新建，波形与画布只做校对。
+
+仓库：<https://github.com/monstorix/KeyTitler>（GitHub 上的仓库名暂未改；本项目自称 KeyTitle）。
+初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；老的 SHA-1 工具链需 git ≥ 2.42。
 
 **接手先读 [`docs/handover.md`](docs/handover.md)**：架构、命令契约、发布流程、关键决策、
-踩坑清单、待办与"接手第一步"。
+踩坑清单、待办与“接手第一步”。
 
 **目标与边界以 [`docs/goal-and-scope.md`](docs/goal-and-scope.md) 为准**（一句话目标、北极星指标、三个不变量、
 从 LibreTitle 拆掉的围栏）。下面只是操作手册。
 
-这里是全部产出，**不在 Kinoklip 源码目录里**：Kinoklip 只当它是"装好的插件"，源码一行没改。
+这里是全部产出，**不在 Kinoklip 源码目录里**：Kinoklip 只当它是“装好的插件”，源码一行没改。
 
 ```
-titlefx/
-  dev.kinoklip.titlefx/            插件本体（文件夹形态，可直接装）
-    plugin.json                     清单：4 个着色器（无脚本 / 预设）
-    effects/                        扫显、外发光、渐变填充、故障
-    styles/                         样式字典（打轴台读取）
-    templates/                      图文卡模板（打轴台读取）
-    docs/readme.md                  使用说明（安装、着色器、与打轴台的配合）
+titlefx/                             仓库目录（历史名，暂未改）
+  dev.kinoklip.keytitle/             插件本体（文件夹形态，可直接装）
+    plugin.json                      清单：4 个着色器（无脚本 / 预设）
+    effects/                         扫显、外发光、渐变填充、故障
+    styles/                          样式字典（打轴台读取）
+    templates/                       图文卡模板（打轴台读取）
+    docs/readme.md                   使用说明（安装、着色器、与打轴台的配合）
   docs/
-    goal-and-scope.md               **唯一权威**：目标、北极星指标、三个不变量、从 LibreTitle 拆掉的围栏
-    subtitle-plugin-evaluation.md   评估报告：KinoKlip 插件接口能做什么、做不了什么、为什么这样设计
-    timing-app-spec.md              打轴台规格（声从粗剪来、发布语义、手势、验收）
-    animated-elements.md            动画入场 / 人名条 / 每句独立底板：路征、风险、分期
-    element-model.md                模板元素模型（元素数组 + 相对定位 + 字段表窗口）：研判与三步计划
-    template-editor-ux.md           模板编辑器双栏方案（输出剪辑 / 图层 / 合成预览）与分期
-    plate-media.md                  动画底板（带 Alpha 素材）可行性：命令、约束、P1 方案
-    visual-editor.md                可视化模板编辑（画布拖柄/工具/吸附）与模板库：研判与分期
-    rules.md                        规则模块：按语言一份配置（断句/禁则/标签/职务词）与用户覆盖
-    manuscript-api.md               稿件系统 API 对接研判：接口、映射、客户端与同步策略
-    handover.md                     交接：架构、契约、决策、踩坑、待办（接手先读）
-    kk-effects.md                   借 Kinoklip 特效：剪辑特效链/OFX/DCTL/节点合成的能力与边界
+    goal-and-scope.md                **唯一权威**：目标、北极星指标、三个不变量、从 LibreTitle 拆掉的围栏
+    subtitle-plugin-evaluation.md    评估报告：Kinoklip 插件接口能做什么、做不了什么、为什么这样设计
+    timing-app-spec.md               打轴台规格（声从粗剪来、发布语义、手势、验收）
+    animated-elements.md             动画入场 / 人名条 / 每句独立底板：路径、风险、分期
+    element-model.md                 模板元素模型（元素数组 + 相对定位 + 字段表窗口）
+    template-editor-ux.md            标题设计器的工作流与分期
+    plate-media.md                   动画底板（带 Alpha 素材）可行性
+    visual-editor.md                 可视化模板编辑与模板库
+    rules.md                         按语言一份规则（断句/禁则/标签/职务词）与用户覆盖
+    manuscript-api.md                稿件系统 API 对接
+    handover.md                      交接：架构、契约、决策、踩坑、待办
+    kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/
-    dev.kinoklip.titlefx.kkplugin   插件包（就是 zip），拖到 Kinoklip 窗口即可安装
-    titlefx-timing.zip              打轴台源码包（解压后 cd timing && python3 -m titlefx_timing）
-  timing/                           配套打轴台（PySide6）：cue 表 + 波形 + 按键打点 + 发布
-  pack.py                           重新打包（改完插件后跑一次）
+    dev.kinoklip.keytitle.kkplugin   插件包（就是 zip），拖到 Kinoklip 窗口即可安装
+    keytitle-timing.zip              打轴台源码包（解压后 cd timing && python3 -m titlefx_timing）
+  timing/                            配套打轴台（PySide6）：cue 表 + 波形 + 按键打点 + 发布
+  pack.py                            重新打包（改完插件后跑一次）
 ```
 
 ## 怎么用
 
 编辑、打轴、发布都在**打轴台**（`cd timing && python3 -m titlefx_timing`）里完成。
-本插件装好后只提供 4 个着色器（Effects 库「字幕特效」文件夹）与 `styles/`、`templates/`
-两处样式/图文卡模板；发布时打轴台按需引用（如外发光 `plugin:dev.kinoklip.titlefx/glow`）。
-不再有批量脚本或"拖到剪辑"的预设。
+插件装好后只提供 4 个着色器（Effects 库「字幕特效」文件夹）与 `styles/`、`templates/`
+两处样式/图文卡模板；发布时打轴台按需引用（如外发光 `plugin:dev.kinoklip.keytitle/glow`）。
+插件不含批量脚本或“拖到剪辑”的预设。
 
-## 打轴台（配套应用）
+## 打轴台
 
 ```sh
 cd timing && python3 -m titlefx_timing
@@ -54,21 +61,21 @@ cd timing && python3 -m titlefx_timing
 
 表格里打字、空格播放、**回车步进**（一句一键）打完轴，按一次「发布」：一段话生成**一个** Title 剪辑
 （每句是它的一个文本图层），时间点直接落在你打的那一帧上。依赖 PySide6 + numpy + FFmpeg。
-声音不从源文件来：点「获取时间轴声音…」时，台子按时间线把音频段拼成一条临时音轨（不改工程）。
+声音不从源文件来：点「获取时间轴声音…」时，台子按时间线把音频段拼成一条缓存音轨（不改工程）。
 详见 [`timing/README.md`](timing/README.md)，规格在 [`docs/timing-app-spec.md`](docs/timing-app-spec.md)。
 
-## 装成桌面应用（给最终用户）
+## 装成桌面应用
 
 ```sh
 cd titlefx
 ./install/install.sh          # 装到 ~/.local；PREFIX=/usr/local 可改位置
 ```
 
-菜单里搜「字幕打轴台」双击即开，终端也能用 `titlefx-timing`。
+菜单里搜「KeyTitle」双击即开，终端也能用 `keytitle-timing`（旧命令 `titlefx-timing` 保留为别名）。
 
 - 依赖：`python3` + `PySide6` + `numpy`（`jieba` 可选，装了断句更准）；`ffmpeg/ffplay` 用于波形与试听。
-- 装什么：`~/.local/share/titlefx/{timing,dev.kinoklip.titlefx}`、`~/.local/bin/titlefx-timing`、
-  桌面项 `~/.local/share/applications/titlefx-timing.desktop`、图标。
+- 装什么：`~/.local/share/titlefx/{timing,dev.kinoklip.keytitle}`、`~/.local/bin/keytitle-timing`、
+  桌面项 `~/.local/share/applications/keytitle.desktop`、图标。
 - 更新：覆盖 `~/.local/share/titlefx/timing` 即可，菜单项不用重装。
 - 卸载：`./install/install.sh --uninstall`（不碰你的 `.titlefx.json` 与 Kinoklip 工程）。
 
@@ -76,24 +83,22 @@ cd titlefx
 
 **A. 装插件**
 
-1. 把 `dist/dev.kinoklip.titlefx.kkplugin` 拖到 Kinoklip 窗口（或 Preferences > Plugins > Install…），再按 Reload。
+1. 把 `dist/dev.kinoklip.keytitle.kkplugin` 拖到 Kinoklip 窗口（或 Preferences > Plugins > Install…），再按 Reload。
 2. 应看到：Effects 库出现「字幕特效」（四个着色器）。
 3. 本插件没有脚本与预设，也不申请工程/文件权限，装完即可用。
 
 **C. 打轴台（先开 Local Control）**
 
 1. Kinoklip：打开粗剪工程，Preferences > System > **Local Control** 打开，窗口留着别关。
-2. 终端：`cd titlefx/timing && python3 -m titlefx_timing`。
+2. 终端：`cd titlefx/timing && python3 -m titlefx_timing`，或桌面菜单打开 KeyTitle。
 3. 点「**获取时间轴声音…**」（不打开源文件：对白已经在粗剪里）→ 空格播放 → 每句边界按回车 → 「发布到 Kinoklip」。
 
 过：工具栏「已连接 · Kinoklip 版本 · 工程 · fps」；状态栏报「N 段音频 / M 秒」；面板上方出现**静帧预览**；
 时间线出现「字幕块 1」，句句落在你打点的那一帧上（不用再拖）。
-不过：先跑 `python3 timing/tools/probe.py --mix` 看卡在哪一环（握手 / 取帧 / 拼声）。
 
 **D. 打完轴按一下 Ctrl+K「对帧体检」**
 
 报告会弹窗（并写到 `/tmp/titlefx-check.txt`）：中位偏移、超出 ±2 帧的句子、延迟校准建议。
-这份报告就是下一步（自动校准 / 块标记 / 就地更新）的依据。
 
 **E. 最想知道的反馈**
 
@@ -106,34 +111,38 @@ cd titlefx
 
 用户插件目录：`~/.local/share/Kinoklip/plugins/`（`KK_PLUGIN_USER_DIR` 可改；开发版程序名不同则目录名不同）。
 
-任选一种：
-
 | 方式 | 做法 |
 |---|---|
-| 拖放 | 把 `dist/dev.kinoklip.titlefx.kkplugin` 拖到 Kinoklip 窗口 |
+| 拖放 | 把 `dist/dev.kinoklip.keytitle.kkplugin` 拖到 Kinoklip 窗口 |
 | Install… | Preferences > Plugins > **Install…**，选那个 `.kkplugin` |
-| Install Folder… | Preferences > Plugins > **Install Folder…**，选 `dev.kinoklip.titlefx/` |
-| 手动 | `mkdir -p ~/.local/share/Kinoklip/plugins && cp -a dev.kinoklip.titlefx ~/.local/share/Kinoklip/plugins/`，然后在 Preferences > Plugins 按 **Reload** |
+| Install Folder… | Preferences > Plugins > **Install Folder…**，选 `dev.kinoklip.keytitle/` |
+| 手动 | `mkdir -p ~/.local/share/Kinoklip/plugins && cp -a dev.kinoklip.keytitle ~/.local/share/Kinoklip/plugins/`，然后在 Preferences > Plugins 按 **Reload** |
 
 装好后按 Preferences > Plugins 里的 **Reload** 即可；着色器无需启用，
-Effects 库会出现「字幕特效」文件夹。本插件没有脚本与预设，也不申请工程/文件权限。
+Effects 库会出现「字幕特效」文件夹。
 
 ## 更新
 
-改完 `dev.kinoklip.titlefx/` 里的文件后：
+改完 `dev.kinoklip.keytitle/` 里的文件后：
 
 ```sh
 python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zip
 ```
 
-再按上面的方式装一次即可。
+再按上面的方式装一次即可。开发期可直接编辑
+`~/.local/share/Kinoklip/plugins/dev.kinoklip.keytitle/`，在 Preferences > Plugins 按 **Reload**。
 
-开发期更快的办法：直接编辑 `~/.local/share/Kinoklip/plugins/dev.kinoklip.titlefx/` 里的文件，
-在 Preferences > Plugins 按 **Reload**（着色器热重载）。
+## 过渡期保留的旧标识
+
+改名只动品牌与插件地址；以下内部标识暂不改，避免破坏既有工程、模板与安装：
+
+- Python 包 `titlefx_timing`、文档后缀 `.titlefx.json`；
+- 配置/数据目录 `~/.config/titlefx`、`~/.local/share/titlefx`；
+- 发布到宿主的剪辑标记 `titlefx:cues` / `titlefx:card:<id>`（扫描与轻对账依赖它）。
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 734 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 802 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 

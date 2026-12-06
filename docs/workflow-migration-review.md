@@ -15,7 +15,7 @@
 - 不把卡片“塞进”字幕样式，也不新造第四套格式；统一成 **一个 v2 标题模板模型 + `usage` 字段**：
   `usage = subtitle | card | nameplate`。三者共享 `elements / clips / animation / effects`，
   各自只解释自己有用的字段（字幕看 `copies`，卡片看 `card.mode/fields`，人名条看规则）。
-- 旧 `dev.kinoklip.titlefx/styles/*.json` 视为 `usage=subtitle` 的只读兼容模板，不批量改写；
+- 旧 `dev.kinoklip.keytitle/styles/*.json` 视为 `usage=subtitle` 的只读兼容模板，不批量改写；
   用户要复用时用“另存为卡片模板”向导复制并补 `card` 元数据。
 - 宿主标题预设（`title_lower_third_* / title_scroll / ...`）**不迁移成模板**，只做
   “模板 → 宿主 preset”的映射，发布时传给 `title.add preset=`；模板始终是视觉真源。
@@ -38,8 +38,8 @@
 
 | 层 | 位置 | 结构 | 谁在用 | 主要问题 |
 |---|---|---|---|---|
-| 字幕样式 | `dev.kinoklip.titlefx/styles/*.json` | v2 + `clips[].copies` | `Document.style / style_override`，`StyleDialog` | 元素级 `fields`/`bind` 不参与；和卡片模板视觉重复 |
-| 卡片模板 | `dev.kinoklip.titlefx/templates/cards/*.json` | v2 + `card{mode,wrap,transition}` | `Card.template`，`CardDialog` | 不支持 `copies`/轨道/字幕多句；位置覆盖是卡片私有的 |
+| 字幕样式 | `dev.kinoklip.keytitle/styles/*.json` | v2 + `clips[].copies` | `Document.style / style_override`，`StyleDialog` | 元素级 `fields`/`bind` 不参与；和卡片模板视觉重复 |
+| 卡片模板 | `dev.kinoklip.keytitle/templates/cards/*.json` | v2 + `card{mode,wrap,transition}` | `Card.template`，`CardDialog` | 不支持 `copies`/轨道/字幕多句；位置覆盖是卡片私有的 |
 | 宿主标题预设 | Kinoklip `TitlePresets.h` | 宿主内置参数 | `title.add preset=` | 与模板职责重叠；目前只有滚动卡用了 `title_scroll` |
 | 插件预设 | 同 `styles/` 的 `broadcast/film/variety` | v2 | 字幕发布 | 名字叫“预设”，实际是字幕样式，和卡片模板的 `lower_third` 语义撞车 |
 | 人名条定义 | `timing/data/nameplate.json` + 规则 | 独立模板 | `publish_nameplates` | 已有 `usage=nameplate` 的实质，但没有统一入口 |
@@ -102,7 +102,7 @@
 ### 2.3 目录与查找顺序
 
 ```
-dev.kinoklip.titlefx/
+dev.kinoklip.keytitle/
   styles/<id>.json                 # usage=subtitle（旧路径，继续支持）
   templates/cards/<id>.json        # usage=card（新路径）
 ~/.local/share/titlefx/

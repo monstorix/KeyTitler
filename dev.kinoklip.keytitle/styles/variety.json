@@ -52,11 +52,11 @@
   "animation": "",
   "effects": [
     {
-      "type": "plugin:dev.kinoklip.titlefx/gradient_fill",
+      "type": "plugin:dev.kinoklip.keytitle/gradient_fill",
       "params": { "color1": "#ffe066", "color2": "#ff7ab6", "angle": 0, "amount": 55 }
     },
     {
-      "type": "plugin:dev.kinoklip.titlefx/glow",
+      "type": "plugin:dev.kinoklip.keytitle/glow",
       "params": { "radius": 20, "amount": 50, "falloff": 60 }
     }
   ]

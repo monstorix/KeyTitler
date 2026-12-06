@@ -57,7 +57,7 @@
 - 特效类别：`video / audio / generator / title`（`EffectRegistry.h`）；
 - `effect.add` 只接受 `VideoEffect`、`AudioEffect`（转场走 `transition.*`）；
 - 视频剪辑上的标题（我们的字幕剪辑）同样能加视频特效——现用的
-  `plugin:dev.kinoklip.titlefx/glow`、`gradient_fill` 就是这么发的。
+  `plugin:dev.kinoklip.keytitle/glow`、`gradient_fill` 就是这么发的。
 
 ### 1.2 OFX（OpenFX）
 

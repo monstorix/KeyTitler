@@ -84,7 +84,7 @@
 
 ### 2.3 插件能力
 
-- `dev.kinoklip.titlefx` 的 `reveal`：参数 `position`（0 全遮 → 1 全显）、`softness`、`direction`、`rim`，可关键帧；
+- `dev.kinoklip.keytitle` 的 `reveal`：参数 `position`（0 全遮 → 1 全显）、`softness`、`direction`、`rim`，可关键帧；
 - `glow`、`gradient_fill`、`glitch`：适合标题条/公告的装饰；
 - 插件的 `titlefx_lib.py` 批量脚本面向“逐句字幕”，不参与卡片；卡片由打轴台直接走 MCP。
 
@@ -96,7 +96,7 @@
 | 加图层 | `title.layer_add clip= kind=text|shape text= shape=` |
 | 设参数 | `title.layer_set clip= layer= set=["textPosX=…","size=…","scroll=true"]` |
 | 动画 | `keyframe.set clip= layer= param= at= value= interp=` |
-| 特效 | `effect.add clip= type=plugin:dev.kinoklip.titlefx/reveal set=[...]` |
+| 特效 | `effect.add clip= type=plugin:dev.kinoklip.keytitle/reveal set=[...]` |
 | 页间转场 | `transition.add clip= edge=head type=wipe duration=12` |
 | 清理 | `clip.delete clip=[id,...]`、`clip.move` |
 
@@ -107,7 +107,7 @@
 - **Titles 预设**：宿主 Effects 库里有 `text_title`、`title_lower_third_left/middle/right`、`title_scroll`、`title_typewriter`、`title_text_box`（`core/TitlePresets.h`）。它们只是同一组标题参数的默认值；MCP 的 `title.add` 支持 `preset` 参数；滚动卡固定用 `title_scroll`，其余卡片把等价参数固化在模板里，不复制宿主的预设实现。
 - **手工路径仍然可用**：Effects > Titles 选 Lower Third / Scroll 直接建条，适合临时改一两条；卡片路径把同样的参数存进模板，适合批量、可重复。
 - **插件样式字典**：`styles/` 的 `broadcast` / `film` / `variety` 是打轴台读取的样式字典，卡片模板直接采用它们的字号/位置/描边等参数即可。插件不再提供“拖到剪辑”的预设。
-- **插件着色器**：`reveal`、`glow`、`gradient_fill`、`glitch` 以 `plugin:dev.kinoklip.titlefx/<id>` 挂在卡片模板的 `effects` 上；`reveal` 同时是页间转场的兜底（宿主 `transition.add` 放不下时）。
+- **插件着色器**：`reveal`、`glow`、`gradient_fill`、`glitch` 以 `plugin:dev.kinoklip.keytitle/<id>` 挂在卡片模板的 `effects` 上；`reveal` 同时是页间转场的兜底（宿主 `transition.add` 放不下时）。
 
 ---
 

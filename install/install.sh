@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 把打轴台装成普通桌面应用：菜单里能搜到，双击就能开，不用记 python 命令。
+# 把 KeyTitle 打轴台装成普通桌面应用：菜单里能搜到，双击就能开，不用记 python 命令。
 #
 #   ./install.sh                 # 装到 ~/.local
 #   PREFIX=/usr/local ./install.sh   # 换安装位置
 #   ./install.sh --uninstall     # 卸载（保留文档 .titlefx.json，那是你的数据）
 #
-# 装什么：timing/（程序）+ dev.kinoklip.titlefx/（样式与预设）→ $PREFIX/share/titlefx
-#         可执行 $PREFIX/bin/titlefx-timing、菜单项与图标。
+# 装什么：timing/（程序）+ dev.kinoklip.keytitle/（渲染资产）→ $PREFIX/share/titlefx
+#         可执行 $PREFIX/bin/keytitle-timing（兼容旧名 titlefx-timing）、菜单项与图标。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,33 +41,36 @@ check_deps() {
 do_install() {
     check_deps || say "（仍会安装；装好依赖后即可运行）"
     mkdir -p "$SHARE" "$BIN" "$APPS" "$ICONS"
-    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.titlefx"
+    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.titlefx" "$SHARE/dev.kinoklip.keytitle"
     cp -a "$ROOT/timing" "$SHARE/timing"
-    cp -a "$ROOT/dev.kinoklip.titlefx" "$SHARE/dev.kinoklip.titlefx"
+    cp -a "$ROOT/dev.kinoklip.keytitle" "$SHARE/dev.kinoklip.keytitle"
     find "$SHARE" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
-    cat > "$BIN/titlefx-timing" <<EOF
+    cat > "$BIN/keytitle-timing" <<EOF
 #!/bin/sh
-# 由 titlefx/install.sh 生成
+# 由 KeyTitle/install.sh 生成
 export PYTHONPATH="$SHARE/timing\${PYTHONPATH:+:\$PYTHONPATH}"
 exec python3 -m titlefx_timing "\$@"
 EOF
-    chmod +x "$BIN/titlefx-timing"
+    chmod +x "$BIN/keytitle-timing"
+    ln -sf keytitle-timing "$BIN/titlefx-timing"   # 兼容旧命令
 
-    cp "$ROOT/install/titlefx-timing.svg" "$ICONS/titlefx-timing.svg"
-    cat > "$APPS/titlefx-timing.desktop" <<EOF
+    cp "$ROOT/install/keytitle.svg" "$ICONS/keytitle.svg"
+    cat > "$APPS/keytitle.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=字幕打轴台
-Name[en]=Subtitle Timing Desk
-Comment=对着粗剪打轴，一次发布到 Kinoklip
-Exec=$BIN/titlefx-timing
-Icon=titlefx-timing
+Name=KeyTitle
+Name[en]=KeyTitle
+Comment=键盘打轴的字幕设计与录入
+GenericName=Subtitle timing and design
+Exec=$BIN/keytitle-timing
+Icon=keytitle
 Terminal=false
 Categories=AudioVideo;Video;Qt;
-Keywords=subtitle;timing;kinoklip;字幕;打轴;
+Keywords=subtitle;timing;caption;kinoklip;字幕;打轴;
 EOF
-    chmod 644 "$APPS/titlefx-timing.desktop"
+    chmod 644 "$APPS/keytitle.desktop"
+    rm -f "$APPS/titlefx-timing.desktop" "$ICONS/titlefx-timing.svg"
 
     command -v update-desktop-database >/dev/null 2>&1 \
         && update-desktop-database "$APPS" 2>/dev/null || true
@@ -75,7 +78,7 @@ EOF
         && gtk-update-icon-cache -q "$PREFIX/share/icons/hicolor" 2>/dev/null || true
 
     say "已安装到 $SHARE"
-    say "启动：桌面菜单搜「字幕打轴台」，或终端 $BIN/titlefx-timing"
+    say "启动：桌面菜单搜「KeyTitle」，或终端 $BIN/keytitle-timing"
     if ! printf '%s' ":$PATH:" | grep -q ":$BIN:"; then
         say "提示：$BIN 不在 PATH 里，想用命令启动就把它加进去"
     fi
@@ -83,7 +86,9 @@ EOF
 
 do_uninstall() {
     rm -rf "$SHARE"
-    rm -f "$BIN/titlefx-timing" "$APPS/titlefx-timing.desktop" "$ICONS/titlefx-timing.svg"
+    rm -f "$BIN/keytitle-timing" "$BIN/titlefx-timing" \
+          "$APPS/keytitle.desktop" "$APPS/titlefx-timing.desktop" \
+          "$ICONS/keytitle.svg" "$ICONS/titlefx-timing.svg"
     command -v update-desktop-database >/dev/null 2>&1 \
         && update-desktop-database "$APPS" 2>/dev/null || true
     say "已卸载。你的 .titlefx.json 文档和 Kinoklip 工程没有被碰。"

@@ -1,6 +1,6 @@
-# Title FX 打轴台
+# KeyTitle 打轴台
 
-表格是编辑面，波形是尺子，Kinoklip 只当渲染端。打完轴按一次「发布」：一段话变成**一个** Title 剪辑
+键盘是打轴的主输入，表格是编辑面，波形是尺子，Kinoklip 只当渲染端。打完轴按一次「发布」：一段话变成**一个** Title 剪辑
 （块模式），时间点直接落在你打的位置上。
 
 ## 图文卡（人名条 / 新闻条 / 片尾 / 公告）
@@ -16,7 +16,7 @@
 图文卡是独立于台词的定时对象：
 
 - **新建卡** 默认以打轴台当前播放头为起点（3 秒，可改），选模板、填字段；人名条、新闻标题条、
-  片尾滚动、公告翻页都有内置模板（`dev.kinoklip.titlefx/templates/cards/`）；
+  片尾滚动、公告翻页都有内置模板（`dev.kinoklip.keytitle/templates/cards/`）；
 - **当前帧新建**：`字幕 → 在当前帧新建字幕句 / 在当前帧新建图文卡…`，或图文卡工具条「当前帧卡」；
   卡片对话框里可「看开始帧」（`frame.view`，只读）确认画面，或用「用当前播放头」重设起点并保留时长；
 - 翻页卡在字段表里一行一页，页间自动加转场；页码自动生成；
@@ -44,7 +44,7 @@
 ## 跑起来
 
 ```sh
-cd titlefx/timing      # 解压 titlefx-timing.zip 的话就是 cd timing
+cd titlefx/timing      # 解压 keytitle-timing.zip 的话就是 cd timing
 python3 -m titlefx_timing
 ```
 
@@ -249,8 +249,8 @@ python3 tools/probe.py --onsets   # 再加上起音点数量与前几个位置�
 ```
 timing/data/languages/zh-Hans.json   断句/标点/禁则/连词/字数上限 + 标签/职务词/说话人（中文，按字断）
 timing/data/languages/en.json        英文示例（按词断）+ 英文词表
-dev.kinoklip.titlefx/styles/       三种内置样式（播控/综艺/影片）
-dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
+dev.kinoklip.keytitle/styles/       三种内置样式（播控/综艺/影片）
+dev.kinoklip.keytitle/templates/    内置模板（newsbar…）
 ~/.local/share/titlefx/templates/  “另存为模板”产出的用户模板
 ~/.local/share/titlefx/data/       本机规则覆盖（同名键优先，不进仓库）
 ```
@@ -576,7 +576,7 @@ dev.kinoklip.titlefx/templates/    内置模板（newsbar…）
 - 拼出来的声不是最终混音：忽略片段效果（降噪/EQ）与轨道推子，只按**片段音量 + 淡入淡出**拼，16 kHz 单声道。
   听对白够用，但不是母版。
 - 大工程拼声会等几秒（每段一次 ffmpeg），状态栏会报进度；目前不开线程。
-- 样式读不回：改样式只能改 `dev.kinoklip.titlefx/styles/*.json` 再重发（块模式会重建）。
+- 样式读不回：改样式只能改 `dev.kinoklip.keytitle/styles/*.json` 再重发（块模式会重建）。
 - 在 Kinoklip 里手改过的**文本**，下次发布会被文档覆盖（发布前不做逐句冲突提示，v1 简化）。
 - 逐字/卡拉OK 未做（需要拆图层，留给 v2）。
 

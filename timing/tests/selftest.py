@@ -726,7 +726,7 @@ def test_p0_regressions():
     # 2) 剪辑特效变化：增量解释不了，必须整块重建
     document = make_doc("block", 1)
     document.style_override = {"clips": {"subtitle": {"effects": [
-        {"type": "plugin:dev.kinoklip.titlefx/glow", "set": ["amount=1"]}]}}}
+        {"type": "plugin:dev.kinoklip.keytitle/glow", "set": ["amount=1"]}]}}}
     kino = FakeKino()
     publish.publish(kino, document, "block")
     clip_id = document.cues[0].clip

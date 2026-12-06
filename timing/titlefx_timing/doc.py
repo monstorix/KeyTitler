@@ -23,7 +23,7 @@ from . import template as tplmod
 FORMAT = "titlefx-cues/1"
 PLUGIN_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "dev.kinoklip.titlefx")
+    "dev.kinoklip.keytitle")
 STYLE_DIR = os.path.join(PLUGIN_DIR, "styles")
 # 模板 JSON：插件自带一份，用户另存的写在用户目录
 TEMPLATE_DIRS = (

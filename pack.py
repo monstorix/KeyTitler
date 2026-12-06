@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""把 dev.kinoklip.titlefx/ 打成一个可安装的 .kkplugin（就是 zip）。
+"""把 dev.kinoklip.keytitle/ 打成一个可安装的 .kkplugin（就是 zip）。
 
     python3 pack.py
 
-输出：dist/dev.kinoklip.titlefx.kkplugin
+输出：dist/dev.kinoklip.keytitle.kkplugin
 跳过 __pycache__ 与 .pyc；文件按路径排序写，便于 diff 与复现。
 """
 
@@ -16,11 +16,11 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(ROOT, "dev.kinoklip.titlefx")
+SRC = os.path.join(ROOT, "dev.kinoklip.keytitle")
 APP = os.path.join(ROOT, "timing")
 DIST = os.path.join(ROOT, "dist")
-OUT = os.path.join(DIST, "dev.kinoklip.titlefx.kkplugin")
-APP_OUT = os.path.join(DIST, "titlefx-timing.zip")
+OUT = os.path.join(DIST, "dev.kinoklip.keytitle.kkplugin")
+APP_OUT = os.path.join(DIST, "keytitle-timing.zip")
 
 
 def collect(root):
@@ -62,7 +62,7 @@ def main():
 
     if os.path.isdir(APP):
         # 打轴台要读插件自带的样式与模板；zip 里必须一起带上，否则解压后
-        # 找不到 dev.kinoklip.titlefx/styles，会退回空样式。
+        # 找不到 dev.kinoklip.keytitle/styles，会退回空样式。
         app_files = collect(APP)
         app_files += collect(os.path.join(SRC, "styles"))
         app_files += collect(os.path.join(SRC, "templates"))

@@ -1,17 +1,17 @@
-# 项目交接与记忆（2026-12-03）
+# KeyTitle 项目交接与记忆（2026-12-03）
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
-> 代码仓库：<https://github.com/monstorix/KeyTitler>（**SHA-256 对象格式**，需 git ≥ 2.42）。
+> 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitle；GitHub 仓库名暂未改；**SHA-256 对象格式**，需 git ≥ 2.42）。
 > 自检：`cd timing && python3 -B tests/selftest.py`（当前 **802** 项，全绿）。
 
 ## 1. 项目是什么
 
 两个东西，一个仓库：
 
-1. **TitleFX 插件**（`dev.kinoklip.titlefx/`）：给 Kinoklip 用的字幕特效插件（4 个 GLSL：
+1. **KeyTitle 插件**（`dev.kinoklip.keytitle/`）：给 Kinoklip 用的字幕特效插件（4 个 GLSL：
    扫显、外发光、渐变填充、故障），带 `styles/`、`templates/` 样式与图文卡模板资产，
    供打轴台读取；**不改 Kinoklip 源码**。
-2. **打轴台**（`timing/`）：独立 PySide6 工具。读粗剪时间轴的音频、对齐稿件、打轴，
+2. **KeyTitle 打轴台**（`timing/`）：独立 PySide6 工具，键盘打轴。读粗剪时间轴的音频、对齐稿件、打轴，
    再通过 Local Control 把字幕"发布"成 Kinoklip 的时间线剪辑。
 
 **北极星**：编辑在打轴台里把"文字—时间—样式"一次做完，发布后不再回 Kinoklip 拖位置。
@@ -20,7 +20,7 @@
 ## 2. 目录地图（接手先看这些）
 
 ```
-dev.kinoklip.titlefx/        插件：effects/*.glsl、styles/、templates/、plugin.json
+dev.kinoklip.keytitle/        插件：effects/*.glsl、styles/、templates/、plugin.json
 timing/
   titlefx_timing/
     ui.py            主窗口（工作模式/工具栏/统一对象表/波形/预览/接管入口）
@@ -112,7 +112,7 @@ docs/ 与 README.md                    仓库根文档
     {"id":"subtitle","name":"字幕","role":"subtitle","elements":["sub","plate"],
      "bind":"cue.text","copies":"per_block","track":"auto",
      "media":"", "composition":"", "generator":{},
-     "effects":[{"type":"plugin:dev.kinoklip.titlefx/glow","params":{"radius":20},
+     "effects":[{"type":"plugin:dev.kinoklip.keytitle/glow","params":{"radius":20},
                  "keys":[{"param":"radius","at":0,"value":"8"}]}]}
   ],
   "animation": "fade", "effects": []
@@ -182,7 +182,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
 python3 -B tests/selftest.py           # 802 项，全绿才提交
-cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplugin + titlefx-timing.zip
+cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.keytitle.kkplugin + keytitle-timing.zip
 ```
 
 - **离屏测试**：`QT_QPA_PLATFORM=offscreen`；FakeKino 记录命令、剪辑、图层、marker、特效、生成器；
@@ -287,7 +287,7 @@ cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.titlefx.kkplug
   字幕/图文卡/人名条跨用途复制。见 `docs/workflow-ideal.md`。
 - **插件瘦身为纯渲染资产包**（2026-12-05）：删除插件全部 13 个 clip 预设、6 个批量脚本、
   配置与样例（`titlefx.config.json`、`samples/`），插件只保留 4 个着色器 + `styles/` +
-  `templates/`；`plugin.json` 升 0.3.0、清空权限。编辑/打轴/发布一律在打轴台完成。
+  `templates/`；`plugin.json` 清空权限；2026-12-06 更名为 KeyTitle 后升 0.4.0。编辑/打轴/发布一律在打轴台完成。
   内置模板可直接改，保存为用户覆盖版；模板库新增「新建…」。见 `docs/goal-and-scope.md`。
 - **主界面 A/B**（2026-12-05）：列表加“视图：全部/字幕/图文卡”（只过滤显示，不改发布范围），
   选中/新建自动切视图；波形下部画卡片区间带，点带选中卡片。
