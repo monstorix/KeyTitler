@@ -1,291 +1,161 @@
-# 上游能力缺口分析：Kinoklip 的 MCP 控制面缺口
+# 上游能力缺口：MCP 现在完全读不到什么
 
 日期：2026-12-06
 
-基线：
+基线：Kinoklip `f5eb82ca`，KeyTitler `edb256a`。
 
-- Kinoklip：`f5eb82ca`
-- KeyTitler：`edb256a`（自检 802 项通过）
+KeyTitler 通过 MCP 在外围控制 Kinoklip，不嵌入、不注册面板、不改宿主源码。
+所以这份报告不按功能模块铺开，只按一件事组织：
 
-KeyTitler 是**通过 MCP 在外围控制 Kinoklip** 的项目：它不嵌入宿主，不注册宿主面板，也不修改宿主源码。
-因此这份报告只讨论一件事：
+> **哪些信息现在完全读不到，导致外部工具只能猜、只能解析工程文件、只能重建。**
 
-> Kinoklip 内部已经有的能力，MCP 还缺哪个命令、字段或通知。
+## 一页清单
 
-不讨论渲染器改造、插件架构扩展、宿主 UI 新功能，也不要求上游吸收 KeyTitler 的模板/打轴模型。
+| 读不到的信息 | 现在能读到 | 外部工具只能怎么绕 | 最小 MCP 读接口 |
+| --- | --- | --- | --- |
+| 标题的静态样式：字体、字号、颜色、对齐、坐标、描边、阴影、背景、滚动、字距/行距 | 层号、层类型、层名、可见性、层文本 | 按自己的文档重绘；或 `project.save` 解析工程 | `title.get clip=<id>` |
+| 标题的完整参数（含预设生成的参数） | 层文本/形状；动画参数可用 `keyframe.list` 读 | 不知道宿主上的标题是不是被改过样式；重建时丢参数 | `title.get`（含 `params`） |
+| 播放头与当前选择 | 工程设置、时间线、素材数 | 猜当前帧；要求用户回打轴台再定位 | `session.state` |
+| 字幕轨与字幕内容 | 只有 V/A 轨；字幕轨不可寻址 | 用 Title 剪辑模拟字幕 | `track.list` 含 `S1`；`clip.list track=S1` |
+| 变更事件：工程/选择/播放头改了什么 | 只能拉全量快照对比 | 每 1.5 秒轮询 `track.list/clip.list` | `events.next`（长轮询） |
+| 撤销栈状态：当前几步、上一步是什么 | 无 | 失败发布无法整体回滚 | `edit.undo/redo`（带步数与描述） |
 
-## 一、先回答“为什么在 roadmap 之外还值得做”
+这张表就是缺口本身。下面只解释其中三项为什么最值得先补。
 
-上游 roadmap 记录的是**编辑器的功能路线**；MCP 是**控制面/集成面**。两者不是同一张待办表。
-控制面缺口即使不在 roadmap 上，也有独立价值：
+## 为什么这三项先补
 
-1. **外部工具生态的入口价值**
-   MCP 是 Kinoklip 对外的可编程接口。每多一个外部工具（打轴、字幕、图文卡、新闻生产、批量质检），就多一类用户把 Kinoklip 放进既有工作流。控制面不完整，生态只能停在“演示”。
+### 1. `title.get`：读回标题，外部工具才能“接管”而不是“重绘”
 
-2. **避免外部工具解析工程文件**
-   现在读不到标题样式时，KeyTitler 只能 `project.save` 后解析工程 JSON。这会和工程格式强耦合，宿主每次改序列化都可能静默破坏外部工具；`title.get` 这类只读命令能把耦合降为稳定契约。
+现在 `title.layer_list` 只回：
 
-3. **边际成本低**
-   本报告列的缺口，宿主内部都已有模型或实现：标题参数、播放头/选择、撤销事务、字幕轨、轨道对象、复制粘贴。多数只是**命令注册与 JSON 序列化**，不需要新 UI、新数据模型或新编辑器功能。
+`layer / index / kind / name / visible / text|shape`
 
-4. **可测试、可自动化**
-   批量事务、读回、状态查询让外部工具可以写确定性回归测试；也让 agent/CI 能在不打开 GUI 的情况下验证编辑操作。这对宿主自身的命令层测试同样有利。
+标题真正的参数都在 `ClipData::title` 的 `ParamSet` 里；特效侧已有参数序列化，标题侧没有对应读命令。
 
-5. **不增加宿主的维护面**
-   这些请求不要求宿主理解“打轴”“模板”“图文卡”，只要求把已有对象读写清楚。反过来，若长期缺位，每个外部工具都会各自发明一套工程解析器，维护成本最终仍会回到宿主生态。
-
-一句话：**roadmap 管“编辑器还能做什么”，这份清单管“外部程序能不能可靠地做同一件事”。**
-
-## 二、总表（只列 MCP 面）
-
-| 优先级 | MCP 缺口 | 宿主已有基础 | 最小 MCP 变更 | KeyTitler 当前绕法 |
-| --- | --- | --- | --- | --- |
-| P0 | 读回标题完整参数 | `ClipData::title`、`ParamSet`、参数序列化 | 新增只读 `title.get` | 只能读层文本；样式靠文档记录或解析工程 |
-| P0 | 播放头/选择状态 | 播放头、选择集在控制器内 | 新增只读 `session.state` | 只能猜当前帧/选中对象 |
-| P0 | 批量事务 | 命令层已有撤销事务；插件 preset 已能整批一个撤销步 | 新增 `batch.run`（数组命令） | 500 句发布 = 数千命令/撤销步 |
-| P0 | 字幕轨寻址 | `TrackType::Subtitle`、`ClipKind::Subtitle`、SRT/VTT | `track.list/add` 与 `clip.add/list` 支持字幕轨 | 用 Title 剪辑模拟字幕 |
-| P1 | 事件通知 | 宿主内部有刷新信号 | 新增长轮询 `events.next`（可选通知） | 每 1.5 秒轮询 `track.list/clip.list` |
-| P1 | 复制标题/图形剪辑 | 内部复制粘贴、层与关键帧 | 新增 `clip.duplicate` | `title.add` 后逐层重建 |
-| P1 | 删除/移动轨道 | 轨道模型与轨道列表 | 新增 `track.delete`、`track.move` | 只能加轨/改名，残留轨无法清理 |
-| P2 | 撤销/重做控制 | 撤销栈 | 新增 `edit.undo/redo`（带步数） | 失败发布无法整体回滚 |
-
-这些全部是 MCP 命令/字段级变更，不需要改渲染器、插件系统或宿主 UI。
-
-## 三、P0 逐项
-
-### 1. `title.get`：读回标题完整参数
-
-现状证据：
-
-- 命令只有 `title.add/set/layer_list/layer_add/layer_remove/layer_move/layer_set`，没有 `title.get`。
-- `layerJson`（`src/app/commands/GeneratorCommands.cpp:212`）只返回 `layer/index/kind/name/visible`，文本层加 `text`，形状层加 `shape`。
-- 标题参数实际都在 `ClipData::title` 的 `ParamSet` 里；特效侧已有参数序列化（`effect.stack` 返回参数与 keyframed），标题侧没有对应读命令。
-
-最小 MCP 提案：
+最小接口：
 
 ```json
-{
-  "command": "title.get",
-  "arguments": {"clip": 123, "keyframes": true}
-}
+{"command": "title.get", "arguments": {"clip": 123, "keyframes": false}}
 ```
-
-返回：
 
 ```json
 {
   "clip": 123,
   "layers": [
-    {
-      "layer": 0, "index": 0, "kind": "text", "name": "字幕",
-      "visible": true,
-      "params": {"text": {"value": "..."}, "size": {"value": 52}},
-      "keyframes": {"layerOpacity": [{"at": 100, "value": 0, "interp": "linear"}]}
-    }
+    {"layer": 0, "kind": "text", "name": "字幕", "visible": true,
+     "params": {"text": {"value": "..."}, "size": {"value": 52},
+                "color": {"value": "#ffffff"}, "text-x": {"value": 0.5},
+                "text-y": {"value": 0.08}}}
   ]
 }
 ```
 
-约束：
+约束：只读、不产生撤销步；复用现有参数序列化；返回值可直接喂给 `title.layer_set`。
 
-- 只读，不产生撤销步；
-- 复用现有参数序列化，不新增参数模型；
-- 可选 `keyframes`，默认不带，避免大响应；
-- 返回值可直接喂给 `title.layer_set`，渲染一致。
+价值：外部工具可以就地编辑/接管已有标题，不再依赖 `project.save` 解析工程格式。
 
-为什么值得在 roadmap 外做：
+### 2. `session.state`：读回播放头与选择，外部工具才能“跟着用户走”
 
-- 外部工具能“接管/就地编辑”已有标题，而不是删除重绘；
-- 不再依赖 `project.save` 解析工程文件；
-- 为宿主自身增加可回读、可回归的标题状态契约。
+`project.info` 只有工程设置/时间线/素材数；`session.info` 只有 file/live 模式与当前工程。
+没有 `playhead.get`、`selection.get` 或等价命令。
 
-### 2. `session.state`：播放头与选择
-
-现状证据：
-
-- `project.info` 只返回工程设置、时间线、素材数量（`ProjectCommands.cpp:248`）。
-- `session.info` 只返回 file/live 模式和当前工程（`ProjectCommands.cpp:236`）。
-- 没有 `playhead.get`、`selection.get` 或等价命令。
-
-最小 MCP 提案：
+最小接口：
 
 ```json
 {"command": "session.state"}
 ```
 
 ```json
-{
-  "mode": "live",
-  "timeline": {"id": 1, "name": "Timeline 1"},
-  "playhead": {"frame": 1234, "timecode": "00:00:41:09"},
-  "selection": {"clips": [55], "tracks": ["V2"]}
-}
+{"mode": "live", "playhead": {"frame": 1234, "timecode": "00:00:41:09"},
+ "selection": {"clips": [55], "tracks": ["V2"]}}
 ```
 
-约束：
+约束：只读；file 模式返回 null；响应小，可每秒轮询几次。
 
-- 只读；
-- file 模式返回 `null` 播放头/选择；
-- 响应小，可 2–5 次/秒轮询；
-- 不要求事件推送也能先用。
+价值：“在当前帧新建字幕/图文卡”不再靠猜；外部工具能跟随用户在宿主里的位置。
 
-为什么值得在 roadmap 外做：
+### 3. `events.next`：读回“变了什么”，外部工具才能不轮询
 
-- “在当前帧新建字幕/图文卡”不再靠猜；
-- 外部工具能跟随用户在宿主里的操作位置，而不是要求用户回到外部工具再定位。
+MCP 现在只有请求/响应和 progress；没有工程/选择/播放头变更通知。
 
-### 3. `batch.run`：一次撤销步执行多条命令
-
-现状证据：
-
-- 每条 MCP 命令一个撤销步；
-- 插件 `presets` 已能把固定命令配方合成一个撤销步，但不能携带运行时参数；
-- 插件 `scripts` 每条命令仍是一个撤销步（`docs/plugins/writing-plugins.md:334-414`）。
-
-最小 MCP 提案：
+最小接口：
 
 ```json
-{
-  "command": "batch.run",
-  "arguments": {
-    "stopOnError": true,
-    "commands": [
-      {"command": "title.add", "arguments": {"track": "V2", "at": 0, "duration": 40, "text": "..."}},
-      {"command": "title.layer_add", "arguments": {"clip": "$0.clip.id", "kind": "text"}}
-    ]
-  }
-}
+{"command": "events.next", "arguments": {"after": 120, "timeout_ms": 1000}}
 ```
-
-返回：
 
 ```json
-{
-  "results": [{"ok": true, "result": {"clip": {"id": 900}}}, {"ok": true, "result": {"layer": 1}}],
-  "undoSteps": 1
-}
+{"events": [{"type": "playhead.changed", "frame": 1300},
+            {"type": "selection.changed", "clips": [56]}]}
 ```
 
-约束：
+约束：长轮询命令即可，不改 MCP 协议；事件只带 id/frame，不带全量快照；可合并、可丢弃。
 
-- 复用现有命令注册表与校验器，不新增“批量专用”语法；
-- 整批一个撤销步；`stopOnError` 默认 true；
-- 支持引用前一条结果（如上例 `$0.clip.id`）或至少支持预分配 id；
-- live 模式优先；有数量上限与明确错误下标。
+价值：替代每 1.5 秒的 `track.list/clip.list` 轮询；外部工具能近实时跟随。
 
-为什么值得在 roadmap 外做：
+## 读不到导致的另一类缺口：没有字幕轨入口
 
-- 500 句发布从“数千个撤销步”变成 1 个；
-- 失败可整批回滚，不再留下半成品；
-- 减少 RPC 次数，降低外部控制延迟。
+宿主内部有 `TrackType::Subtitle`、`ClipKind::Subtitle`、SRT/VTT 和字幕剪辑。
+但 `parseTrack` 只认 `Vn/An`，`track.list` 只遍历 Video/Audio，`track.add` 只能加视频/音频轨。
 
-### 4. 字幕轨寻址
-
-现状证据：
-
-- 宿主内部已有 `TrackType::Subtitle`、`ClipKind::Subtitle`、`MediaItemKind::Subtitle`、SRT/WebVTT 解析与字幕剪辑。
-- 但 `parseTrack` 只接受 `Vn/An`，并明确注释 “Subtitle tracks are not addressable”（`CommandSupport.h:22`）。
-- `track.list` 只遍历 Video/Audio（`TrackCommands.cpp:33`）；`track.add` 只加空视频/音频轨；`clip.add` 不能把剪辑放到字幕轨。
-
-最小 MCP 提案（分两步，避免一次改太多）：
-
-1. **只读先通**：`track.list` 返回 `S1` 等字幕轨；`clip.list track=S1` 返回字幕剪辑及 cue 摘要。
-2. **写入再通**：`track.add type=subtitle`；`clip.add track=S1` 接受 `cues` 数组（或 `subtitle.add`）。
+第一步只读：
 
 ```json
-{
-  "command": "clip.add",
-  "arguments": {
-    "track": "S1",
-    "at": 0,
-    "cues": [
-      {"start": 0, "end": 30, "text": "第一句"},
-      {"start": 30, "end": 60, "text": "第二句"}
-    ]
-  }
-}
+{"command": "track.list"}
+// S1 也出现在列表里
+{"command": "clip.list", "arguments": {"track": "S1"}}
+// 返回字幕剪辑与 cue 摘要
 ```
 
-约束：
+第二步再写：
 
-- 只暴露现有字幕轨/字幕剪辑，不要求宿主新增字幕编辑器；
-- 不做自动转写；
-- 样式可选：先只读写文本与时间，样式沿用宿主默认。
+```json
+{"command": "clip.add", "arguments": {"track": "S1", "at": 0,
+  "cues": [{"start": 0, "end": 30, "text": "第一句"}]}}
+```
 
-为什么值得在 roadmap 外做：
+先只读、后写入，避免一次改变字幕对象语义；也不要求宿主做自动转写。
 
-- 外部打轴工具可以写原生字幕轨，而不是用 Title 剪辑模拟；
-- 与宿主字幕 UI、SRT/VTT 导入导出天然互通；
-- 避免“字幕在宿主里是一套、在外部工具里是另一套”的长期分裂。
+## 写入侧的两个连带缺口（不是“读不到”，但同样只动 MCP）
 
-## 四、P1/P2：仍然只动 MCP
+- **`batch.run`**：现在每条命令一个撤销步；500 句发布会产生上千个撤销步。插件 preset 已能整批一个撤销步，但只能固定配方。需要数组命令 + 一个撤销步 + 失败回滚。
+- **`clip.duplicate` / `track.delete/move`**：复制带多层/关键帧的标题、清理发布残留轨，现在只能重建或加轨。都是已有内部对象的薄命令。
 
-### `clip.duplicate`
+## 为什么值得在 roadmap 之外做
 
-- 现状：没有命令；内部复制粘贴、层与关键帧复制已存在。
-- MCP：`clip.duplicate {clip, at, track}` → 新 clip id；保留标题层、关键帧、特效、转场；一次撤销。
-- 价值：复制带多层/关键帧的标题不必逐层重建，外部工具不会因重建丢参数。
+roadmap 记的是“编辑器还能做什么”，MCP 记的是“外部程序能不能可靠地做同一件事”。控制面缺口有独立价值：
 
-### `track.delete` / `track.move`
+1. **外部工具生态的入口**：MCP 是 Kinoklip 的可编程面；每多一个外部工具，就多一类用户把 Kinoklip 放进既有工作流。
+2. **降低工程格式耦合**：读不到标题样式，外部工具只能解析工程文件；宿主一改序列化就可能静默破坏外部工具。
+3. **边际成本低**：宿主已有标题参数、播放头/选择、字幕轨、撤销事务、复制粘贴；多数只是命令注册与 JSON 序列化。
+4. **不增加宿主维护面**：不要求新 UI、新数据模型，也不要求宿主理解打轴/模板/图文卡。
 
-- 现状：只有 `track.list/add/set/bounce`。
-- MCP：`track.delete {track, force?}`（非空默认拒绝）；`track.move {track, to}`（索引/相邻轨）。
-- 价值：发布器可以清理自己创建的轨道；用户删轨后外部工具能恢复一致状态。
+一句话：**roadmap 管编辑器功能，这份清单管控制面完整性。**
 
-### `events.next`（长轮询）
+## 不建议混进这轮 MCP 请求
 
-- 现状：MCP 只有请求/响应和 progress；没有工程/选择/播放头通知。
-- MCP：`events.next {after, timeout_ms}` 返回变更列表；不需要改 MCP 协议或宿主 UI。
-- 价值：替代 1.5 秒轮询；外部工具能近实时跟随。
-- 这是“命令”，不是“架构改造”，可作为 `session.state` 的后续优化。
+- 标题自动换行/文本框：这是 `TitleRenderer` 的排版功能，不是 MCP 接口；应作为独立渲染特性讨论。
+- 自定义 title preset 注册：涉及持久化、命名空间与 UI，外部工具可自管模板。
+- 插件注册 MCP 工具/面板：扩大插件安全面与宿主架构。
+- `project.open/close`：工程生命周期与安全边界，不是单纯读接口。
+- 内置转写/自动字幕、合成命令、富文本/逐词动画、拖放协议：产品/架构范围过大，或已有替代。
 
-### `edit.undo/redo`
+## 建议的 issue 拆分
 
-- 现状：撤销栈在宿主内，MCP 没有控制命令。
-- MCP：`edit.undo {steps}` / `edit.redo {steps}`，返回步数与描述。
-- 价值：失败发布可整体回滚；批量操作可原子化。
-- 注意：这是控制语义变更，优先级低于 P0；只建议暴露已有栈，不要求新历史模型。
+第一批只开三个读接口：
 
-## 五、明确不建议放进这轮 MCP Ideas
-
-| 方向 | 为什么不建议 |
-| --- | --- |
-| 标题自动换行/文本框 | 这是 `TitleRenderer` 的排版功能，不是 MCP 接口；会引入渲染与参数模型变更。应作为独立的“渲染特性”讨论，不要混进控制面请求。 |
-| 自定义 title preset 注册/导出 | 涉及预设持久化、命名空间与 UI；KeyTitler 的模板 JSON 已能自管，宿主不必吸收。 |
-| 插件注册 MCP 工具/面板 | 扩大插件安全面与宿主架构；KeyTitler 作为外部 MCP 客户端已够用。 |
-| `project.open/close` | 涉及工程生命周期与安全边界，不是单纯读接口。 |
-| 内置转写/自动字幕 | 产品方向大，且 KeyTitler 已把转写外置；上游 roadmap 也列为 open/missing。 |
-| 合成/节点命令 | KeyTitler 不程序化搭节点图；现有 composition 引用已够。 |
-| 富文本/逐词逐字动画 | 渲染与编辑成本高；KT 可用多图层 + 关键帧近似。 |
-| 拖放事件 | 不要为外部应用单独造拖放协议；若需要，统一放进 `events.next`。 |
-
-## 六、建议的 Ideas 拆分与提交顺序
-
-第一批只开三个，都是“薄封装、不改架构”的 P0：
-
-1. **`title.get`**：读回标题层参数（含可选关键帧）。
-2. **`session.state`**：播放头 + 选择 + 当前时间线。
-3. **`batch.run`**：数组命令、一个撤销步、失败可回滚。
+1. `title.get`
+2. `session.state`
+3. `events.next`
 
 第二批：
 
-4. 字幕轨只读（`track.list`/`clip.list` 先支持 S 轨）。
-5. `clip.duplicate`、`track.delete/move`（小而独立，可并行）。
-6. `events.next` 长轮询（替代轮询）。
+4. `track.list` / `clip.list` 支持字幕轨（只读）
+5. `batch.run`（写入侧，但复用现有撤销事务）
 
 第三批（可选）：
 
-7. 字幕轨写入（`clip.add track=S1` / `subtitle.add`）。
-8. `edit.undo/redo`。
+6. `clip.add track=S1` / 字幕写入
+7. `clip.duplicate`、`track.delete/move`、`edit.undo/redo`
 
-每个 issue 的正文固定四段：
-
-1. **现状**：引用当前命令/源码，说明宿主已有什么；
-2. **缺什么**：只写 MCP 命令/字段/通知，不写 UI 或渲染改造；
-3. **为什么现有替代不够**：解析工程、轮询、字符数折行、数千撤销步等具体代价；
-4. **最小验收**：请求/响应示例、是否产生撤销步、错误码、数量上限。
-
-## 七、给上游的一句话定位
-
-> 这些不是“把 KeyTitler 的功能搬进 Kinoklip”，而是“把 Kinoklip 已经有的对象与状态，通过 MCP 暴露给外部工具”。
-> 控制面完整后，宿主不需要增加任何编辑器功能，就能被更多专业工作流复用。
+每个 issue 四段：现状（引用命令/源码）→ 缺什么（只写 MCP）→ 现有替代为什么不够 → 最小验收（请求/响应、是否产生撤销步）。
