@@ -5,7 +5,7 @@
 #   PREFIX=/usr/local ./install.sh   # 换安装位置
 #   ./install.sh --uninstall     # 卸载（保留文档 .titlefx.json，那是你的数据）
 #
-# 装什么：timing/（程序）+ dev.kinoklip.keytitler/（渲染资产）→ $PREFIX/share/titlefx
+# 装什么：timing/（程序）+ io.github.monstorix.keytitler/（渲染资产）→ $PREFIX/share/titlefx
 #         可执行 $PREFIX/bin/keytitler-timing（兼容旧名 titlefx-timing）、菜单项与图标。
 set -euo pipefail
 
@@ -41,9 +41,9 @@ check_deps() {
 do_install() {
     check_deps || say "（仍会安装；装好依赖后即可运行）"
     mkdir -p "$SHARE" "$BIN" "$APPS" "$ICONS"
-    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.titlefx" "$SHARE/dev.kinoklip.keytitler"
+    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.titlefx" "$SHARE/dev.kinoklip.keytitler" "$SHARE/io.github.monstorix.keytitler"
     cp -a "$ROOT/timing" "$SHARE/timing"
-    cp -a "$ROOT/dev.kinoklip.keytitler" "$SHARE/dev.kinoklip.keytitler"
+    cp -a "$ROOT/io.github.monstorix.keytitler" "$SHARE/io.github.monstorix.keytitler"
     find "$SHARE" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
     cat > "$BIN/keytitler-timing" <<EOF
@@ -86,7 +86,7 @@ EOF
 
 do_uninstall() {
     # 只删程序与插件；$SHARE/templates 是用户模板，保留。
-    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.keytitler" "$SHARE/dev.kinoklip.titlefx"
+    rm -rf "$SHARE/timing" "$SHARE/dev.kinoklip.titlefx" "$SHARE/dev.kinoklip.keytitler" "$SHARE/io.github.monstorix.keytitler"
     rmdir "$SHARE" 2>/dev/null || true
     rm -f "$BIN/keytitler-timing" "$BIN/titlefx-timing" \
           "$APPS/keytitler.desktop" "$APPS/titlefx-timing.desktop" \

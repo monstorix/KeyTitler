@@ -38,8 +38,8 @@
 
 | 层 | 位置 | 结构 | 谁在用 | 主要问题 |
 |---|---|---|---|---|
-| 字幕样式 | `dev.kinoklip.keytitler/styles/*.json` | v2 + `clips[].copies` | `Document.style / style_override`，`StyleDialog` | 元素级 `fields`/`bind` 不参与；和卡片模板视觉重复 |
-| 卡片模板 | `dev.kinoklip.keytitler/templates/cards/*.json` | v2 + `card{mode,wrap,transition}` | `Card.template`，`CardDialog` | 不支持 `copies`/轨道/字幕多句；位置覆盖是卡片私有的 |
+| 字幕样式 | `io.github.monstorix.keytitler/styles/*.json` | v2 + `clips[].copies` | `Document.style / style_override`，`StyleDialog` | 元素级 `fields`/`bind` 不参与；和卡片模板视觉重复 |
+| 卡片模板 | `io.github.monstorix.keytitler/templates/cards/*.json` | v2 + `card{mode,wrap,transition}` | `Card.template`，`CardDialog` | 不支持 `copies`/轨道/字幕多句；位置覆盖是卡片私有的 |
 | 宿主标题预设 | Kinoklip `TitlePresets.h` | 宿主内置参数 | `title.add preset=` | 与模板职责重叠；目前只有滚动卡用了 `title_scroll` |
 | 插件预设 | 同 `styles/` 的 `broadcast/film/variety` | v2 | 字幕发布 | 名字叫“预设”，实际是字幕样式，和卡片模板的 `lower_third` 语义撞车 |
 | 人名条定义 | `timing/data/nameplate.json` + 规则 | 独立模板 | `publish_nameplates` | 已有 `usage=nameplate` 的实质，但没有统一入口 |
@@ -102,7 +102,7 @@
 ### 2.3 目录与查找顺序
 
 ```
-dev.kinoklip.keytitler/
+io.github.monstorix.keytitler/
   styles/<id>.json                 # usage=subtitle（旧路径，继续支持）
   templates/cards/<id>.json        # usage=card（新路径）
 ~/.local/share/titlefx/

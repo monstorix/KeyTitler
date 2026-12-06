@@ -8,19 +8,21 @@
 
 两个东西，一个仓库：
 
-1. **KeyTitler 插件**（`dev.kinoklip.keytitler/`）：给 Kinoklip 用的字幕特效插件（4 个 GLSL：
+1. **KeyTitler 插件**（`io.github.monstorix.keytitler/`）：面向 Kinoklip 的独立字幕渲染插件（4 个 GLSL：
    扫显、外发光、渐变填充、故障），带 `styles/`、`templates/` 样式与图文卡模板资产，
    供打轴台读取；**不改 Kinoklip 源码**。
 2. **KeyTitler 打轴台**（`timing/`）：独立 PySide6 工具，键盘打轴。读粗剪时间轴的音频、对齐稿件、打轴，
    再通过 Local Control 把字幕"发布"成 Kinoklip 的时间线剪辑。
 
-**北极星**：编辑在打轴台里把"文字—时间—样式"一次做完，发布后不再回 Kinoklip 拖位置。
+**北极星**：编辑在打轴台里把"文字—时间—样式"一次做完，发布后不再回 Kinoklip 拖位置。KeyTitler 是独立项目，不是 Kinoklip 官方组件；当前只适配 Kinoklip，命令层与数据层保持独立。
+
+插件 id 为 `io.github.monstorix.keytitler`（旧 `dev.kinoklip.keytitler` 的工程特效引用会失效）。
 详细目标/边界见 `docs/goal-and-scope.md`。
 
 ## 2. 目录地图（接手先看这些）
 
 ```
-dev.kinoklip.keytitler/        插件：effects/*.glsl、styles/、templates/、plugin.json
+io.github.monstorix.keytitler/        插件：effects/*.glsl、styles/、templates/、plugin.json
 timing/
   titlefx_timing/
     ui.py            主窗口（工作模式/工具栏/统一对象表/波形/预览/接管入口）
@@ -112,7 +114,7 @@ docs/ 与 README.md                    仓库根文档
     {"id":"subtitle","name":"字幕","role":"subtitle","elements":["sub","plate"],
      "bind":"cue.text","copies":"per_block","track":"auto",
      "media":"", "composition":"", "generator":{},
-     "effects":[{"type":"plugin:dev.kinoklip.keytitler/glow","params":{"radius":20},
+     "effects":[{"type":"plugin:io.github.monstorix.keytitler/glow","params":{"radius":20},
                  "keys":[{"param":"radius","at":0,"value":"8"}]}]}
   ],
   "animation": "fade", "effects": []
@@ -182,7 +184,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
 python3 -B tests/selftest.py           # 802 项，全绿才提交
-cd .. && python3 pack.py               # 产出 dist/dev.kinoklip.keytitler.kkplugin + keytitler-timing.zip
+cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
 - **离屏测试**：`QT_QPA_PLATFORM=offscreen`；FakeKino 记录命令、剪辑、图层、marker、特效、生成器；

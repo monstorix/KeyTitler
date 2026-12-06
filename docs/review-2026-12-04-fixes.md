@@ -1,3 +1,5 @@
+> 历史快照（2026-12-04）：文中插件 id/目录为当时的 `dev.kinoklip.titlefx` / `dev.kinoklip.keytitler`，现为 `io.github.monstorix.keytitler`。
+
 # 2026-12-04 P0 修正记录
 
 对应复盘：`docs/review-2026-12-04.md`。本轮只动 P0（会丢数据/静默失效的路径），
