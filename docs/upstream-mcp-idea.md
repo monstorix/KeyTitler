@@ -10,4 +10,6 @@ Add MCP access to title, subtitle, and timeline context:
 
 ## What would it help you with?
 
-External cueing and title-design tools currently parse the project file, poll the timeline, and rebuild titles because they cannot read what Kinoklip already has. With these reads they can adopt and edit existing titles, create at the current playhead and selection, and write native subtitles instead of simulating them with title clips — making Kinoklip a reliable host for automated production workflows.
+I'm building a plugin that brings external subtitle packaging into Kinoklip and reduces the effort of entering subtitles by hand. Our footage often includes dialect speech, so automatic transcription is not dependable and the work stays manual.
+
+The plugin can already create titles over MCP, but it cannot read back their styles, follow the playhead, or use native subtitle tracks. So it has to parse the project file, poll the timeline, and rebuild titles. These reads would let it adopt existing titles, place new ones at the playhead, and write native subtitle cues — keeping a manual, dialect-friendly workflow fast while Kinoklip remains the finishing host.
