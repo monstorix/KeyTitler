@@ -8,6 +8,8 @@ Add MCP access to title, subtitle, and timeline context:
 - Return the current playhead frame/timecode, selected clips and tracks, and active timeline; a lightweight change feed would also let clients stop polling.
 - List subtitle tracks and read or write their cues (start, end, text) through the existing subtitle objects.
 
+On the write side the same gap remains: batch execution with one undo step, clip duplication, track delete/move, and undo/redo state are missing, so clients rebuild objects and flood the undo stack.
+
 ## What would it help you with?
 
 I'm building a plugin that brings external subtitle packaging into Kinoklip and reduces the effort of entering subtitles by hand. Our footage often includes dialect speech, so automatic transcription is not dependable and the work stays manual.

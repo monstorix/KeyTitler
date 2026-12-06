@@ -140,22 +140,14 @@ roadmap 记的是“编辑器还能做什么”，MCP 记的是“外部程序�
 - `project.open/close`：工程生命周期与安全边界，不是单纯读接口。
 - 内置转写/自动字幕、合成命令、富文本/逐词动画、拖放协议：产品/架构范围过大，或已有替代。
 
-## 建议的 issue 拆分
+## 建议的 issue 形态
 
-第一批只开三个读接口：
+只开一个 umbrella issue，不按批拆成多个请求，避免给上游制造排队负担。按优先级写在同一份里：
 
-1. `title.get`
-2. `session.state`
-3. `events.next`
+1. 读：`title.get`
+2. 读：`session.state`
+3. 读：`events.next`
+4. 读：`track.list` / `clip.list` 支持字幕轨；`edit.undo/redo` 的状态
+5. 写：`clip.add track=S1`、`batch.run`、`clip.duplicate`、`track.delete/move`、`edit.undo/redo`
 
-第二批：
-
-4. `track.list` / `clip.list` 支持字幕轨（只读）
-5. `batch.run`（写入侧，但复用现有撤销事务）
-
-第三批（可选）：
-
-6. `clip.add track=S1` / 字幕写入
-7. `clip.duplicate`、`track.delete/move`、`edit.undo/redo`
-
-每个 issue 四段：现状（引用命令/源码）→ 缺什么（只写 MCP）→ 现有替代为什么不够 → 最小验收（请求/响应、是否产生撤销步）。
+每个条目四段：现状（引用命令/源码）→ 缺什么（只写 MCP）→ 现有替代为什么不够 → 最小验收（请求/响应、是否产生撤销步）。
