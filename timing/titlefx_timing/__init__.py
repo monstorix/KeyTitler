@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""KeyTitle 打轴台：键盘打轴、字幕设计，发布成 Kinoklip 的 Title 剪辑。"""
+"""KeyTitler 打轴台：键盘打轴、字幕设计，发布成 Kinoklip 的 Title 剪辑。"""
 
 import json
 import os

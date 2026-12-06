@@ -302,7 +302,7 @@ class EffectsForm(QWidget):
     def _add(self) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
-        self.table.setItem(row, 0, QTableWidgetItem("plugin:dev.kinoklip.keytitle/glow"))
+        self.table.setItem(row, 0, QTableWidgetItem("plugin:dev.kinoklip.keytitler/glow"))
         self.table.setItem(row, 1, QTableWidgetItem("radius=20"))
         self.table.setItem(row, 2, QTableWidgetItem(""))
 

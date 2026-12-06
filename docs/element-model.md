@@ -131,7 +131,7 @@ abs(frame)   = (0.5, 0.5)      // 画面中心
      "in_scale": -12, "out_frames": 4, "out_interp": "easeIn" }`。
   空字符串 = 硬切。
 - `effects`：顶层与剪辑级各一份，形状为
-  `{"type": "plugin:dev.kinoklip.keytitle/glow", "params": {...}, "keys": [...]}`。
+  `{"type": "plugin:dev.kinoklip.keytitler/glow", "params": {...}, "keys": [...]}`。
   发布器把 `params` 字典转成 `effect.add` 的 `set` 列表；`keys` 里的 `at` 是**相对剪辑头**的帧。
   剪辑级 `effects` 参与结构指纹：改了会重建该块。
 

@@ -76,8 +76,8 @@
 cd timing
 QT_QPA_PLATFORM=offscreen HOME=/tmp/tfx-home python3 -B tests/selftest.py
 # 全部通过（488 项）
-python3 -B ../dev.kinoklip.keytitle/scripts/titlefx_selftest.py       # 42 项
-python3 -B ../dev.kinoklip.keytitle/scripts/titlefx_bridge_selftest.py # 34 项
+python3 -B ../dev.kinoklip.keytitler/scripts/titlefx_selftest.py       # 42 项
+python3 -B ../dev.kinoklip.keytitler/scripts/titlefx_bridge_selftest.py # 34 项
 ```
 
 新增回归：`timing/tests/selftest.py:626` `test_p0_regressions` 覆盖 copies 切模式、
@@ -159,7 +159,7 @@ python3 -B ../dev.kinoklip.keytitle/scripts/titlefx_bridge_selftest.py # 34 项
 | 本轮 | 发布自动模式不再直接占最上面一条轨：没有轨道记录时，顶轨被占就自动加轨；若旧剪辑还在，先认领它所在的轨，避免重复叠一层字幕。另加 `0.2.0` 版本号与构建戳，窗口标题和 `--version` 都能看到，用来确认实际运行的是哪份代码 ||
 | 本轮 | 旧文档迁移：加载时丢掉被误记成字幕轨/人名条轨/底板轨的 `V1`；如果原来只记了画面轨，就清掉 cue 上的发布引用（**不删宿主剪辑**，避免伤到画面）。发布时再兜底洗一次，旧文档打开即可自动选到画面轨上面 |
 
-对应 `dev.kinoklip.keytitle/docs/readme.md` 配置项补 `plate_track` 与底板行为说明；
+对应 `dev.kinoklip.keytitler/docs/readme.md` 配置项补 `plate_track` 与底板行为说明；
 桥接假命令从 27 项增到 38 项，插件规则自检 50 项。
 
 ## M1 定时图文卡（2026-12-04）
@@ -178,7 +178,7 @@ python3 -B ../dev.kinoklip.keytitle/scripts/titlefx_bridge_selftest.py # 34 项
   发布前用旧 `card_clips` 做占用检查（`track_busy` 只报错，不拖垮字幕）；签名相同且剪辑
   还在就整卡跳过，否则删旧重建；卡从文档移除后清掉遗留剪辑；卡片异常只进
   `Report.errors/notes`。
-- 模板：`dev.kinoklip.keytitle/templates/cards/lower_third.json`（人名条）、
+- 模板：`dev.kinoklip.keytitler/templates/cards/lower_third.json`（人名条）、
   `credits.json`（片尾滚动）。
 - 测试：`test_cards()` 覆盖静态卡起点/时长/层序/字段隐藏、二次发布跳过、滚动折行与
   `scroll=true`、删卡清理、占用只报错；M1 后 timing 547 项全过；插件 50、桥接 38 不变。
@@ -194,7 +194,7 @@ python3 -B ../dev.kinoklip.keytitle/scripts/titlefx_bridge_selftest.py # 34 项
   或模板 `card.transition`（缺省 wipe），帧数取 `card.transition.frames`（缺省 12，
   截到 `页长-1`）；`edit_refused` 等失败只进 `notes`，该页仍发布。
 - `doc.Card.transition` 由字符串改为 `{"type": ..., "frames": ...}`，旧字符串仍可读入。
-- 模板：`dev.kinoklip.keytitle/templates/cards/announcement.json`（满屏 `bg` + `title`
+- 模板：`dev.kinoklip.keytitler/templates/cards/announcement.json`（满屏 `bg` + `title`
   + `body` + `page_label`，`card.mode=pages`、`wrap=22`、默认 wipe）。
 - 测试：`test_card_pages()` 覆盖三页均分、页码注入、正文折行、两条 head 转场、
   幂等跳过、改页数重建并删旧页、转场失败不阻断；`Card.transition` JSON 往返。
@@ -212,7 +212,7 @@ python3 -B ../dev.kinoklip.keytitle/scripts/titlefx_bridge_selftest.py # 34 项
     右侧只读 `CanvasEditor` 预览（字段写进模板文本层），scroll 卡显示建议时长。
 - `ui.py` 主区由裸表格改为 `QTabWidget`（台词 / 图文卡），`_refresh_all` 同步刷新
   卡片列表；卡片编辑把文档标脏并更新窗口标题。
-- 新增 `dev.kinoklip.keytitle/templates/cards/news_bar.json`：标题 + 记者署名，
+- 新增 `dev.kinoklip.keytitler/templates/cards/news_bar.json`：标题 + 记者署名，
   `reporter` 带 `prefix: "记者："`，署名为空时该层不建。
 - 测试：`test_card_ui()` 覆盖模板可选、字段齐全/取值、画布预览跟随字段、翻页表
   读写、面板列卡、新闻条前缀；timing 572 项全过；插件 50、桥接 38 不变。

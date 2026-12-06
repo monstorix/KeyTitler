@@ -1,10 +1,10 @@
 {
-  "id": "dev.kinoklip.keytitle",
-  "name": "KeyTitle 字幕特效",
+  "id": "dev.kinoklip.keytitler",
+  "name": "KeyTitler 字幕特效",
   "version": "0.4.0",
   "author": "The Kinoklip contributors",
   "license": "GPL-3.0-or-later",
-  "description": "Kinoklip 的字幕特效渲染资产包：4 个着色器（扫显 / 外发光 / 渐变填充 / 故障）。styles/ 与 templates/ 是配套打轴台 KeyTitle（titlefx/timing）读取的样式与图文卡模板；编辑、打轴与发布都在打轴台完成，本插件只提供渲染端资产。",
+  "description": "Kinoklip 的字幕特效渲染资产包：4 个着色器（扫显 / 外发光 / 渐变填充 / 故障）。styles/ 与 templates/ 是配套打轴台 KeyTitler（titlefx/timing）读取的样式与图文卡模板；编辑、打轴与发布都在打轴台完成，本插件只提供渲染端资产。",
   "api": 1,
   "permissions": [],
   "effects": [

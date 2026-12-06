@@ -1,4 +1,4 @@
-# KeyTitle 打轴台规格
+# KeyTitler 打轴台规格
 
 目标：把"一条条拖、自己找对齐点"换成"表格里按键打点"，Kinoklip 只作为渲染端。
 本文件记录**决定**与**实现**；代码在 `titlefx/timing/`。
@@ -10,7 +10,7 @@
 | 时钟、走带、媒体解码、波形 | **打轴台**（不读 Kinoklip 播放头，命令层也没有） |
 | cue 列表（唯一真源） | **打轴台**，存 `<工程名>.titlefx.json` |
 | 像素、渲染、导出视频 | **Kinoklip** |
-| 样式字典、着色器 | 插件（`dev.kinoklip.keytitle/styles/*.json`），台子只读 |
+| 样式字典、着色器 | 插件（`dev.kinoklip.keytitler/styles/*.json`），台子只读 |
 
 数据单向：**文档 → Kinoklip**（发布）。
 
@@ -93,7 +93,7 @@ ffmpeg -ss <sourceInUs/1e6> -t <duration/fps*speed> -ac 1 -ar 16000 -f f32le -
 
 ## 7. 与插件的关系
 
-- 共用 `dev.kinoklip.keytitle/styles/*.json`：插件的样式资产就是台子读取的样式源。
+- 共用 `dev.kinoklip.keytitler/styles/*.json`：插件的样式资产就是台子读取的样式源。
 - 插件是纯渲染资产包（着色器 + styles/ + templates/）；台子是编辑端（表格 + 打点 + 设计 + 发布），不再有插件脚本。
 - 台子是独立应用，不进 `.kkplugin`。
 

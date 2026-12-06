@@ -1,13 +1,13 @@
-# KeyTitle — 键盘打轴的字幕设计与录入
+# KeyTitler — 键盘打轴的字幕设计与录入
 
-KeyTitle 是给 [Kinoklip](https://github.com/monstorix/KeyTitler) 用的字幕工具：一个只提供渲染资产的
+KeyTitler 是给 [Kinoklip](https://github.com/monstorix/KeyTitler) 用的字幕工具：一个只提供渲染资产的
 插件，加一个以键盘打轴为中心的打轴台。编辑对着粗剪按回车打点，文字、时间与样式一次做完，
 发布后就是时间线上的 Title 剪辑，不需要再拖位置。
 
 名字里的 Key 指键盘：连续打轴时手不离开键盘，空格播放、回车收句、Shift+Enter 留白、
 Ctrl+N 新建，波形与画布只做校对。
 
-仓库：<https://github.com/monstorix/KeyTitler>（GitHub 上的仓库名暂未改；本项目自称 KeyTitle）。
+仓库：<https://github.com/monstorix/KeyTitler>（GitHub 上的仓库名暂未改；本项目自称 KeyTitler）。
 初始导入为 **SHA-256** 对象格式，克隆后无需特殊配置；老的 SHA-1 工具链需 git ≥ 2.42。
 
 **接手先读 [`docs/handover.md`](docs/handover.md)**：架构、命令契约、发布流程、关键决策、
@@ -20,7 +20,7 @@ Ctrl+N 新建，波形与画布只做校对。
 
 ```
 titlefx/                             仓库目录（历史名，暂未改）
-  dev.kinoklip.keytitle/             插件本体（文件夹形态，可直接装）
+  dev.kinoklip.keytitler/             插件本体（文件夹形态，可直接装）
     plugin.json                      清单：4 个着色器（无脚本 / 预设）
     effects/                         扫显、外发光、渐变填充、故障
     styles/                          样式字典（打轴台读取）
@@ -40,8 +40,8 @@ titlefx/                             仓库目录（历史名，暂未改）
     handover.md                      交接：架构、契约、决策、踩坑、待办
     kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/
-    dev.kinoklip.keytitle.kkplugin   插件包（就是 zip），拖到 Kinoklip 窗口即可安装
-    keytitle-timing.zip              打轴台源码包（解压后 cd timing && python3 -m titlefx_timing）
+    dev.kinoklip.keytitler.kkplugin   插件包（就是 zip），拖到 Kinoklip 窗口即可安装
+    keytitler-timing.zip              打轴台源码包（解压后 cd timing && python3 -m titlefx_timing）
   timing/                            配套打轴台（PySide6）：cue 表 + 波形 + 按键打点 + 发布
   pack.py                            重新打包（改完插件后跑一次）
 ```
@@ -50,7 +50,7 @@ titlefx/                             仓库目录（历史名，暂未改）
 
 编辑、打轴、发布都在**打轴台**（`cd timing && python3 -m titlefx_timing`）里完成。
 插件装好后只提供 4 个着色器（Effects 库「字幕特效」文件夹）与 `styles/`、`templates/`
-两处样式/图文卡模板；发布时打轴台按需引用（如外发光 `plugin:dev.kinoklip.keytitle/glow`）。
+两处样式/图文卡模板；发布时打轴台按需引用（如外发光 `plugin:dev.kinoklip.keytitler/glow`）。
 插件不含批量脚本或“拖到剪辑”的预设。
 
 ## 打轴台
@@ -71,11 +71,11 @@ cd titlefx
 ./install/install.sh          # 装到 ~/.local；PREFIX=/usr/local 可改位置
 ```
 
-菜单里搜「KeyTitle」双击即开，终端也能用 `keytitle-timing`（旧命令 `titlefx-timing` 保留为别名）。
+菜单里搜「KeyTitler」双击即开，终端也能用 `keytitler-timing`（旧命令 `titlefx-timing` 保留为别名）。
 
 - 依赖：`python3` + `PySide6` + `numpy`（`jieba` 可选，装了断句更准）；`ffmpeg/ffplay` 用于波形与试听。
-- 装什么：`~/.local/share/titlefx/{timing,dev.kinoklip.keytitle}`、`~/.local/bin/keytitle-timing`、
-  桌面项 `~/.local/share/applications/keytitle.desktop`、图标。
+- 装什么：`~/.local/share/titlefx/{timing,dev.kinoklip.keytitler}`、`~/.local/bin/keytitler-timing`、
+  桌面项 `~/.local/share/applications/keytitler.desktop`、图标。
 - 更新：覆盖 `~/.local/share/titlefx/timing` 即可，菜单项不用重装。
 - 卸载：`./install/install.sh --uninstall`（不碰你的 `.titlefx.json` 与 Kinoklip 工程）。
 
@@ -83,14 +83,14 @@ cd titlefx
 
 **A. 装插件**
 
-1. 把 `dist/dev.kinoklip.keytitle.kkplugin` 拖到 Kinoklip 窗口（或 Preferences > Plugins > Install…），再按 Reload。
+1. 把 `dist/dev.kinoklip.keytitler.kkplugin` 拖到 Kinoklip 窗口（或 Preferences > Plugins > Install…），再按 Reload。
 2. 应看到：Effects 库出现「字幕特效」（四个着色器）。
 3. 本插件没有脚本与预设，也不申请工程/文件权限，装完即可用。
 
 **C. 打轴台（先开 Local Control）**
 
 1. Kinoklip：打开粗剪工程，Preferences > System > **Local Control** 打开，窗口留着别关。
-2. 终端：`cd titlefx/timing && python3 -m titlefx_timing`，或桌面菜单打开 KeyTitle。
+2. 终端：`cd titlefx/timing && python3 -m titlefx_timing`，或桌面菜单打开 KeyTitler。
 3. 点「**获取时间轴声音…**」（不打开源文件：对白已经在粗剪里）→ 空格播放 → 每句边界按回车 → 「发布到 Kinoklip」。
 
 过：工具栏「已连接 · Kinoklip 版本 · 工程 · fps」；状态栏报「N 段音频 / M 秒」；面板上方出现**静帧预览**；
@@ -113,24 +113,24 @@ cd titlefx
 
 | 方式 | 做法 |
 |---|---|
-| 拖放 | 把 `dist/dev.kinoklip.keytitle.kkplugin` 拖到 Kinoklip 窗口 |
+| 拖放 | 把 `dist/dev.kinoklip.keytitler.kkplugin` 拖到 Kinoklip 窗口 |
 | Install… | Preferences > Plugins > **Install…**，选那个 `.kkplugin` |
-| Install Folder… | Preferences > Plugins > **Install Folder…**，选 `dev.kinoklip.keytitle/` |
-| 手动 | `mkdir -p ~/.local/share/Kinoklip/plugins && cp -a dev.kinoklip.keytitle ~/.local/share/Kinoklip/plugins/`，然后在 Preferences > Plugins 按 **Reload** |
+| Install Folder… | Preferences > Plugins > **Install Folder…**，选 `dev.kinoklip.keytitler/` |
+| 手动 | `mkdir -p ~/.local/share/Kinoklip/plugins && cp -a dev.kinoklip.keytitler ~/.local/share/Kinoklip/plugins/`，然后在 Preferences > Plugins 按 **Reload** |
 
 装好后按 Preferences > Plugins 里的 **Reload** 即可；着色器无需启用，
 Effects 库会出现「字幕特效」文件夹。
 
 ## 更新
 
-改完 `dev.kinoklip.keytitle/` 里的文件后：
+改完 `dev.kinoklip.keytitler/` 里的文件后：
 
 ```sh
 python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zip
 ```
 
 再按上面的方式装一次即可。开发期可直接编辑
-`~/.local/share/Kinoklip/plugins/dev.kinoklip.keytitle/`，在 Preferences > Plugins 按 **Reload**。
+`~/.local/share/Kinoklip/plugins/dev.kinoklip.keytitler/`，在 Preferences > Plugins 按 **Reload**。
 
 ## 过渡期保留的旧标识
 

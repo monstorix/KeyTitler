@@ -190,7 +190,7 @@ Kinoklip 是 OFX 宿主（`docs/plugins/openfx.md`：Filter + General 上下文�
 ### 5.1 插件包结构
 
 ```
-dev.kinoklip.keytitle/
+dev.kinoklip.keytitler/
   plugin.json                 api 1, GPL-3.0-or-later
   effects/                    reveal / glow / gradient_fill / glitch
   presets/                    look_* / anim_* / stack_glow_soft
@@ -226,7 +226,7 @@ title.add  preset=title_typewriter track=V10 at=125 duration=48
            set=["outlineWidth=2.5","outlineColor=#000000","bgEnabled=false"]
 keyframe.set clip=42 param=writeOnEnd at=125 value=0
 keyframe.set clip=42 param=writeOnEnd at=149 value=1 interp=easeOut
-effect.add   clip=42 type=plugin:dev.kinoklip.keytitle/glow set=["radius=14","amount=35"]
+effect.add   clip=42 type=plugin:dev.kinoklip.keytitler/glow set=["radius=14","amount=35"]
 ```
 
 **关键技巧**：预设是数据，脚本可以自己执行它。脚本 cwd 是插件目录，能读 `presets/*.json`，
@@ -337,8 +337,8 @@ LibreTitle 的"每片一个可证伪的门"的纪律照搬：每条规则（断�
 
 ## 11. 实现状态
 
-本报告对应的插件在 [`dev.kinoklip.keytitle/`](../dev.kinoklip.keytitle/)（**在 Kinoklip 源码目录之外**；
-`dev.kinoklip.keytitle/docs/readme.md` 是给用户看的说明，打包好的 `.kkplugin` 在本目录的 `dist/`）：
+本报告对应的插件在 [`dev.kinoklip.keytitler/`](../dev.kinoklip.keytitler/)（**在 Kinoklip 源码目录之外**；
+`dev.kinoklip.keytitler/docs/readme.md` 是给用户看的说明，打包好的 `.kkplugin` 在本目录的 `dist/`）：
 
 | 计划 | 状态 |
 |---|---|
