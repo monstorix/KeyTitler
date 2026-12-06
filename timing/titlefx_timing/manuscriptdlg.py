@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog,
                                QDialogButtonBox, QHBoxLayout, QLabel, QMessageBox,
@@ -11,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QD
 
 from . import api, manuscript, settings
 
-STATUS = (("已通过", 1), ("未审", 0), ("未通过", 2), ("全部", ""))
+STATUS = ((T("已通过"), 1), (T("未审"), 0), (T("未通过"), 2), (T("全部"), ""))
 
 
 class ManuscriptDialog(QDialog):
@@ -19,7 +21,7 @@ class ManuscriptDialog(QDialog):
                  has_content: bool = False, has_published: bool = False,
                  doc_api: dict | None = None):
         super().__init__(parent)
-        self.setWindowTitle("从稿件系统拉取")
+        self.setWindowTitle(T("从稿件系统拉取"))
         self.resize(760, 560)
         self.client = client or api.Client()
         self.max_chars = int(max_chars)
@@ -35,7 +37,7 @@ class ManuscriptDialog(QDialog):
 
         outer = QVBoxLayout(self)
         top = QTableWidget(0, 4, self)
-        top.setHorizontalHeaderLabels(["标题", "记者", "更新时间", "版本"])
+        top.setHorizontalHeaderLabels([T("标题"), T("记者"), T("更新时间"), T("版本")])
         top.horizontalHeader().setStretchLastSection(False)
         top.setColumnWidth(0, 420)
         top.setSelectionBehavior(QTableWidget.SelectRows)
@@ -50,9 +52,9 @@ class ManuscriptDialog(QDialog):
         self.status_box = QComboBox(self)
         for label, value in STATUS:
             self.status_box.addItem(label, value)
-        self.refresh_button = QPushButton("刷新", self)
+        self.refresh_button = QPushButton(T("刷新"), self)
         self.refresh_button.clicked.connect(self.refresh)
-        controls.addWidget(QLabel("日期"))
+        controls.addWidget(QLabel(T("日期")))
         controls.addWidget(self.date_edit)
         controls.addWidget(self.status_box)
         controls.addWidget(self.refresh_button)
@@ -60,7 +62,7 @@ class ManuscriptDialog(QDialog):
         outer.addLayout(controls)
 
         kinds_row = QHBoxLayout()
-        kinds_row.addWidget(QLabel("导入内容"))
+        kinds_row.addWidget(QLabel(T("导入内容")))
         saved = settings.load()
         wanted = saved.get("contents")
         if wanted is None:
@@ -70,7 +72,7 @@ class ManuscriptDialog(QDialog):
         for spec in manuscript.content_types():
             box = QCheckBox(str(spec.get("label") or spec.get("id")), self)
             box.setChecked(str(spec.get("id")) in wanted)
-            box.setToolTip("只导入勾选的内容类型；取消勾选后不生成对应的 cue")
+            box.setToolTip(T("只导入勾选的内容类型；取消勾选后不生成对应的 cue"))
             box.toggled.connect(lambda *_: self._filters_changed())
             kinds_row.addWidget(box)
             self.content_boxes.append((str(spec.get("id")), box))
@@ -80,7 +82,7 @@ class ManuscriptDialog(QDialog):
 
         self.preview = QPlainTextEdit(self)
         self.preview.setReadOnly(True)
-        self.preview.setPlaceholderText("选中一篇稿件后，这里显示段落统计与开头几行")
+        self.preview.setPlaceholderText(T("选中一篇稿件后，这里显示段落统计与开头几行"))
         outer.addWidget(self.preview, 1)
 
         self.note = QLabel("", self)
@@ -88,22 +90,22 @@ class ManuscriptDialog(QDialog):
         outer.addWidget(self.note)
 
         bottom = QHBoxLayout()
-        bottom.addWidget(QLabel("导入方式"))
+        bottom.addWidget(QLabel(T("导入方式")))
         self.mode_box = QComboBox(self)
-        self.mode_box.addItem("追加到末尾", "append")
-        self.mode_box.addItem("替换现有稿件", "replace")
-        self.mode_box.addItem("增量更新（同一篇）", "update")
+        self.mode_box.addItem(T("追加到末尾"), "append")
+        self.mode_box.addItem(T("替换现有稿件"), "replace")
+        self.mode_box.addItem(T("增量更新（同一篇）"), "update")
         if has_published:
-            self.mode_box.setItemText(1, "替换现有稿件（需先取消发布）")
+            self.mode_box.setItemText(1, T("替换现有稿件（需先取消发布）"))
             self.mode_box.model().item(1).setEnabled(False)
             self.mode_box.model().item(2).setEnabled(False)
         self.mode_box.model().item(2).setEnabled(False)
-        self.mode_box.setToolTip("替换会清空当前 cue 列表；已发布的文档不能直接替换")
+        self.mode_box.setToolTip(T("替换会清空当前 cue 列表；已发布的文档不能直接替换"))
         bottom.addWidget(self.mode_box)
         bottom.addStretch(1)
         self.buttons = QDialogButtonBox(self)
-        self.import_button = self.buttons.addButton("导入", QDialogButtonBox.AcceptRole)
-        self.buttons.addButton("取消", QDialogButtonBox.RejectRole)
+        self.import_button = self.buttons.addButton(T("导入"), QDialogButtonBox.AcceptRole)
+        self.buttons.addButton(T("取消"), QDialogButtonBox.RejectRole)
         self.buttons.accepted.connect(self._accept)
         self.buttons.rejected.connect(self.reject)
         bottom.addWidget(self.buttons)
@@ -119,10 +121,10 @@ class ManuscriptDialog(QDialog):
         busy(True)
         try:
             self.items = self.client.docs(day, status=status if status != "" else 1)
-            self.note.setText("共 %d 篇（%s）" % (len(self.items), day))
+            self.note.setText(T("共 %d 篇（%s）") % (len(self.items), day))
         except api.ApiError as error:
             self.items = []
-            self.note.setText("读取失败：%s" % error.message)
+            self.note.setText(T("读取失败：%s") % error.message)
         finally:
             busy(False)
         table = self._top
@@ -133,10 +135,10 @@ class ManuscriptDialog(QDialog):
             values = [str(item.get("title") or ""),
                       str((item.get("reporter") or {}).get("name") or ""),
                       str(item.get("updated_at") or ""),
-                      str(item.get("ver") or "") + (" ✓已是最新" if same else "")]
+                      str(item.get("ver") or "") + (T(" ✓已是最新") if same else "")]
             for column, text in enumerate(values):
                 cell = QTableWidgetItem(text)
-                cell.setToolTip("与当前文档同一篇、版本一致" if same and column == 3 else text)
+                cell.setToolTip(T("与当前文档同一篇、版本一致") if same and column == 3 else text)
                 table.setItem(row, column, cell)
         if self.items:
             table.selectRow(0)
@@ -164,7 +166,7 @@ class ManuscriptDialog(QDialog):
                          "etag": str(self.content.get("etag") or "")}
         except api.ApiError as error:
             self.content, self.cues, self.meta = {}, [], {}
-            self.note.setText("读取正文失败：%s" % error.message)
+            self.note.setText(T("读取正文失败：%s") % error.message)
         finally:
             busy(False)
         paragraphs = self.content.get("paragraphs") or []
@@ -222,16 +224,16 @@ class ManuscriptDialog(QDialog):
                                for spec in manuscript.content_types())
         labels = [str(spec.get("label") or spec.get("id")) for spec in manuscript.content_types()
                   if str(spec.get("id")) in self.selected_contents()]
-        chosen = "、".join(labels) or "无"
-        lines = ["段落 %d ｜ 生成 %d 句 ｜ %s ｜ 署名 %d（不导入）"
+        chosen = "、".join(labels) or T("无")
+        lines = [T("段落 %d ｜ 生成 %d 句 ｜ %s ｜ 署名 %d（不导入）")
                  % (len(paragraphs), len(self.cues), summary, kinds["signature"]),
-                 "导入内容：%s" % chosen, ""]
+                 T("导入内容：%s") % chosen, ""]
         if self.same_as_current:
-            lines.insert(0, "这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。"
+            lines.insert(0, T("这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。")
                          % (self.meta.get("ver") or "?"))
             lines.insert(1, "")
         for cue in self.cues[:8]:
-            prefix = {"sync": "同期", "live": "现场"}.get(cue["kind"], "正文")
+            prefix = {"sync": T("同期"), "live": T("现场")}.get(cue["kind"], T("正文"))
             speaker = (" " + cue["speaker"]) if cue.get("speaker") else ""
             lines.append("[%s]%s %s" % (prefix, speaker, cue["text"]))
         self.preview.setPlainText("\n".join(lines))
@@ -239,7 +241,7 @@ class ManuscriptDialog(QDialog):
     # ---- 结果 ----
     def _accept(self) -> None:
         if not self.cues:
-            QMessageBox.information(self, "没有可导入的内容", "这篇稿件没有生成任何句子。")
+            QMessageBox.information(self, T("没有可导入的内容"), T("这篇稿件没有生成任何句子。"))
             return
         self.mode = str(self.mode_box.currentData() or "append")
         super().accept()

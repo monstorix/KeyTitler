@@ -1,8 +1,10 @@
 # KeyTitler 键幕 项目交接与记忆（2026-12-03）
 
+[English](handover.en.md) | 简体中文
+
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
-> 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；GitHub 仓库名暂未改；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **802** 项，全绿）。
+> 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **810** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -37,6 +39,7 @@ timing/
     api.py           稿件系统客户端 + 段落→cue 映射 + 版本对等
     manuscriptdlg.py 「从稿件系统拉取」对话框
     settings.py      本机 UI 偏好（~/.config/titlefx/ui.json）
+    i18n.py          界面文案目录与运行时翻译（T / translate_widget_tree）
     rules.py         规则加载（按语言一份 JSON，三级合并）
     segmentation.py  断句（DP、行首禁则、words 模式）
     manuscript.py    稿件解析（标签/职务词/说话人/内容类型）
@@ -46,7 +49,8 @@ timing/
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
-  tests/selftest.py                   802 项无界面自检（FakeKino）
+    i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
+  tests/selftest.py                   810 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -181,7 +185,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 802 项，全绿才提交
+python3 -B tests/selftest.py           # 810 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -216,6 +220,8 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 | `docs/review-2026-12-04-fixes.md` | P0/P1/P2 修正记录与 M1–M6 落地记录 |
 
 ## 12. 关键工程决策（为什么这么做）
+
+- **界面语言与文档语言分离**：`ui_language` 只影响菜单/提示，`doc.language` 决定断句与稿件规则；英文文案以中文原文为键，集中放在 `data/i18n/en.json`，动态控件在创建点取词，持久化字段（模板名、列键、规则标签）不翻译。
 
 1. **不推上游，最大化本地**：上游迭代快且无法等待；命令层与上游 dev 一致，节点图无 `comp.*`，
    所以走"生成器 + 剪辑特效 + 关键帧 + 放置 composition"。
@@ -319,7 +325,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 802 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 810 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；

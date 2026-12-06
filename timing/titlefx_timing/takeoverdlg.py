@@ -8,6 +8,8 @@ keyframe.list` 还原文本与起止；本对话框只负责“选哪些、接�
 
 from __future__ import annotations
 
+from .i18n import T
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
@@ -28,16 +30,16 @@ class TakeoverDialog(QDialog):
         self.kino = kino
         self.document = document
         self.rows: list = []
-        self.setWindowTitle("从时间线接管")
+        self.setWindowTitle(T("从时间线接管"))
         self.setMinimumSize(860, 520)
         self.resize(980, 600)
 
         outer = QVBoxLayout(self)
-        self.summary = QLabel("正在扫描时间线…")
+        self.summary = QLabel(T("正在扫描时间线…"))
         outer.addWidget(self.summary)
 
         self.table = QTableWidget(0, 5, self)
-        self.table.setHorizontalHeaderLabels(["接管", "时间", "轨道", "来源", "内容"])
+        self.table.setHorizontalHeaderLabels([T("接管"), T("时间"), T("轨道"), T("来源"), T("内容")])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
@@ -49,8 +51,8 @@ class TakeoverDialog(QDialog):
         outer.addWidget(self.table, 1)
 
         tools = QHBoxLayout()
-        self.check_all = QPushButton("全选")
-        self.check_none = QPushButton("全不选")
+        self.check_all = QPushButton(T("全选"))
+        self.check_none = QPushButton(T("全不选"))
         self.check_all.clicked.connect(lambda: self._set_all(True))
         self.check_none.clicked.connect(lambda: self._set_all(False))
         tools.addWidget(self.check_all)
@@ -59,8 +61,8 @@ class TakeoverDialog(QDialog):
         outer.addLayout(tools)
 
         mode_row = QHBoxLayout()
-        self.as_subtitle = QRadioButton("接管为字幕")
-        self.as_card = QRadioButton("接管为图文卡")
+        self.as_subtitle = QRadioButton(T("接管为字幕"))
+        self.as_card = QRadioButton(T("接管为图文卡"))
         self.as_subtitle.setChecked(True)
         self.card_box = QComboBox()
         for template_id in docmod.card_template_ids():
@@ -71,11 +73,11 @@ class TakeoverDialog(QDialog):
         self.as_card.toggled.connect(self.card_box.setEnabled)
         mode_row.addWidget(self.as_subtitle)
         mode_row.addWidget(self.as_card)
-        mode_row.addWidget(QLabel("卡片模板"))
+        mode_row.addWidget(QLabel(T("卡片模板")))
         mode_row.addWidget(self.card_box, 1)
         outer.addLayout(mode_row)
 
-        hint = QLabel("接管会删除宿主上的原剪辑。")
+        hint = QLabel(T("接管会删除宿主上的原剪辑。"))
         hint.setWordWrap(True)
         outer.addWidget(hint)
 
@@ -99,10 +101,10 @@ class TakeoverDialog(QDialog):
         self._fill()
         marked = sum(1 for row in self.rows if row["clip"].get("marked"))
         self.summary.setText(
-            "扫描到 %d 条候选（%d 条带 titlefx: 标记，%d 条未标记）。勾选后点「确定」接管。"
+            T("扫描到 %d 条候选（%d 条带本工具标记，%d 条未标记）。勾选后点「确定」接管。")
             % (len(self.rows), marked, len(self.rows) - marked))
         if not self.rows:
-            self.summary.setText("时间线上没有可接管的标题（只扫描 V2 以上，V1 视为画面轨）。")
+            self.summary.setText(T("时间线上没有可接管的标题（只扫描画面轨以上）。"))
 
     def _fill(self) -> None:
         fps = max(self.document.fps, 1e-6)
@@ -120,7 +122,7 @@ class TakeoverDialog(QDialog):
             self.table.setItem(index, 1, QTableWidgetItem(
                 "%s – %s" % (docmod.format_tc(start, fps), docmod.format_tc(end, fps))))
             self.table.setItem(index, 2, QTableWidgetItem(str(clip.get("track") or "")))
-            basis = str(clip.get("basis") or "未标记")
+            basis = str(clip.get("basis") or T("未标记"))
             source = QTableWidgetItem(basis)
             if not clip.get("marked"):
                 source.setForeground(QBrush(QColor(255, 196, 120)))
@@ -129,12 +131,12 @@ class TakeoverDialog(QDialog):
             for spec in specs:
                 if spec["text"] not in texts:
                     texts.append(spec["text"])
-            preview = " / ".join(texts)[:120] or "（没有可读文字）"
+            preview = " / ".join(texts)[:120] or T("（没有可读文字）")
             if len(specs) > 1:
-                preview = "%d 句：%s" % (len(specs), preview)
+                preview = T("%d 句：%s") % (len(specs), preview)
             item = QTableWidgetItem(preview)
-            item.setToolTip("%s · %s · %d 帧"
-                            % (clip.get("name") or "（无名称）", clip.get("track"), clip.get("duration")))
+            item.setToolTip(T("%s · %s · %d 帧")
+                            % (clip.get("name") or T("（无名称）"), clip.get("track"), clip.get("duration")))
             self.table.setItem(index, 4, item)
         self.table.resizeRowsToContents()
 
@@ -162,13 +164,13 @@ class TakeoverDialog(QDialog):
     def _accept(self) -> None:
         clips = self.selected_clips()
         if not clips:
-            QMessageBox.information(self, "从时间线接管", "先勾选要接管的标题。")
+            QMessageBox.information(self, T("从时间线接管"), T("先勾选要接管的标题。"))
             return
-        mode = "图文卡" if self.wants_card() else "字幕句"
+        mode = T("图文卡") if self.wants_card() else T("字幕句")
         answer = QMessageBox.question(
-            self, "确认接管",
-            "把选中的 %d 条标题接管为%s？\n\n会删除宿主上的原剪辑，且不能撤销；"
-            "下次发布会按当前模板重绘。" % (len(clips), mode),
+            self, T("确认接管"),
+            T("把选中的 %d 条标题接管为%s？\n\n会删除宿主上的原剪辑，且不能撤销；"
+            "下次发布会按当前模板重绘。") % (len(clips), mode),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return

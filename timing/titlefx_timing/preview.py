@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import threading
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -23,10 +25,11 @@ class PreviewLabel(QLabel):
         super().__init__(parent)
         self.setMinimumHeight(180)
         self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setStyleSheet("background:#181a1e;color:#8a8a92;border:1px solid #2a2d33;")
         self._image: QImage | None = None
-        self.setText("预览：暂停或点击波形时取一帧")
+        self.setText(T("预览：暂停或点击波形时取一帧"))
 
     def set_image(self, image: QImage) -> None:
         if image is None or image.isNull():
@@ -91,7 +94,7 @@ class Previewer(QObject):
                 if png:
                     self.ready.emit(frame, png)
                 else:
-                    self.failed.emit("这一帧没有画面")
+                    self.failed.emit(T("这一帧没有画面"))
         except KinoError as error:
             if not self._stopped:
                 self.failed.emit(error.message)

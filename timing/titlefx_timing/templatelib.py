@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import copy
 import os
 
@@ -25,20 +27,20 @@ from .canvas import CanvasEditor, paint_element
 
 THUMB = (176, 99)
 
-USAGE_LABEL = {"subtitle": "字幕", "card": "图文卡", "nameplate": "人名条"}
-USAGE_CHOICES = (("subtitle", "字幕模板"), ("card", "图文卡模板"),
-                 ("nameplate", "人名条模板"))
-DRIVER_LABEL = {"sequence": "连续", "single": "单条", "merged": "合并"}
+USAGE_LABEL = {"subtitle": T("字幕"), "card": T("图文卡"), "nameplate": T("人名条")}
+USAGE_CHOICES = (("subtitle", T("字幕模板")), ("card", T("图文卡模板")),
+                 ("nameplate", T("人名条模板")))
+DRIVER_LABEL = {"sequence": T("连续"), "single": T("单条"), "merged": T("合并")}
 
 # 卡片预览的示例内容：库里的缩略图不该是一片空白。
 CARD_SAMPLES = {
-    "name": "张三",
-    "reporter": "记者：李四",
-    "title": "标题示例",
-    "body": "正文示例",
-    "credits": "感谢收看\n制作名单",
+    "name": T("张三"),
+    "reporter": T("记者：李四"),
+    "title": T("标题示例"),
+    "body": T("正文示例"),
+    "credits": T("感谢收看\n制作名单"),
     "page_label": "1 / 3",
-    "np-text": "张三",
+    "np-text": T("张三"),
 }
 
 
@@ -50,7 +52,7 @@ def _sample_text(element: dict) -> str:
     if bind.endswith("speaker.name"):
         return CARD_SAMPLES["name"]
     if bind.endswith("speaker.title"):
-        return "职务"
+        return T("职务")
     if bind == "cue.text":
         return CARD_SAMPLES["title"]
     return str(element.get("text") or "")
@@ -111,21 +113,21 @@ class NameplatePreviewDialog(QDialog):
 
     def __init__(self, template: dict, name: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("人名条预览 · %s" % (name or "模板"))
+        self.setWindowTitle(T("人名条预览 · %s") % (name or T("模板")))
         self.setMinimumSize(720, 460)
         outer = QVBoxLayout(self)
         self.canvas = CanvasEditor(self)
         self.canvas.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.canvas.setFocusPolicy(Qt.NoFocus)
-        self.canvas.set_lines(["张三", "记者"])
+        self.canvas.set_lines([T("张三"), T("记者")])
         draft, clip_id = _preview_draft(template, "nameplate")
         self.canvas.set_template(draft, clip_id)
         outer.addWidget(self.canvas, 1)
-        self.caption = QLabel("示例：张三 · 记者", self)
+        self.caption = QLabel(T("示例：张三 · 记者"), self)
         outer.addWidget(self.caption)
         row = QDialogButtonBox(self)
-        row.addButton("套用", QDialogButtonBox.AcceptRole)
-        row.addButton("关闭", QDialogButtonBox.RejectRole)
+        row.addButton(T("套用"), QDialogButtonBox.AcceptRole)
+        row.addButton(T("关闭"), QDialogButtonBox.RejectRole)
         row.accepted.connect(self.accept)
         row.rejected.connect(self.reject)
         outer.addWidget(row)
@@ -154,16 +156,16 @@ def _nameplate_sample(element: dict) -> str:
         bind = str(slot.get("source") or bind)
     rid = ("%s %s" % (element.get("id") or "", element.get("role") or "")).lower()
     if bind.endswith(".title") or "title" in rid:
-        return "记者"
+        return T("记者")
     if bind.endswith(".name") or bind.endswith("speaker") or "name" in rid:
-        return "张三"
-    return str(element.get("text") or "示例")
+        return T("张三")
+    return str(element.get("text") or T("示例"))
 
 
 class TemplateLibrary(QDialog):
     def __init__(self, parent=None, current: str = "", document=None, editor=None):
         super().__init__(parent)
-        self.setWindowTitle("模板库")
+        self.setWindowTitle(T("模板库"))
         self.setMinimumSize(760, 560)
         self.chosen = ""
         self.chosen_card = ""
@@ -176,28 +178,28 @@ class TemplateLibrary(QDialog):
 
         outer = QVBoxLayout(self)
         self.usage_box = QComboBox()
-        self.usage_box.addItem("全部模板", "")
-        self.usage_box.addItem("字幕模板", "subtitle")
-        self.usage_box.addItem("图文卡模板", "card")
-        self.usage_box.addItem("人名条模板", "nameplate")
+        self.usage_box.addItem(T("全部模板"), "")
+        self.usage_box.addItem(T("字幕模板"), "subtitle")
+        self.usage_box.addItem(T("图文卡模板"), "card")
+        self.usage_box.addItem(T("人名条模板"), "nameplate")
         self.usage_box.currentIndexChanged.connect(lambda _index: self.reload())
         self.driver_box = QComboBox()
-        self.driver_box.addItem("全部驱动", "")
+        self.driver_box.addItem(T("全部驱动"), "")
         for key, label in DRIVER_LABEL.items():
             self.driver_box.addItem(label, key)
-        self.driver_box.setToolTip("按模板的发布驱动筛选")
+        self.driver_box.setToolTip(T("按模板的发布驱动筛选"))
         self.driver_box.currentIndexChanged.connect(lambda _index: self.reload())
         self.asset_box = QComboBox()
-        self.asset_box.addItem("全部资产", "")
-        self.asset_box.addItem("程序化模板", "procedural")
-        self.asset_box.addItem("合成引用", "composition")
+        self.asset_box.addItem(T("全部资产"), "")
+        self.asset_box.addItem(T("程序化模板"), "procedural")
+        self.asset_box.addItem(T("合成引用"), "composition")
         self.asset_box.currentIndexChanged.connect(lambda _index: self.reload())
         filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel("用途："))
+        filter_row.addWidget(QLabel(T("用途：")))
         filter_row.addWidget(self.usage_box)
-        filter_row.addWidget(QLabel("驱动："))
+        filter_row.addWidget(QLabel(T("驱动：")))
         filter_row.addWidget(self.driver_box)
-        filter_row.addWidget(QLabel("资产："))
+        filter_row.addWidget(QLabel(T("资产：")))
         filter_row.addWidget(self.asset_box)
         filter_row.addStretch(1)
         outer.addLayout(filter_row)
@@ -214,16 +216,16 @@ class TemplateLibrary(QDialog):
         outer.addWidget(self.grid, 1)
 
         row = QDialogButtonBox()
-        self.new_button = row.addButton("新建…", QDialogButtonBox.ActionRole)
-        self.preview_button = row.addButton("预览…", QDialogButtonBox.ActionRole)
-        self.apply_button = row.addButton("套用", QDialogButtonBox.AcceptRole)
-        self.edit_button = row.addButton("编辑…", QDialogButtonBox.ActionRole)
-        self.rename_button = row.addButton("重命名", QDialogButtonBox.ActionRole)
-        self.delete_button = row.addButton("删除", QDialogButtonBox.ActionRole)
-        self.convert_button = row.addButton("改为其他用途…", QDialogButtonBox.ActionRole)
-        self.export_button = row.addButton("导出…", QDialogButtonBox.ActionRole)
-        self.import_button = row.addButton("导入…", QDialogButtonBox.ActionRole)
-        row.addButton("关闭", QDialogButtonBox.RejectRole)
+        self.new_button = row.addButton(T("新建…"), QDialogButtonBox.ActionRole)
+        self.preview_button = row.addButton(T("预览…"), QDialogButtonBox.ActionRole)
+        self.apply_button = row.addButton(T("套用"), QDialogButtonBox.AcceptRole)
+        self.edit_button = row.addButton(T("编辑…"), QDialogButtonBox.ActionRole)
+        self.rename_button = row.addButton(T("重命名"), QDialogButtonBox.ActionRole)
+        self.delete_button = row.addButton(T("删除"), QDialogButtonBox.ActionRole)
+        self.convert_button = row.addButton(T("改为其他用途…"), QDialogButtonBox.ActionRole)
+        self.export_button = row.addButton(T("导出…"), QDialogButtonBox.ActionRole)
+        self.import_button = row.addButton(T("导入…"), QDialogButtonBox.ActionRole)
+        row.addButton(T("关闭"), QDialogButtonBox.RejectRole)
         row.accepted.connect(self._apply)
         row.rejected.connect(self.reject)
         self.new_button.clicked.connect(self._new)
@@ -266,9 +268,9 @@ class TemplateLibrary(QDialog):
                 entry["name"], USAGE_LABEL.get(entry["usage"], entry["usage"]),
                 " · " + drivers if drivers else "")
             if entry.get("asset") == "composition":
-                label += " · 合成"
+                label += T(" · 合成")
             if not entry["builtin"]:
-                label += " · 用户"
+                label += T(" · 用户")
             item = QListWidgetItem(
                 QIcon(QPixmap.fromImage(render_template(entry))), label)
             item.setData(Qt.UserRole, entry["id"])
@@ -278,8 +280,8 @@ class TemplateLibrary(QDialog):
             item.setData(Qt.UserRole + 4, entry.get("driver") or [])
             item.setToolTip("%s（%s%s%s）" % (
                 entry["id"], USAGE_LABEL.get(entry["usage"], entry["usage"]),
-                "，内置" if entry["builtin"] else "，用户模板",
-                "，合成引用" if entry.get("asset") == "composition" else "，程序化"))
+                T("，内置") if entry["builtin"] else T("，用户模板"),
+                T("，合成引用") if entry.get("asset") == "composition" else T("，程序化")))
             self.grid.addItem(item)
             if entry["id"] == (select or self.current) and (
                     not select or entry["usage"] == self._selected_usage(select)):
@@ -321,11 +323,11 @@ class TemplateLibrary(QDialog):
         self.rename_button.setEnabled(not builtin)
         self.delete_button.setEnabled(not builtin)
         if usage == "card":
-            self.apply_button.setText("新建卡片")
+            self.apply_button.setText(T("新建卡片"))
         elif usage == "nameplate":
-            self.apply_button.setText("套用人名条")
+            self.apply_button.setText(T("套用人名条"))
         else:
-            self.apply_button.setText("套用")
+            self.apply_button.setText(T("套用"))
         self.edit_button.setEnabled(entry is not None)
         self.convert_button.setEnabled(entry is not None)
         self.preview_button.setEnabled(bool(entry and usage == "nameplate"))
@@ -336,34 +338,38 @@ class TemplateLibrary(QDialog):
     def _new(self) -> None:
         """新建模板：内置默认、复制当前、或从当前字幕派生图文卡。"""
         entry = self._entry()
-        sources = ["内置默认模板"]
+        sources = [T("内置默认模板")]
+        source_kinds = ["default"]
         if entry is not None:
-            sources.append("复制当前模板")
+            sources.append(T("复制当前模板"))
+            source_kinds.append("copy")
         if entry is not None and entry["usage"] == "subtitle":
-            sources.append("从当前字幕派生图文卡")
-        source, ok = QInputDialog.getItem(self, "新建模板", "来源：", sources, 0, False)
+            sources.append(T("从当前字幕派生图文卡"))
+            source_kinds.append("derive")
+        source, ok = QInputDialog.getItem(self, T("新建模板"), T("来源："), sources, 0, False)
         if not ok or not source:
             return
+        source_kind = source_kinds[sources.index(source)] if source in sources else "default"
         template = None
-        if source == "复制当前模板":
+        if source_kind == "copy":
             usage = entry["usage"]
             template = self._load_entry(entry)
-        elif source.startswith("从当前字幕派生"):
+        elif source_kind == "derive":
             usage = "card"
         else:
             labels = [label for _usage, label in USAGE_CHOICES]
-            label, ok = QInputDialog.getItem(self, "新建模板", "用途：", labels, 0, False)
+            label, ok = QInputDialog.getItem(self, T("新建模板"), T("用途："), labels, 0, False)
             if not ok or not label:
                 return
             usage = USAGE_CHOICES[labels.index(label)][0]
-        default = "%s 副本" % (entry["id"] if entry else USAGE_LABEL[usage])
-        if source.startswith("从当前字幕派生"):
-            default = "%s 图文卡" % entry["id"]
-        name, ok = QInputDialog.getText(self, "新建模板", "模板名字：", text=default)
+        default = T("%s 副本") % (entry["id"] if entry else USAGE_LABEL[usage])
+        if source_kind == "derive":
+            default = T("%s 图文卡") % entry["id"]
+        name, ok = QInputDialog.getText(self, T("新建模板"), T("模板名字："), text=default)
         if not ok or not name.strip():
             return
         name = name.strip()
-        if source.startswith("从当前字幕派生"):
+        if source_kind == "derive":
             new_id = docmod.unique_card_template_id(name)
             docmod.derive_card_template(entry["id"], new_id, name)
         elif template is not None:
@@ -376,7 +382,7 @@ class TemplateLibrary(QDialog):
         if self.editor is not None:
             self.editor({"id": new_id, "builtin": False, "usage": usage})
             self.reload(select=new_id)
-        self.note = "已新建%s模板「%s」" % (USAGE_LABEL[usage], name)
+        self.note = T("已新建%s模板「%s」") % (USAGE_LABEL[usage], name)
 
     def _load_entry(self, entry: dict) -> dict:
         loaded = docmod.load_template(entry["id"], entry["usage"])
@@ -407,7 +413,7 @@ class TemplateLibrary(QDialog):
             return
         saved = self.editor(entry)
         if saved:
-            self.note = "模板已保存：%s" % saved
+            self.note = T("模板已保存：%s") % saved
             self.reload(select=saved)
 
     def _apply(self) -> None:
@@ -461,7 +467,7 @@ class TemplateLibrary(QDialog):
             template = docmod.load_nameplate_template(entry["id"])
         else:
             template = docmod.load_style(entry["id"])
-        name, ok = QInputDialog.getText(self, "重命名模板", "名称：",
+        name, ok = QInputDialog.getText(self, T("重命名模板"), T("名称："),
                                         text=str(template.get("name") or entry["id"]))
         if not ok or not name.strip():
             return
@@ -471,14 +477,14 @@ class TemplateLibrary(QDialog):
             docmod.rename_nameplate_template(entry["id"], name.strip())
         else:
             docmod.rename_template(entry["id"], name.strip())
-        self.note = "已重命名为「%s」" % name.strip()
+        self.note = T("已重命名为「%s」") % name.strip()
         self.reload(select=entry["id"])
 
     def _delete(self) -> None:
         entry = self._entry()
         if not entry or entry["builtin"]:
             return
-        if QMessageBox.question(self, "删除模板", "删除「%s」？" % entry["id"]) != QMessageBox.Yes:
+        if QMessageBox.question(self, T("删除模板"), T("删除「%s」？") % entry["id"]) != QMessageBox.Yes:
             return
         if entry["usage"] == "card":
             docmod.delete_card_template(entry["id"])
@@ -486,7 +492,7 @@ class TemplateLibrary(QDialog):
             docmod.delete_nameplate_template(entry["id"])
         else:
             docmod.delete_template(entry["id"])
-        self.note = "已删除模板「%s」" % entry["id"]
+        self.note = T("已删除模板「%s」") % entry["id"]
         self.reload()
 
     def _convert(self) -> None:
@@ -498,7 +504,7 @@ class TemplateLibrary(QDialog):
                    if usage != entry["usage"]]
         labels = [label for _usage, label in choices]
         label, ok = QInputDialog.getItem(
-            self, "另存为其他用途", "目标用途：", labels, 0, False)
+            self, T("另存为其他用途"), T("目标用途："), labels, 0, False)
         if not ok or not label:
             return
         target_usage = choices[labels.index(label)][0]
@@ -506,15 +512,15 @@ class TemplateLibrary(QDialog):
         if not template:
             return
         name, ok = QInputDialog.getText(
-            self, "另存为其他用途", "新模板名称：",
-            text="%s 副本" % (template.get("name") or entry["id"]))
+            self, T("另存为其他用途"), T("新模板名称："),
+            text=T("%s 副本") % (template.get("name") or entry["id"]))
         if not ok or not name.strip():
             return
         name = name.strip()
         converted = docmod.convert_template_usage(template, target_usage)
         new_id = self._save_as(target_usage, converted, name)
         self.saved_template = new_id
-        self.note = "已另存为%s模板「%s」" % (USAGE_LABEL.get(target_usage, ""), name)
+        self.note = T("已另存为%s模板「%s」") % (USAGE_LABEL.get(target_usage, ""), name)
         self.usage_box.setCurrentIndex(self.usage_box.findData(target_usage))
         self.reload(select=new_id)
 
@@ -522,7 +528,7 @@ class TemplateLibrary(QDialog):
         entry = self._entry()
         if not entry:
             return
-        path, _filter = QFileDialog.getSaveFileName(self, "导出模板", "%s.json" % entry["id"],
+        path, _filter = QFileDialog.getSaveFileName(self, T("导出模板"), "%s.json" % entry["id"],
                                                     "JSON (*.json)")
         if not path:
             return
@@ -530,16 +536,16 @@ class TemplateLibrary(QDialog):
             docmod.export_card_template(entry["id"], path)
         else:
             docmod.export_template(entry["id"], path)
-        self.note = "已导出到 %s" % path
+        self.note = T("已导出到 %s") % path
 
     def _import(self) -> None:
-        path, _filter = QFileDialog.getOpenFileName(self, "导入模板", "", "JSON (*.json)")
+        path, _filter = QFileDialog.getOpenFileName(self, T("导入模板"), "", "JSON (*.json)")
         if not path or not os.path.isfile(path):
             return
         template_id, usage = docmod.import_any_template(path)
         if not template_id:
-            QMessageBox.warning(self, "导入失败", "这个文件不是有效的模板 JSON。")
+            QMessageBox.warning(self, T("导入失败"), T("这个文件不是有效的模板 JSON。"))
             return
-        self.note = "已导入%s模板「%s」" % (USAGE_LABEL.get(usage, ""), template_id)
+        self.note = T("已导入%s模板「%s」") % (USAGE_LABEL.get(usage, ""), template_id)
         self.usage_box.setCurrentIndex(self.usage_box.findData(usage))
         self.reload(select=template_id)

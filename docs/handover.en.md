@@ -1,0 +1,333 @@
+# KeyTitler 键幕 Project Handover and Institutional Memory (2026-12-03)
+
+English | [简体中文](handover.md)
+
+> This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
+> Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **810** items, all green).
+
+## 1. What the project is
+
+Two things, one repository:
+
+1. **KeyTitler plugin** (`io.github.monstorix.keytitler/`): a standalone subtitle rendering plugin for Kinoklip (4 GLSL shaders:
+   reveal, outer glow, gradient fill, glitch), with `styles/`, `templates/` style and graphic-card template assets
+   for the cueing desk to read; **does not modify Kinoklip source**.
+2. **KeyTitler cueing desk** (`timing/`): a standalone PySide6 tool for keyboard cueing. It reads the audio of the rough-cut timeline, aligns the manuscript, cues,
+   and then "publishes" subtitles into Kinoklip timeline clips through Local Control.
+
+**North Star**: the editor gets "text — time — style" done in one pass inside the cueing desk, and after publishing never returns to Kinoklip to drag positions. KeyTitler plugs into Kinoklip as a standalone plugin: the plugin id is `io.github.monstorix.keytitler`, and the cueing desk is a separate program; neither modifies host source. Project effects that referenced the old `dev.kinoklip.keytitler` will break and have to be re-attached.
+See `docs/goal-and-scope.en.md` for detailed goals/boundaries.
+
+## 2. Directory map (look at these first when taking over)
+
+```
+io.github.monstorix.keytitler/         plugin: effects/*.glsl, styles/, templates/, plugin.json
+timing/
+  titlefx_timing/
+    ui.py             main window (work modes / toolbar / unified object table / waveform / preview / takeover entry)
+    doc.py            Document/Cue data model, JSON, style/field/language loading
+    publish.py        publisher: block/per-cue, self-heal, keyframes, plate, effects, language application
+    template.py       template v2: elements/clips, resolve, override, clip_elements
+    styledlg.py       template editor (layers on the left + canvas in the middle + inspector on the right; template timing bar)
+    canvas.py         canvas (select/drag/scale/align/tools/undo)
+    objecttable.py    unified object table model (subtitle cues + graphic cards + external titles)
+    cardui.py         graphic-card edit dialog and card controller
+    timeline_sync.py  timeline sync dialog (sound/waveform/takeover)
+    takeoverdlg.py    checkbox dialog for taking over titles from the timeline
+    templatelib.py    unified template library (subtitles + graphic cards; thumbnails/apply/new card/derive/import-export)
+    api.py            manuscript system client + paragraph→cue mapping + version parity
+    manuscriptdlg.py  "Pull from manuscript system" dialog
+    settings.py       local UI preferences (~/.config/titlefx/ui.json)
+    i18n.py           UI string catalog and runtime translation (T / translate_widget_tree)
+    rules.py          rule loading (one JSON per language, three-level merge)
+    segmentation.py   segmentation (DP, line-start prohibition, words mode)
+    manuscript.py     manuscript parsing (tags/job titles/speakers/content types)
+    checkup.py        frame check; media.py media; timeline.py rough cut; audio.py playback; kino.py command layer
+  data/
+    languages/zh-Hans.json, en.json   segmentation + manuscript + content-type rules
+    fields.json                       editor field table (layout/kinds/clip/extras/animation)
+    nameplate.json                    default lower-third template (v2 + clips)
+    animations/*.json                 fade / slide_up / pop / slide_x
+    i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
+  tests/selftest.py                   810 headless self-tests (FakeKino)
+  docs/                               all assessments and specs (see section 11)
+docs/ and README.md                   repository-root docs
+```
+
+## 3. Kinoklip command-layer contract (the easiest place to trip up)
+
+- Connection: the Local Control JSON line protocol; handshake `session.info`; read-only `project.info/track.list/
+  clip.list/media.list`; writes `title.* / clip.* / effect.* / keyframe.* / track.add /
+  marker.* / generator.add / transition.* / project.save`.
+- **Parameter-name traps**
+  - `title.layer_move` takes **`by`** (positive moves up; at the very top it reports `out_of_range`, so `layer_list` first, then move);
+  - `clip.trim` takes **`delta`**;
+  - `keyframe.set`'s `at` is a **timeline frame** (converted internally to a clip-local frame); range `[start, start+duration-1]`,
+    and setting a key at the `end` frame reports `the time must be inside clip N`;
+  - `generator.add generator=<id>` (not `type`); `effect.add` returns `{"effect": {...}}`,
+    and the instance id is used for `effect.set/keyframe.set effect=`;
+  - `clip.add media= track= at= source-in= source-out=`; media ids of a composition can be placed too.
+- **Tracks**: `clip.track` takes effect: `auto` / `above` by role (subtitles take the topmost, lower thirds/fixed text use
+  `track_above(k)`), `V3` names an existing track; `clip.plate_track` names/shares the plate track, and with
+  `auto` the subtitle track is vacated automatically on first use (`migrate_for_plate`, remembered in `doc.plate_track`). A missing explicit track is rejected before publishing,
+  rather than discovered only after all the old clips have been deleted.
+- Effect/node capability boundaries: see `docs/kk-effects.md` (upstream re-checked on 2026-12-05 at `13087de4`: gaps such as no `comp.*` remain).
+
+## 4. Publish flow (`publish.py`)
+
+1. `docmod.apply_language(doc.language)` rebinds the segmentation/manuscript rules;
+2. resolve the first style template → `clip_spec = clip_by_role("subtitle")`; **`copies` is the single source of truth**
+   (`per_block` block mode / `per_cue` per-cue; the top "mode" is only a shortcut that writes an override);
+3. clear `doc.plate_clips`; if a subtitle clip has a plate and is not on a separate track → vacate a track first;
+4. block mode: group by `block_max` → `plan` (patch / refresh / rebuild) → create/modify;
+   per-cue mode: one cue one clip, incremental patch;
+5. lower thirds (merging sync/scene sound), fixed text, non-subtitle per-cue (`copies: per_cue`), and plates
+   (media/generator/node composition) are filled in order;
+   finally `publish_cards()` publishes timed graphic cards (M1/M2 do static/scroll/pages; see `docs/timed-cards-design.md`);
+6. self-heal: `validate_published()` checks against `clip.list`, and clips deleted in the host are returned to unpublished;
+   `block_layer_state()` determines whether the base layer/copy still exists;
+   before publishing the UI calls `check_host()` for a light reconcile: it compares only clips recorded in the document (existence/marker/time/text/
+   card fields), prompts on differences first, and can optionally take the document or the host as authoritative (M5.4);
+7. report: steps/added/updated/skipped/blocks/nameplates/statics/plates/cards/errors/notes.
+
+**Invariants**:
+- On the canvas the plate must be drawn beneath the text, consistent with publishing's `ensure_plate_bottom`;
+- One block shares one clip, and the sentences inside the block are text layers + opacity keyframes; the base layer is hidden;
+- A clip keeps at least one text layer (publishing binds the subtitle through it);
+- A published document forbids "replace import/incremental update" (to avoid orphan clips); prompt to unpublish first.
+
+## 5. Template v2 and the editor
+
+Data (`template.py`):
+
+> Added 2026-12-06: `driver` (`sequence`/`single`/`merged`, multi-select, inferred from `usage` by default),
+> `presentation` (`static`/`scroll`/`pages`, used only by `single`), element `slot`
+> (`{source,fallback,prefix}`, takes precedence over `bind`). Behavior is unchanged for old templates that omit these keys.
+
+```json
+{
+  "layout": {"x": 0.5, "y": 0.11},
+  "elements": [
+    {"id":"sub","kind":"text","role":"subtitle","to":"group","size":52,"bind":"cue.text"},
+    {"id":"plate","kind":"shape","role":"plate","to":"sub","shape":"rounded","w":1500,"h":150}
+  ],
+  "clips": [
+    {"id":"subtitle","name":"字幕","role":"subtitle","elements":["sub","plate"],
+     "bind":"cue.text","copies":"per_block","track":"auto",
+     "media":"", "composition":"", "generator":{},
+     "effects":[{"type":"plugin:io.github.monstorix.keytitler/glow","params":{"radius":20},
+                 "keys":[{"param":"radius","at":0,"value":"8"}]}]}
+  ],
+  "animation": "fade", "effects": []
+}
+```
+
+- Element positioning: `to: frame | group | <element id>` + `dx/dy`; `resolve()` computes absolute coordinates;
+- **element-level bind > clip bind**; supports `cue.text / cue.speaker / cue.speaker.name /
+  cue.speaker.title / fixed:…`; lower thirds no longer force a line break;
+- Overrides: `doc.style_override` is a sparse `{layout,elements{id:{}},animation,clips{id:{}}}`,
+  structural changes write the full `{"template":…}`; `doc.nameplate_override` is isomorphic;
+- Dialog: **three columns (layers | canvas | inspector)**, the output clip is switched with a dropdown; the layer list is in the left column,
+  following the output clip; the right column holds only context properties of the current clip/selected element;
+- Canvas (`canvas.py`): select/drag writes `dx/dy`, arrow keys, snapping (0.5/other element centers, ±0.4%),
+  shape scaling with 8 handles, double-click to edit text, align menu (left/center/right, top/middle/bottom, center on frame), guides, Ctrl+Z/Y;
+  grab radius 7px, handle order aligned with Kinoklip `TransformGesture`;
+- Property bar: clip row in two columns + "Choose plate asset…" / "Node composition" dropdowns + collapsible
+  "group position / animation / selected element properties" + **procedural plate** (type/color/angle/length/radius/keyframe table) +
+  **effects table** (id / `k=v;…` / `param@frame=value;…`); advanced items collapsed;
+- Icons: `QIcon.fromTheme` → `QStyle` standard icons as fallback (no new resources); buttons prefer icon-only + tooltip.
+
+## 6. Animated plate (three sources, priority generator > composition > media)
+
+- `media`: MOV/PNG sequence with alpha, `media.import` then `clip.add` by block/group/whole span;
+- `generator`: `solid_color / linear_gradient / radial_gradient / four_color_gradient /
+  composition_clip`, parameters can be keyframed (`clip.generator.keys`);
+- `composition`: fill in the composition id or name from the media pool (kind=composition), `clip.add` by block;
+- Subtitle plate: after vacating, placed on the track below the subtitle; lower thirds/fixed text: a pair of new tracks with the plate below and the text above;
+- An asset shorter than the block is truncated with a note; after turning it off, the next publish clears `doc.plate_clips`.
+
+## 7. Externalized rules (`docs/rules.md`)
+
+`data/languages/<lang>.json`: `segmentation` (sentence ends/clause splits, prohibitions, conjunctions, punctuation, no_line_start,
+`mode: chars|words`) + `manuscript` (tags, titles, not_speakers, speaker length, tag brackets,
+colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/languages/<lang>.json` (recursive merge).
+
+- Line-start prohibitions are **soft prohibitions** (cost 40, worse than a hard break, lighter than unbreakable);
+- Content types: **role first, kind second**; `cue` decides the on-screen category (Lead and Body are both vo).
+  Adding a tag only changes JSON — import checkboxes, preview counts, filtering, and incremental guards all follow;
+- `doc.language` is saved with the document; "Subtitle → Language" switches it; applied again before publishing.
+
+## 8. Manuscript system (`docs/manuscript-api.md`)
+
+- Client `api.Client`: `docs(date, status) / content(id) / meta(id)`; automatic pagination;
+  error mapping 401/403/404, 5xx retried once; tokens masked;
+- Token read order: `TITLEFX_API_TOKEN` → repository-root `.env`/`dotenv` (`KEY=value` or **just a single line holding the token**)
+  → `~/.config/titlefx/api.json`; **both `.env`/`dotenv` are gitignored**; the test library is currently
+  `127.0.0.1:8402/api` (change the dotenv when switching libraries);
+- Paragraph mapping: skip `role=signature`, pure tag lines, and lines duplicating the title; strip the paragraph-leading tag (marker or `【…】`);
+  `kind/role → content_types`; then run local segmentation/speaker splitting;
+- Dialog: date + status list, lazy-loaded body text, checkboxes by content type (Lead/Body/Sync/Scene, from the rules),
+  append/replace/incremental; "✓ Up to date" marker; incremental is disabled when filtering or when only some types are selected;
+- Incremental: rebuild cues by paragraph `index`; unchanged paragraphs and paragraphs that "changed but have the same sentence count" **keep their existing times**,
+  new paragraphs get time 0, deleted paragraphs disappear; `doc.api = {id,ver,etag,fetched_at,index_map,paragraphs}`;
+- Reconcile: `File → Reconcile current manuscript`; opening a document that carries `doc.api` silently compares ver/etag.
+
+## 9. Local configuration and data
+
+- `~/.config/titlefx/ui.json`: UI preferences such as import content checkboxes (`contents`), merged writes, 0600;
+- `~/.config/titlefx/api.json`: optional token (not recommended; prefer the env var/dotenv);
+- `~/.local/share/titlefx/`: `templates/` (user templates), `languages/` (rule overrides), `data/`;
+- Document files: `<project name>.titlefx.json`, alongside the Kinoklip project.
+
+## 10. Build, test, release
+
+```bash
+cd timing
+rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
+python3 -B tests/selftest.py           # 810 items, all green before committing
+cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
+```
+
+- **Offscreen tests**: `QT_QPA_PLATFORM=offscreen`; FakeKino records commands, clips, layers, markers, effects, generators;
+- **Pitfalls**: stale bytecode causes false passes/false failures → delete `__pycache__` and `sleep 1` first every time;
+  in the sandbox `bwrap` occasionally fails (writing `~/.ssh`) → use `required_permissions=all`;
+- Commit: `git add -A` (**do not** commit `dotenv`/`.env`/`dist`); the repository is SHA-256, so old git reports
+  "the receiving end does not support this hash algorithm".
+
+## 11. Document index
+
+| File | Contents |
+|---|---|
+| `docs/goal-and-scope.en.md` | Goals, North Star, three invariants, fences |
+| `docs/element-model.md` | The element array + relative positioning: origins and the three-step plan |
+| `docs/template-editor-ux.md` | Two-column editor's A/B/C/D phases and acceptance |
+| `docs/visual-editor.md` | Canvas V1–V3, property pane, template library |
+| `docs/plate-media.md` | Animated plate: commands, constraints, P1 |
+| `docs/kk-effects.md` | Clip effect chain/OFX/DCTL/node composition capabilities and boundaries (including upstream re-check) |
+| `docs/animated-elements.md` | Assessment of entrances/lower thirds/per-cue plates |
+| `docs/rules.md` | Language rules, content_types, user overrides |
+| `docs/manuscript-api.md` | Manuscript API integration, mapping, incremental and reconcile |
+| `docs/timed-cards-design.md` | Timed graphic cards (Card model + static/scroll/pages) design and M1–M6 progress |
+| `docs/timeline-sync-review.md` | Reading/taking over/light reconcile of titles already on the timeline (M5.1–M5.4) |
+| `docs/workflow-migration-review.md` | Template convergence (usage) + workflow assessment (modes/unified list/host linkage) |
+| `docs/performance-review.md` | Performance investigation and limits (waveform cache, ffplay exit, plugin sampling) |
+| `docs/cueing-gaps-review.md` | Assessment of the last-cue gap in continuous cueing, inter-cue pauses, and precise waveform editing |
+| `docs/workflow-ideal.md` | Target workflow and phases (W1–W4) for host quick clip creation → cueing desk linkage pull/edit/cue/publish |
+| `docs/main-ui-review.md` | Assessment of "mixing graphic cards into the cueing list" in the main UI and A/B/C/D plans (A/B/C/D implemented) |
+| `docs/timeline-audio-takeover-review.md` | Assessment of whether taking sound/waveform and taking over titles should merge into "Sync from timeline" (recommends a single entry, two optional stages) |
+| `docs/review-2026-12-04.md` | Read-only retrospective of the previous IDE (gaps + spec deviations + fix order) |
+| `docs/review-2026-12-04-fixes.md` | P0/P1/P2 fix records and M1–M6 landing records |
+
+## 12. Key engineering decisions (why it is done this way)
+
+- **UI language and document language are kept separate**: `ui_language` only affects menus/prompts, while `doc.language` determines segmentation and manuscript rules; English strings use the Chinese source text as keys, are centralized in `data/i18n/en.json`, dynamic widgets take their words at the creation site, and persisted fields (template names, column keys, rule labels) are not translated.
+
+1. **Do not push upstream; maximize locally**: upstream iterates fast and cannot be waited on; the command layer matches upstream dev, the node graph has no `comp.*`,
+   so we go with "generator + clip effects + keyframes + placing a composition".
+2. **Templates are data, not code**: v2's elements/clips/field table/language rules are all JSON;
+   old templates carry no baggage, the new model replaces them directly.
+3. **Clips are first-class citizens**: copies/bind/media/generator/composition/effects all live on the clip;
+   a block shares one clip, per-cue mode gives one cue one clip.
+4. **UI keeps only high-frequency items**: categorized menu bar, toolbar in three groups (in → document properties → out); the status-bar connection badge is clickable to reconnect;
+   no version numbers on standalone dialogs.
+5. **Guardrails on dangerous operations**: replace/incremental forbidden once published; deleting the last text layer is blocked; keyframes do not go out of range;
+   replace/delete always delete the previous round's generated clips first.
+6. **Canvas and publishing share one source**: the same `resolve()`/drawing functions, and the plate-at-bottom rule must be consistent on both sides.
+7. **Do not invent icon resources**: theme first, standard icons as fallback.
+8. **Tokens never enter logs/repositories**: read from the environment or a local file only, and mask them in error messages.
+9. **Upstream capabilities deferred (made explicit 2026-12-05, re-checked at `13087de4` and still absent)**: `playhead.get` / `title.get` /
+   `clip.duplicate` / `comp.*` / `transport.*` / batched undo grouping, etc. Upstream is still iterating; we do not actively push and do not simulate them locally;
+   W4 remains unstarted. The 1.2 to-dos in upstream `docs/roadmap.md` also lack these capabilities (see `docs/kk-effects.md` §0),
+   confirming that deferring was the right call. Lesson: cover semi-linked needs with "create at the current frame + batch takeover from the timeline",
+   instead of guessing the selection set or editing the project JSON to work around it.
+
+## 13. Pitfall list (by problem that has occurred)
+
+| Symptom | Root cause | Fix |
+|---|---|---|
+| After maximizing the window the content is squeezed into the bottom 1/3 | `QSplitter.maximumHeight` is capped by the preview's minimum height, and the layout centers vertically | Remove the QSplitter, use QHBoxLayout/QGridLayout + row stretch; call `layout().activate()` in `resizeEvent` |
+| Switching "lower third" leaves the right column unchanged | The stack holds a container QWidget but the switch targets the inner ClipPage (`not contained in stack`) | Keep `np_container` and call `setCurrentWidget` with the container |
+| A newly created shape on the canvas does not appear in the layer list | `ClipPage.add_element_dict` mistakenly calls the host dialog's `_warn_clip`, and the exception swallows `_rebuild` | Call the page's own `_warn` instead |
+| The canvas plate covers the text | The canvas draws in array order, while publishing pushes the plate to the bottom | Draw and hit-test `role=plate` first; reverse the hit order |
+| Publishing reports `The time must be inside clip` | Setting a keyframe at the `end` frame | Change all to `end-1` and add a guard test |
+| `title.layer_move` reports unknown parameter delta | The parameter name is `by`, and being at the very top gives `out_of_range` | Use `by`, and check with `layer_list` first |
+| Re-publishing after deleting a host clip gives no clip | No reconcile/self-heal | `validate_published` checks; if the base layer was deleted, rebuild the whole block; if the copy was deleted, refresh in place |
+| Changing the style has no effect | The style is hard-coded when the cue is created | `Document.insert` does not write it back; import/paste pass `""`; switching style clears old cues back to `""` |
+| Mode switching has no effect | No whole-batch rebuild | `_representation_mismatch` + `reset_representation(force)` |
+| Tests falsely pass/fail | Stale `__pycache__` bytecode | Delete caches + `sleep 1` every time |
+| "的/地/和" appears at the start of a Chinese sentence | No line-start prohibition | `no_line_start` soft prohibition (cost 40) |
+| "【新媒用稿】/title lines" appear in the manuscript body | The API stripped only part of the titles; tag lines are separate paragraphs | Skip pure tag lines, strip the paragraph-leading `【…】`, and skip lines matching the (tag-stripped) title |
+| Lead shows as "Body" in the type column | Only kind, no content | `Cue.content` + table/dropdown/filter from one source |
+| Subtitles generated by batch scripts lack font size/position/animation | The style was upgraded to v2 (`elements/clips/animation`), while the scripts still read v1's `title/motion` | `titlefx_lib` parses `layout+elements+clips`, `animation`, and the plate layer per v2; ASS export from the same source (fixed: v2 path and clip.effects) |
+| `dotenv.bak` (containing an API token) appeared in the repository | `.gitignore` only blocked `.env` and `dotenv` | Add `dotenv.*` / `*.bak`; the commit was amended, removed from history, and force-pushed; the token needs rotating |
+| A track filled in the template does not take effect | `clip.track` is display only, while the publisher hard-selects by role | A3: `track`/`plate_track` are resolved and validated before publishing; a missing track is rejected outright, and the plate can share one track |
+
+## 14. To-dos / Backlog
+
+- **D: rundown single entry** (`GET /v1/rundowns/{id}`; v1.2 has no list endpoint and there is currently no data, deferred).
+- Canvas multi-select, rotation handle, more snap targets.
+- An explicit warning for "Lead only, 0 cues"; mark the filter state in the list's version column.
+- Segmentation for English abbreviations (Mr.), word-level line-start prohibitions.
+- Portable OFX/DCTL paths (absolute path → project-relative).
+- One composition per block duplicates node graphs; consider a sharing scheme.
+- Timed graphic cards: M1 (model + static/scroll), M2 (pages paging + transitions), M3 (the "Graphic cards" tab,
+  edit dialog, four template sets), M4 (card bound to cue, save template as, `title_scroll` preset, card-level
+  position override) are done; remaining: timeline dragging, real A/B paging. Template convergence and workflow assessment: see
+  `docs/workflow-migration-review.md` (see `docs/timed-cards-design.md`).
+- M5 convergence: M5.1 (unified list of cues/graphic cards), M5.2 (template `usage` + user directory priority),
+  M5.3 (publish writes `titlefx:` clip names, scan external titles, read-only rows, take over as subtitle/card),
+  M5.4 (light reconcile: readable fields before publish/menu check, prompt on differences first, document or host as authoritative) are done;
+  remaining M5.5 deep project-JSON reading (optional, off by default). Boundaries: see
+  `docs/timeline-sync-review.md`.
+- **W1 batch takeover** (done 2026-12-05): `File → Take over from timeline…` scans V2+ unrecorded titles
+  (including unmarked host-created Titles), batch-takes the checked ones over as subtitles/graphic cards, with times automatically backfilled;
+  a single Title with no keyframes is treated as one whole cue. See `docs/workflow-ideal.md`.
+- **W2 current-frame semi-linking** (done 2026-12-05): `Subtitle → New subtitle cue at current frame / New graphic card at current frame…`;
+  the card dialog starts from the current playhead, and `frame.view` shows the start frame. See `docs/workflow-ideal.md`.
+- **W3 unified title designer** (done 2026-12-05): `StyleDialog` unified as the "Title Designer", shared by subtitles/graphic cards;
+  graphic-card templates can edit card metadata directly (mode/character count/transition); the template library filters and labels by "procedural/composition reference";
+  `CardDialog` gains "Edit template…"; the host Inspector is preview only. See `docs/workflow-ideal.md`.
+- **W3.1 boundary fill-in** (2026-12-05): independent lower-third templates (`templates/nameplates/`, `default` built in),
+  `Document.nameplate_template` saved with the document, rules exposed in the designer; the template library's "Change usage…" supports
+  copying subtitles/graphic cards/lower thirds across usages. See `docs/workflow-ideal.md`.
+- **Plugin slimmed to a pure rendering asset pack** (2026-12-05): all 13 clip presets, 6 batch scripts,
+  config and samples (`titlefx.config.json`, `samples/`) were removed from the plugin, leaving only the 4 shaders + `styles/` +
+  `templates/`; `plugin.json` permissions cleared; bumped to 0.4.0 after the 2026-12-06 rename to KeyTitler. Editing/cueing/publishing all happen in the cueing desk.
+  Built-in templates can be edited directly and saved as a user override version; the template library gains "New…". See `docs/goal-and-scope.en.md`.
+- **Main UI A/B** (2026-12-05): the list gains "View: All/Subtitles/Graphic cards" (display filtering only, it does not change publish scope),
+  and selection/creation switches the view automatically; the card range band is drawn below the waveform, and clicking the band selects the card.
+- **Main UI C/D1** (2026-12-05): toolbar "Cueing / Graphic" modes and publish by type
+  (`publish.publish(..., scope=subtitle|card|all)`); left column unified inspector: subtitles edit cue properties,
+  cards edit template/time/track/binding/transition/fields; paging and advanced items still go through `CardDialog`.
+- **D2 unified object table** (2026-12-05): `objecttable.py`'s `ObjectTableModel` + `QTableView`
+  replace `QTableWidget`; row construction/display/colors/editable flags/setData all live in the model, and the UI only does selection/context menu/restore selection;
+  inline table editing still injects `_snapshot` through `before_edit` and is undoable. No custom delegate was written.
+- **Sync from timeline** (2026-12-05): the toolbar's main entry becomes the "Sync from timeline" split button;
+  the dialog pre-reads `timeline.read()` once (audio spans + V2+ title candidates), syncs only sound by default,
+  and taking over titles is an explicit checkbox; the dropdown retains "Sync sound only / Take over titles only". `take_timeline(cut=…)`
+  reuses the pre-read result, and `scan_titles(candidates=…)` no longer re-reads track/clip.
+  See `docs/timeline-audio-takeover-review.md`.
+- **Toolbar rearrangement** (2026-12-05): input (sync button / pull manuscript) → cueing/graphic tasks → current context
+  (one "Subtitle template" menu for cueing; one "New card" split button for graphic) → publish → more;
+  the sync button shows the count of unrecorded titles, and subtitle-only tools are hidden in graphic mode. See `docs/main-ui-review.md` §10.
+- Template convergence (T1/T3): the template library already lists subtitles and graphic cards together, supports usage filtering, graphic-card thumbnails,
+  a "New card" entry, and "derive as graphic card" from a subtitle style (inheriting layout/color scheme/plate);
+  user card templates live in `~/.local/share/titlefx/templates/cards/`.
+- Direct template editing: "Edit…" in the library opens the template file with the same `StyleDialog` (`template_mode`),
+  without writing a document override; built-in templates can also be edited directly and saved as a same-name user override (delete to fall back to built-in);
+  "New…" in the library copies a built-in default template before editing, writing subtitles/graphic cards/lower thirds back to
+  `templates/`, `templates/cards/`, `templates/nameplates/` respectively. Suites/groups not done.
+- Co-display track avoidance: lower thirds, fixed text, and graphic cards are all allocated "empty track first, topmost extra track";
+  when subtitles → lower thirds → graphic cards come first, cards yield automatically, and when cards come first and lower thirds are added later, lower thirds move up;
+  the three object types can coexist on the same frame. Whether display areas overlap is still determined by template coordinates.
+
+## 15. First steps when taking over
+
+1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
+2. `cd timing && python3 -B tests/selftest.py` to confirm 810 all green;
+3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
+4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
+5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
+6. to change rules, only touch `data/languages/*.json`; do not write word lists into code;
+7. before committing: delete caches and run the self-test → `pack.py` → confirm `dotenv`/`.env`/`dist` are not staged.

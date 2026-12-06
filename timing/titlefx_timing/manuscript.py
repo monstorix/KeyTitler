@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 
 from . import rules, segmentation
+from .i18n import T
 
 _DEFAULTS = {
     "tags": {"sync": [], "live": []},
@@ -270,11 +271,11 @@ def summary(pieces: list) -> str:
     vo = sum(1 for piece in pieces if piece.kind == "vo")
     sync = sum(1 for piece in pieces if piece.kind == "sync")
     live = sum(1 for piece in pieces if piece.kind == "live")
-    parts = ["正文 %d 句" % vo, "同期声 %d 句" % sync]
+    parts = [T("正文 %d 句") % vo, T("同期声 %d 句") % sync]
     if live:
-        parts.append("现场声 %d 句" % live)
+        parts.append(T("现场声 %d 句") % live)
     speakers = sorted({piece.speaker for piece in pieces if piece.speaker})
     text = " / ".join(parts)
     if speakers:
-        text += "（说话人：%s）" % "、".join(speakers[:3])
+        text += T("（说话人：%s）") % T("、").join(speakers[:3])
     return text

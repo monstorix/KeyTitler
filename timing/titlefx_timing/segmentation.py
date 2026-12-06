@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import math
 import re
 

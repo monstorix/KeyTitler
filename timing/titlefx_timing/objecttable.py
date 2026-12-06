@@ -7,6 +7,8 @@ D2 的第一步：把“行从哪里来、每列显示什么、哪些列能编�
 
 from __future__ import annotations
 
+from .i18n import T
+
 from dataclasses import dataclass
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
@@ -27,7 +29,7 @@ TEXT_OVER_FG = QColor(255, 201, 201)
 TEXT_LONG_BG = QColor(74, 61, 31)
 TEXT_LONG_FG = QColor(255, 230, 168)
 
-KIND_LABELS = {"vo": "正文", "sync": "同期声", "live": "现场声"}
+KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,7 @@ def _content_spec(cue) -> dict:
     for spec in specs:
         if cue.kind and str(spec.get("cue")) == cue.kind and str(spec.get("id")) != "lead":
             return spec
-    return specs[0] if specs else {"id": "vo", "label": "正文", "cue": "vo"}
+    return specs[0] if specs else {"id": "vo", "label": T("正文"), "cue": "vo"}
 
 
 def content_label(cue) -> str:
@@ -142,7 +144,7 @@ class ObjectTableModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if role == Qt.DisplayRole and orientation == Qt.Horizontal:
-            return COLUMNS[section] if 0 <= section < len(COLUMNS) else None
+            return T(COLUMNS[section]) if 0 <= section < len(COLUMNS) else None
         return None
 
     def flags(self, index):
@@ -229,11 +231,11 @@ class ObjectTableModel(QAbstractTableModel):
             if column == COL_KIND:
                 return cue.speaker or ""
             if column == COL_TEXT:
-                return ("%d 字 · %.1f 字/秒（阈值 %.1f）· %d 行"
+                return (T("%d 字 · %.1f 字/秒（阈值 %.1f）· %d 行")
                         % (cue.chars(), cue.cps(self.document.fps),
                            self.document.qc_cps, len(cue.text.split("\n"))))
             if column == COL_CPS:
-                return ("CPS 阈值 %.1f 字/秒；单行 ≤%d 字、最多 %d 行"
+                return (T("CPS 阈值 %.1f 字/秒；单行 ≤%d 字、最多 %d 行")
                         % (self.document.qc_cps, self.document.qc_line_chars,
                            self.document.qc_max_lines))
             return None
@@ -276,7 +278,7 @@ class ObjectTableModel(QAbstractTableModel):
         if role in (Qt.DisplayRole, Qt.EditRole):
             pages = card.fields.get("pages") if isinstance(card.fields.get("pages"), list) else []
             if pages:
-                summary = "%d 页 · %s" % (len(pages), card.template or "")
+                summary = T("%d 页 · %s") % (len(pages), card.template or "")
             elif card.fields:
                 summary = next((str(value) for value in card.fields.values()
                                 if not isinstance(value, (list, dict)) and str(value).strip()),
@@ -284,16 +286,16 @@ class ObjectTableModel(QAbstractTableModel):
                 summary = "%s · %s" % (card.template or "", summary[:28])
             else:
                 summary = card.template or ""
-            values = ["卡%d" % (card_index + 1), "图文卡",
+            values = [T("卡%d") % (card_index + 1), T("图文卡"),
                       docmod.format_tc(card.start, self.document.fps),
                       docmod.format_tc(card.end, self.document.fps),
                       str(card.duration()), "", "",
                       summary.replace("\n", NEWLINE)]
             return values[column]
         if role == Qt.ToolTipRole and column == COL_TEXT:
-            return ("模板 %s · 模式 %s · 轨道 %s"
+            return (T("模板 %s · 模式 %s · 轨道 %s")
                     % (card.template or "—", self._card_mode(card) or "—",
-                       card.track or "自动"))
+                       card.track or T("自动")))
         if role == Qt.BackgroundRole:
             return QBrush(CARD_BG)
         if role == Qt.UserRole:
@@ -304,16 +306,16 @@ class ObjectTableModel(QAbstractTableModel):
         if role in (Qt.DisplayRole, Qt.EditRole):
             fps = max(getattr(self.document, "fps", 25.0), 1e-6)
             end = int(clip.get("start") or 0) + int(clip.get("duration") or 0)
-            values = ["外%d" % (clip_index + 1), "外部标题",
+            values = [T("外%d") % (clip_index + 1), T("外部标题"),
                       docmod.format_tc(int(clip.get("start") or 0), fps),
                       docmod.format_tc(end, fps), str(int(clip.get("duration") or 0)),
                       "", "", str(clip.get("name") or "")]
             return values[column]
         if role == Qt.ToolTipRole:
             if column == 0:
-                return "右键或双击接管"
+                return T("右键或双击接管")
             if column == COL_TEXT:
-                return "%s · %s · %d 帧" % (clip.get("name") or "", clip.get("track") or "",
+                return T("%s · %s · %d 帧") % (clip.get("name") or "", clip.get("track") or "",
                                             int(clip.get("duration") or 0))
             return None
         if role == Qt.BackgroundRole:

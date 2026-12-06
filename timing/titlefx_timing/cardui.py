@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import copy
 
 from PySide6.QtCore import Qt, QTimer
@@ -61,10 +63,10 @@ def _scroll_hint(template: dict, text: str, fps: float) -> str:
         wrapped = _wrap_card_text(part, width) if width > 0 else part
         lines += max(1, len(wrapped.splitlines()))
     if not lines:
-        return "滚动时长按行数估算"
+        return T("滚动时长按行数估算")
     seconds = 3.0 + 2.0 * lines
     frames = int(round(max(1.0, fps) * seconds))
-    return "滚动速度：约 %d 行，建议至少 %d 帧（%.1f 秒）" % (lines, frames, seconds)
+    return T("滚动速度：约 %d 行，建议至少 %d 帧（%.1f 秒）") % (lines, frames, seconds)
 
 
 class CardDialog(QDialog):
@@ -84,7 +86,7 @@ class CardDialog(QDialog):
                              template_id or "")
         self._positions = copy.deepcopy((card.positions if card else {}) or {})
         self._result: dict | None = None
-        self.setWindowTitle("编辑图文卡" if card else "新建图文卡")
+        self.setWindowTitle(T("编辑图文卡") if card else T("新建图文卡"))
         self.resize(1080, 680)
 
         self.template_box = QComboBox()
@@ -98,11 +100,11 @@ class CardDialog(QDialog):
             if index >= 0:
                 self.template_box.setCurrentIndex(index)
         self.template_box.currentIndexChanged.connect(self._on_template_changed)
-        self.save_template_button = QPushButton("存为模板…")
-        self.save_template_button.setToolTip("另存为用户模板")
+        self.save_template_button = QPushButton(T("存为模板…"))
+        self.save_template_button.setToolTip(T("另存为用户模板"))
         self.save_template_button.clicked.connect(self._save_template)
-        self.edit_template_button = QPushButton("编辑模板…")
-        self.edit_template_button.setToolTip("编辑模板")
+        self.edit_template_button = QPushButton(T("编辑模板…"))
+        self.edit_template_button.setToolTip(T("编辑模板"))
         self.edit_template_button.clicked.connect(self._edit_template)
         template_row = QHBoxLayout()
         template_row.addWidget(self.template_box, 1)
@@ -111,10 +113,10 @@ class CardDialog(QDialog):
 
         self.start_spin = QSpinBox()
         self.start_spin.setRange(0, 10_000_000)
-        self.start_spin.setSuffix(" 帧")
+        self.start_spin.setSuffix(T(" 帧"))
         self.end_spin = QSpinBox()
         self.end_spin.setRange(0, 10_000_000)
-        self.end_spin.setSuffix(" 帧")
+        self.end_spin.setSuffix(T(" 帧"))
         start = card.start if card else (self._start_frame or 0)
         end = card.end if card else start + max(1, int(round(document.fps * 3)))
         self.start_spin.setValue(int(start))
@@ -125,7 +127,7 @@ class CardDialog(QDialog):
 
         document.ensure_cue_uids()
         self.cue_box = QComboBox()
-        self.cue_box.addItem("不绑定", -1)
+        self.cue_box.addItem(T("不绑定"), -1)
         for index, cue in enumerate(document.cues):
             if not cue.text.strip():
                 continue
@@ -150,28 +152,28 @@ class CardDialog(QDialog):
         self.frames_spin.setValue(int(((card.transition if card else {}) or {}).get("frames") or 12))
 
         form = QFormLayout()
-        form.addRow("模板", template_row)
-        form.addRow("开始", self.start_spin)
-        form.addRow("结束", self.end_spin)
-        form.addRow("轨道", self.track_edit)
-        form.addRow("绑定台词", self.cue_box)
-        form.addRow("转场", self.transition_box)
-        form.addRow("转场时长", self.frames_spin)
-        self.look_button = QPushButton("看开始帧")
-        self.look_button.setToolTip("预览开始帧")
+        form.addRow(T("模板"), template_row)
+        form.addRow(T("开始"), self.start_spin)
+        form.addRow(T("结束"), self.end_spin)
+        form.addRow(T("轨道"), self.track_edit)
+        form.addRow(T("绑定台词"), self.cue_box)
+        form.addRow(T("转场"), self.transition_box)
+        form.addRow(T("转场时长"), self.frames_spin)
+        self.look_button = QPushButton(T("看开始帧"))
+        self.look_button.setToolTip(T("预览开始帧"))
         self.look_button.clicked.connect(self._show_start_frame)
-        self.now_button = QPushButton("用当前播放头")
-        self.now_button.setToolTip("设为当前帧")
+        self.now_button = QPushButton(T("用当前播放头"))
+        self.now_button.setToolTip(T("设为当前帧"))
         self.now_button.clicked.connect(self._use_current_frame)
         frame_row = QHBoxLayout()
         frame_row.addWidget(self.look_button)
         frame_row.addWidget(self.now_button)
         frame_row.addStretch(1)
-        form.addRow("画面", frame_row)
+        form.addRow(T("画面"), frame_row)
 
         self.mode_label = QLabel("")
         self.mode_label.setWordWrap(True)
-        self.fields_box = QGroupBox("卡片字段")
+        self.fields_box = QGroupBox(T("卡片字段"))
         self.fields_host = QWidget(self.fields_box)
         self.fields_layout = QFormLayout(self.fields_host)
         self.fields_layout.setContentsMargins(0, 0, 0, 0)
@@ -201,7 +203,7 @@ class CardDialog(QDialog):
         self.canvas.set_lines(lines)
 
         right = QVBoxLayout()
-        right.addWidget(QLabel("预览"))
+        right.addWidget(QLabel(T("预览")))
         right.addWidget(self.canvas, 1)
         self.frame_preview = PreviewLabel()
         self.frame_preview.setMinimumHeight(150)
@@ -209,7 +211,7 @@ class CardDialog(QDialog):
         self.previewer = Previewer(self)
         self.previewer.ready.connect(self._preview_ready)
         self.previewer.failed.connect(self._preview_failed)
-        right.addWidget(QLabel("Kinoklip 画面"))
+        right.addWidget(QLabel(T("Kinoklip 画面")))
         right.addWidget(self.frame_preview)
 
         row = QHBoxLayout(self)
@@ -227,9 +229,9 @@ class CardDialog(QDialog):
     def _show_start_frame(self) -> None:
         """用 frame.view 确认开始帧画面；未连接时只提示，不阻塞编辑。"""
         if self.kino is None:
-            self.frame_preview.set_message("连接 Kinoklip 后可用 frame.view 看这一帧")
+            self.frame_preview.set_message(T("连接 Kinoklip 后可预览这一帧"))
             return
-        self.frame_preview.set_message("取帧中…")
+        self.frame_preview.set_message(T("取帧中…"))
         self.previewer.request(self.kino, max(0, int(self.start_spin.value())), 640)
 
     def _use_current_frame(self) -> None:
@@ -243,12 +245,12 @@ class CardDialog(QDialog):
     def _preview_ready(self, _frame: int, png: bytes) -> None:
         image = QImage.fromData(png, "PNG")
         if image.isNull():
-            self.frame_preview.set_message("这一帧解不出来")
+            self.frame_preview.set_message(T("这一帧解不出来"))
             return
         self.frame_preview.set_image(image)
 
     def _preview_failed(self, message: str) -> None:
-        self.frame_preview.set_message(message or "取帧失败")
+        self.frame_preview.set_message(message or T("取帧失败"))
 
     def closeEvent(self, event) -> None:
         self.previewer.stop()
@@ -271,11 +273,11 @@ class CardDialog(QDialog):
     def _save_template(self) -> None:
         template = self._template()
         if not template:
-            QMessageBox.warning(self, "存为模板", "当前模板不存在，不能另存")
+            QMessageBox.warning(self, T("存为模板"), T("当前模板不存在，不能另存"))
             return
         base = docmod.unique_card_template_id(
             "card_%s" % str(self.template_box.currentData() or "copy").split("/")[-1])
-        name, ok = QInputDialog.getText(self, "存为模板", "模板 id（文件名）", text=base)
+        name, ok = QInputDialog.getText(self, T("存为模板"), T("模板 id（文件名）"), text=base)
         if not ok:
             return
         template_id = docmod.unique_card_template_id(name)
@@ -288,21 +290,21 @@ class CardDialog(QDialog):
         try:
             path = docmod.save_card_template(template_id, draft, name=template_id)
         except OSError as error:
-            QMessageBox.warning(self, "存为模板", "写不了模板文件：%s" % error)
+            QMessageBox.warning(self, T("存为模板"), T("写不了模板文件：%s") % error)
             return
         self.template_box.blockSignals(True)
         self.template_box.addItem(template_id, template_id)
         self.template_box.setCurrentIndex(self.template_box.count() - 1)
         self.template_box.blockSignals(False)
         self._template_id = template_id
-        QMessageBox.information(self, "存为模板", "已保存：\n%s" % path)
+        QMessageBox.information(self, T("存为模板"), T("已保存：\n%s") % path)
 
     def _edit_template(self) -> None:
         """编辑卡片模板并保存；内置模板改后落到用户目录（同名覆盖，删除即回退内置）。"""
         template_id = self.template_box.currentData() or self._template_id
         template = docmod.load_card_template(template_id)
         if not template:
-            QMessageBox.warning(self, "编辑模板", "当前卡片模板不存在。")
+            QMessageBox.warning(self, T("编辑模板"), T("当前卡片模板不存在。"))
             return
         from .styledlg import TitleDesigner
 
@@ -338,11 +340,11 @@ class CardDialog(QDialog):
         self.field_widgets: dict = {}
         self.pages_table: QTableWidget | None = None
         if not template:
-            self.mode_label.setText("模板不存在，请检查 templates/cards 下的文件。")
+            self.mode_label.setText(T("模板不存在，请检查 templates/cards 下的文件。"))
             return
         if mode == "pages":
             columns = [element for element in elements if element.get("id") != "page_label"]
-            self.mode_label.setText("翻页卡：每行一页；页码由发布器自动生成。")
+            self.mode_label.setText(T("翻页卡：每行一页；页码由发布器自动生成。"))
             self.pages_table = QTableWidget(0, len(columns))
             self.pages_table.setHorizontalHeaderLabels(
                 [str(element.get("name") or element.get("id")) for element in columns])
@@ -356,8 +358,8 @@ class CardDialog(QDialog):
                     self.pages_table.setItem(row, column, QTableWidgetItem(value))
             self.pages_table.itemChanged.connect(self._update_preview)
             self.fields_layout.addRow(self.pages_table)
-            add = QPushButton("加一页")
-            remove = QPushButton("删一页")
+            add = QPushButton(T("加一页"))
+            remove = QPushButton(T("删一页"))
             add.clicked.connect(lambda: self.pages_table.insertRow(self.pages_table.rowCount()))
             remove.clicked.connect(self._remove_page)
             bar = QHBoxLayout()
@@ -368,7 +370,7 @@ class CardDialog(QDialog):
             holder.setLayout(bar)
             self.fields_layout.addRow(holder)
             return
-        self.mode_label.setText("单条卡：每个字段一层文字；留空则不显示该层。")
+        self.mode_label.setText(T("单条卡：每个字段一层文字；留空则不显示该层。"))
         for element in elements:
             key = str(element.get("id") or "")
             if not key:
@@ -386,7 +388,7 @@ class CardDialog(QDialog):
             self.field_widgets[key] = widget
             self.fields_layout.addRow(label, widget)
         if not self.field_widgets:
-            self.fields_layout.addRow(QLabel("没有文字层"))
+            self.fields_layout.addRow(QLabel(T("没有文字层")))
 
     def _remove_page(self) -> None:
         if self.pages_table is None:
@@ -418,7 +420,7 @@ class CardDialog(QDialog):
                 if pages:
                     values["pages"] = pages
                 elif not quiet:
-                    raise ValueError("翻页卡至少要有 一页内容")
+                    raise ValueError(T("翻页卡至少要有 一页内容"))
             else:
                 for key, widget in self.field_widgets.items():
                     if isinstance(widget, QPlainTextEdit):
@@ -521,9 +523,9 @@ class CardDialog(QDialog):
     def values(self) -> dict:
         template = self._template()
         if not template:
-            raise ValueError("模板不存在")
+            raise ValueError(T("模板不存在"))
         if self.end_spin.value() <= self.start_spin.value():
-            raise ValueError("结束帧必须大于开始帧")
+            raise ValueError(T("结束帧必须大于开始帧"))
         fields = self._collect_fields()
         transition = {}
         if _mode(template) == "pages":
@@ -547,7 +549,7 @@ class CardDialog(QDialog):
         try:
             self._result = self.values()
         except ValueError as error:
-            QMessageBox.warning(self, "还不能确定", "%s" % error)
+            QMessageBox.warning(self, T("还不能确定"), "%s" % error)
             return
         super().accept()
 
@@ -567,7 +569,7 @@ class CardPanel(QWidget):
         self.current_frame = None
         self.compositions = ()
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["开始", "结束", "模板", "模式", "内容"])
+        self.table.setHorizontalHeaderLabels([T("开始"), T("结束"), T("模板"), T("模式"), T("内容")])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.verticalHeader().setVisible(False)
@@ -576,9 +578,9 @@ class CardPanel(QWidget):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemDoubleClicked.connect(lambda _item: self.edit_card())
 
-        add = QPushButton("新建卡")
-        edit = QPushButton("编辑")
-        remove = QPushButton("删除")
+        add = QPushButton(T("新建卡"))
+        edit = QPushButton(T("编辑"))
+        remove = QPushButton(T("删除"))
         add.clicked.connect(self.add_card)
         edit.clicked.connect(self.edit_card)
         remove.clicked.connect(self.remove_card)
@@ -603,7 +605,7 @@ class CardPanel(QWidget):
             mode = str((template.get("card") or {}).get("mode") or card.kind or "")
             pages = card.fields.get("pages") if isinstance(card.fields.get("pages"), list) else []
             if pages:
-                summary = "%d 页" % len(pages)
+                summary = T("%d 页") % len(pages)
             else:
                 summary = next((_as_text(value) for value in (card.fields or {}).values()
                                 if _as_text(value).strip()), "")
@@ -650,7 +652,7 @@ class CardPanel(QWidget):
             "lower_third" if "lower_third" in docmod.card_template_ids() else (
                 docmod.card_template_ids()[0] if docmod.card_template_ids() else ""))
         if not template:
-            QMessageBox.warning(self, "没有模板", "templates/cards 下没有可用的卡片模板。")
+            QMessageBox.warning(self, T("没有模板"), T("templates/cards 下没有可用的卡片模板。"))
             return
         start_frame = None
         if callable(self.current_frame):
@@ -696,7 +698,7 @@ class CardPanel(QWidget):
         card = self._selected_card()
         if card is None or self.document is None:
             return
-        answer = QMessageBox.question(self, "删除图文卡", "删除这张卡？下次发布会清掉它的旧剪辑。",
+        answer = QMessageBox.question(self, T("删除图文卡"), T("删除这张卡？下次发布会清掉它的旧剪辑。"),
                                       QMessageBox.Yes | QMessageBox.No)
         if answer != QMessageBox.Yes:
             return

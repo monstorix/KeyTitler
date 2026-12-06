@@ -20,6 +20,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from titlefx_timing import doc as docmod
+from titlefx_timing import i18n
+import re
 from titlefx_timing import audio, build_label, cardui, checkup, manuscript, media, publish, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
 
@@ -2378,7 +2380,7 @@ def test_template_new():
     library.editor = lambda entry: edited.append(entry)
     original_item = QInputDialog.getItem
     original_text = QInputDialog.getText
-    QInputDialog.getItem = lambda *args, **kwargs: (USAGE_CHOICES[0][1], True)
+    QInputDialog.getItem = lambda _parent, _title, _label, items, *args, **kwargs: (items[0], True)
     QInputDialog.getText = lambda *args, **kwargs: ("测试新建模板", True)
     new_id = ""
     saved_ok = False
@@ -4799,6 +4801,53 @@ def test_waveform_view():
           window.document.cues[0].end)
 
 
+def test_i18n():
+    """英文目录：键覆盖、占位符一致、缺项回落中文。"""
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(base, "titlefx_timing", "data", "i18n", "en.json"),
+              encoding="utf-8") as handle:
+        catalog = json.load(handle)
+    check("英文目录非空", len(catalog) > 700, str(len(catalog)))
+    pattern = re.compile(r"%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?[sdgfr%]")
+    bad = []
+    chinese = []
+    for source, text in catalog.items():
+        if not isinstance(text, str) or not text.strip():
+            bad.append(source)
+            continue
+        if sorted(pattern.findall(source)) != sorted(pattern.findall(text)):
+            bad.append(source)
+        if re.search(r"[\u4e00-\u9fff]", text) and "键幕" not in text:
+            chinese.append(source)
+    check("英文占位符一致", not bad, str(bad[:5]))
+    check("英文残留中文", not chinese, str(chinese[:5]))
+    old = i18n.language()
+    try:
+        i18n.set_language("en")
+        check("英文取词", i18n.T("保存") == "Save")
+        check("缺项回落", i18n.T("没有这条") == "没有这条")
+        try:
+            from PySide6.QtWidgets import QApplication, QLabel, QMenu, QWidget
+            application = QApplication.instance() or QApplication([])
+            holder = QWidget()
+            label = QLabel("保存", holder)
+            menu = QMenu(holder)
+            menu.addAction("保存")
+            holder.show()
+            i18n.translate_widget_tree(holder)
+            application.processEvents()
+            check("英文控件取词", label.text() == "Save", label.text())
+            check("英文菜单取词", menu.actions()[0].text() == "Save",
+                  menu.actions()[0].text())
+            holder.hide()
+        except Exception as error:
+            check("英文控件取词", False, str(error))
+        i18n.set_language("zh-Hans")
+        check("中文取词", i18n.T("保存") == "保存")
+    finally:
+        i18n.set_language(old)
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -4841,6 +4890,7 @@ def main():
     test_nameplate_template()
     test_api()
     test_settings()
+    test_i18n()
     test_manuscript_dialog()
     test_incremental_update()
     test_tidy_runs()

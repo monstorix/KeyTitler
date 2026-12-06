@@ -4,6 +4,8 @@
 import json
 import os
 
+from .i18n import T
+
 __version__ = "0.2.0"
 
 
@@ -14,6 +16,6 @@ def build_label() -> str:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
-        return "%s (源码)" % __version__
+        return "%s (%s)" % (__version__, T("源码"))
     return "%s (%s, %s)" % (__version__, data.get("commit") or "?",
                             data.get("built_at") or "?")

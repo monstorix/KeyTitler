@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import shutil
 import subprocess
 import threading
@@ -52,10 +54,10 @@ class Player:
     def _launch(self, from_s: float, length_s: float | None) -> bool:
         self.stop()
         if not self.path:
-            self.error = "没有媒体文件"
+            self.error = T("没有媒体文件")
             return False
         if not self.available:
-            self.error = "找不到 ffplay（安装 FFmpeg 后可试听）"
+            self.error = T("找不到 ffplay（安装 FFmpeg 后可试听）")
             return False
         from_s = max(0.0, float(from_s))
         args = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",
@@ -67,7 +69,7 @@ class Player:
             self._process = subprocess.Popen(args, stdout=subprocess.DEVNULL,
                                              stderr=subprocess.DEVNULL)
         except OSError as error:
-            self.error = "启动 ffplay 失败：%s" % error
+            self.error = T("启动 ffplay 失败：%s") % error
             return False
         self._anchor = from_s
         self._t0 = time.monotonic()

@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import json
 import os
 import urllib.error
@@ -31,7 +33,7 @@ def repo_root() -> str:
 
 def mask(token: str) -> str:
     if not token:
-        return "（未配置）"
+        return T("（未配置）")
     return token[:3] + "…" + token[-2:] if len(token) > 8 else "…"
 
 
@@ -91,7 +93,7 @@ def _default_transport(url: str, headers: dict, timeout: float) -> tuple:
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode("utf-8", "replace")
     except urllib.error.URLError as error:
-        raise ApiError("连不上稿件系统：%s" % error.reason, "network")
+        raise ApiError(T("连不上稿件系统：%s") % error.reason, "network")
 
 
 class Client:
@@ -106,7 +108,7 @@ class Client:
     # ---- 传输 ----
     def _request(self, path: str, params: dict | None = None, retry: bool = True) -> dict:
         if not self.token:
-            raise ApiError("没有配置 token：设 TITLEFX_API_TOKEN，或在仓库根 .env 写一行 token",
+            raise ApiError(T("没有配置 token：设 TITLEFX_API_TOKEN，或在仓库根 .env 写一行 token"),
                            "no_token")
         url = self.base + path
         if params:
@@ -120,14 +122,14 @@ class Client:
         except ValueError:
             payload = {}
         if status == 401:
-            raise ApiError("token 无效或已被吊销（%s）" % mask(self.token), "unauthorized", 401)
+            raise ApiError(T("token 无效或已被吊销（%s）") % mask(self.token), "unauthorized", 401)
         if status == 403:
-            raise ApiError("token 权限不足：需要 docs.read 与 docs.text", "forbidden", 403)
+            raise ApiError(T("token 权限不足：需要 docs.read 与 docs.text"), "forbidden", 403)
         if status == 404:
-            raise ApiError("稿件不存在或已进回收站", "not_found", 404)
+            raise ApiError(T("稿件不存在或已进回收站"), "not_found", 404)
         if status >= 400 or not payload.get("ok", status < 300):
             error = (payload.get("error") or {}) if isinstance(payload, dict) else {}
-            raise ApiError(str(error.get("message") or "请求失败（HTTP %d）" % status),
+            raise ApiError(str(error.get("message") or T("请求失败（HTTP %d）") % status),
                            str(error.get("code") or ""), status)
         return payload.get("data") or {}
 

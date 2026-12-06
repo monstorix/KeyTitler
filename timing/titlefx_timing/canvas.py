@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import os
 
 import copy
@@ -73,14 +75,14 @@ def new_shape(tool: str, start: QPointF, end: QPointF, frame: QRectF,
     height = max(MIN_SIZE, top - bottom)
     centre_x, centre_y = (left + right) / 2, (bottom + top) / 2
     element = dict(tplmod.SHAPE_DEFAULTS)
-    element.update({"id": element_id, "name": "形状", "shape": tool,
+    element.update({"id": element_id, "name": T("形状"), "shape": tool,
                     "w": max(1, int(round(width * 1920))),
                     "h": max(1, int(round(height * 1080))),
                     "dx": centre_x - group_x, "dy": centre_y - group_y})
     return element
 
 
-SAMPLE_LINES = ("这是一条字幕示例", "看看位置对不对")
+SAMPLE_LINES = (T("这是一条字幕示例"), T("看看位置对不对"))
 
 
 def _as_rect(frame) -> QRectF:
@@ -399,10 +401,10 @@ class CanvasEditor(QWidget):
                 return os.path.basename(media)
             composition = str(clip.get("composition") or "").strip()
             if composition:
-                return "合成 · %s" % composition
+                return T("合成 · %s") % composition
             generator = clip.get("generator") or {}
             if isinstance(generator, dict) and generator.get("type"):
-                return "生成 · %s" % generator.get("type")
+                return T("生成 · %s") % generator.get("type")
         return ""
 
     def _paint_element(self, painter: QPainter, frame: QRectF, scale: float,
@@ -445,7 +447,7 @@ class CanvasEditor(QWidget):
             point = to_fraction(pos, frame)
             group = (self.draft or {}).get("layout") or {}
             element = dict(tplmod.TEXT_DEFAULTS)
-            element.update({"id": self._next_id(), "name": "文字", "text": "文字",
+            element.update({"id": self._next_id(), "name": T("文字"), "text": T("文字"),
                             "size": 40,
                             "dx": point.x() - float(group.get("x", 0.5)),
                             "dy": point.y() - float(group.get("y", 0.1))})
@@ -500,8 +502,8 @@ class CanvasEditor(QWidget):
                 group = (self.draft or {}).get("layout") or {}
                 element = new_shape(tool, start, end, self.frame(), self._next_id(),
                                     float(group.get("x", 0.5)), float(group.get("y", 0.1)))
-                names = {"rect": "矩形", "rounded": "圆角矩形", "ellipse": "椭圆"}
-                element["name"] = names.get(tool, "形状")
+                names = {"rect": T("矩形"), "rounded": T("圆角矩形"), "ellipse": T("椭圆")}
+                element["name"] = names.get(tool, T("形状"))
                 self.createRequested.emit(element)
             self.update()
             return

@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import copy
 from dataclasses import dataclass, field
 
@@ -99,7 +101,7 @@ def scan_titles(kino, document, marked_only: bool = False,
                       "start": int(clip.get("start") or 0),
                       "duration": max(1, int(clip.get("duration") or 1)),
                       "marked": marked,
-                      "basis": "标记" if marked else "未标记"})
+                      "basis": T("标记") if marked else T("未标记")})
     found.sort(key=lambda item: (item["start"], item["id"]))
     return found
 
@@ -211,7 +213,7 @@ def adopt_titles(kino, document, clips, as_card: bool = False,
     template = docmod.load_card_template(template_id) if as_card else None
     if as_card and not template:
         return {"cues": 0, "cards": 0, "clips": 0,
-                "errors": ["找不到卡片模板 %s" % template_id]}
+                "errors": [T("找不到卡片模板 %s") % template_id]}
     plans = []
     errors = []
     seen = set()
@@ -223,13 +225,13 @@ def adopt_titles(kino, document, clips, as_card: bool = False,
         if as_card:
             fields = title_card_fields(kino, clip, template)
             if not fields:
-                errors.append("「%s」没有可读文字，跳过" % (clip.get("name") or clip_id))
+                errors.append(T("「%s」没有可读文字，跳过") % (clip.get("name") or clip_id))
                 continue
             plans.append((clip, fields))
             continue
         specs = title_cue_specs(kino, clip, include_unkeyed=True)
         if not specs:
-            errors.append("「%s」没有可读文字，跳过" % (clip.get("name") or clip_id))
+            errors.append(T("「%s」没有可读文字，跳过") % (clip.get("name") or clip_id))
             continue
         # 同一剪辑里多层同区间（无关键帧的姓名/职务）：合并成一条多行字幕
         grouped = {}
@@ -244,7 +246,7 @@ def adopt_titles(kino, document, clips, as_card: bool = False,
         try:
             kino.call("clip.delete", clip=[str(clip["id"])])
         except KinoError as error:
-            errors.append("「%s」删不掉：%s" % (clip.get("name") or clip["id"],
+            errors.append(T("「%s」删不掉：%s") % (clip.get("name") or clip["id"],
                                               error.message))
             continue
         if as_card:
@@ -311,23 +313,23 @@ def inspect_host(kino, document) -> list:
         key = int(cue.clip)
         if key not in index:
             diffs.append({"kind": "cue", "key": position, "clip": key,
-                          "label": "第 %d 句" % (position + 1), "field": "剪辑",
-                          "document": "存在", "host": "缺失"})
+                          "label": T("第 %d 句") % (position + 1), "field": T("剪辑"),
+                          "document": T("存在"), "host": T("缺失")})
             continue
         item = index[key]
         clip = item["clip"]
         name = str(clip.get("name") or "")
         if not name.startswith(MARK_PREFIX):
             diffs.append({"kind": "cue", "key": position, "clip": key,
-                          "label": "第 %d 句" % (position + 1), "field": "剪辑名",
-                          "document": MARK_SUBTITLE, "host": name or "（空）"})
+                          "label": T("第 %d 句") % (position + 1), "field": T("剪辑名"),
+                          "document": MARK_SUBTITLE, "host": name or T("（空）")})
         host_start = int(clip.get("start") or 0)
         host_end = host_start + max(1, int(clip.get("duration") or 1))
         want_start = anchor + int(cue.start)
         want_end = anchor + int(cue.end)
         if document.mode != "block" and (host_start, host_end) != (want_start, want_end):
             diffs.append({"kind": "cue", "key": position, "clip": key,
-                          "label": "第 %d 句" % (position + 1), "field": "时间",
+                          "label": T("第 %d 句") % (position + 1), "field": T("时间"),
                           "document": "%d-%d" % (want_start, want_end),
                           "host": "%d-%d" % (host_start, host_end)})
         want_text = expected_text(document, cue)
@@ -337,18 +339,18 @@ def inspect_host(kino, document) -> list:
                 host_text = layers[0]["text"] if layers else ""
                 if host_text != want_text:
                     diffs.append({"kind": "cue", "key": position, "clip": key,
-                                  "label": "第 %d 句" % (position + 1), "field": "文本",
-                                  "document": want_text, "host": host_text or "（空）"})
+                                  "label": T("第 %d 句") % (position + 1), "field": T("文本"),
+                                  "document": want_text, "host": host_text or T("（空）")})
             else:
                 specs = title_cue_specs(kino, clip)
                 found = next((row for row in specs if row["text"] == want_text), None)
                 if found is None:
                     diffs.append({"kind": "cue", "key": position, "clip": key,
-                                  "label": "第 %d 句" % (position + 1), "field": "文本",
-                                  "document": want_text, "host": "块内找不到这句"})
+                                  "label": T("第 %d 句") % (position + 1), "field": T("文本"),
+                                  "document": want_text, "host": T("块内找不到这句")})
                 elif (found["start"], found["end"]) != (want_start, want_end):
                     diffs.append({"kind": "cue", "key": position, "clip": key,
-                                  "label": "第 %d 句" % (position + 1), "field": "时间",
+                                  "label": T("第 %d 句") % (position + 1), "field": T("时间"),
                                   "document": "%d-%d" % (want_start, want_end),
                                   "host": "%d-%d" % (found["start"], found["end"])})
     for card in document.cards:
@@ -357,8 +359,8 @@ def inspect_host(kino, document) -> list:
         missing = [int(value) for value in card.clip_ids if int(value) not in index]
         if missing:
             diffs.append({"kind": "card", "key": card.id, "clip": missing[0],
-                          "label": "图文卡 %d" % card.id, "field": "剪辑",
-                          "document": "存在", "host": "缺失 %d 条" % len(missing)})
+                          "label": T("图文卡 %d") % card.id, "field": T("剪辑"),
+                          "document": T("存在"), "host": T("缺失 %d 条") % len(missing)})
             continue
         first = index[int(card.clip_ids[0])]["clip"]
         last = index[int(card.clip_ids[-1])]["clip"]
@@ -368,7 +370,7 @@ def inspect_host(kino, document) -> list:
         got_end = int(last.get("start") or 0) + max(1, int(last.get("duration") or 1))
         if (got_start, got_end) != (want_start, want_end):
             diffs.append({"kind": "card", "key": card.id, "clip": int(card.clip_ids[0]),
-                          "label": "图文卡 %d" % card.id, "field": "时间",
+                          "label": T("图文卡 %d") % card.id, "field": T("时间"),
                           "document": "%d-%d" % (want_start, want_end),
                           "host": "%d-%d" % (got_start, got_end)})
         template = docmod.load_card_template(card.template)
@@ -382,33 +384,37 @@ def inspect_host(kino, document) -> list:
                 if host_fields.get(name) != str(value):
                     diffs.append({"kind": "card", "key": card.id,
                                   "clip": int(card.clip_ids[0]),
-                                  "label": "图文卡 %d" % card.id, "field": "字段 %s" % name,
+                                  "label": T("图文卡 %d") % card.id, "field": T("字段 %s") % name,
                                   "document": str(value),
-                                  "host": host_fields.get(name) or "（空）"})
+                                  "host": host_fields.get(name) or T("（空）")})
     return diffs
 
 
 def apply_host(document, diffs: list) -> int:
     """把可安全落地的差异改成宿主值；返回应用条数。块模式的文本差异不套用。"""
     applied = 0
+    clip_field, time_field, text_field = T("剪辑"), T("时间"), T("文本")
+    missing, empty = T("缺失"), T("（空）")
+    field_prefix = T("字段 %s").split("%s", 1)[0]
     for diff in diffs:
+        field, host = diff["field"], str(diff["host"])
         if diff["kind"] == "cue":
             position = int(diff["key"])
             if not (0 <= position < len(document.cues)):
                 continue
             cue = document.cues[position]
-            if diff["field"] == "剪辑" and diff["host"] == "缺失":
+            if field == clip_field and host == missing:
                 cue.clip, cue.layer, cue.block, cue.pub = 0, 0, 0, None
                 applied += 1
-            elif diff["field"] == "时间":
-                start, end = [int(value) for value in diff["host"].split("-")]
+            elif field == time_field:
+                start, end = [int(value) for value in host.split("-")]
                 cue.start = max(0, start - int(document.anchor))
                 cue.end = max(cue.start + 1, end - int(document.anchor))
                 if cue.pub:
                     cue.pub["start"], cue.pub["end"] = cue.start, cue.end
                 applied += 1
-            elif diff["field"] == "文本" and document.mode != "block":
-                cue.text = str(diff["host"])
+            elif field == text_field and document.mode != "block":
+                cue.text = host
                 if cue.pub:
                     cue.pub["shown"] = cue.text
                 applied += 1
@@ -416,18 +422,18 @@ def apply_host(document, diffs: list) -> int:
             card = document.card_by_id(int(diff["key"]))
             if card is None:
                 continue
-            if diff["field"] == "剪辑" and diff["host"].startswith("缺失"):
+            if field == clip_field and host.startswith(missing):
                 card.clip_ids, card.sig = [], ""
                 applied += 1
-            elif diff["field"] == "时间":
-                start, end = [int(value) for value in diff["host"].split("-")]
+            elif field == time_field:
+                start, end = [int(value) for value in host.split("-")]
                 card.start = max(0, start - int(document.anchor))
                 card.end = max(card.start + 1, end - int(document.anchor))
                 card.sig = ""
                 applied += 1
-            elif diff["field"].startswith("字段 "):
-                name = diff["field"][3:]
-                card.fields[name] = "" if diff["host"] == "（空）" else str(diff["host"])
+            elif field.startswith(field_prefix):
+                name = field[len(field_prefix):]
+                card.fields[name] = "" if host == empty else host
                 card.sig = ""
                 applied += 1
     return applied
@@ -473,27 +479,27 @@ class Report:
     notes: list = field(default_factory=list)
 
     def summary(self) -> str:
-        parts = ["%s 模式：%d 个命令" % (self.mode, self.steps)]
+        parts = [T("%s 模式：%d 个命令") % (self.mode, self.steps)]
         if self.added:
-            parts.append("新增 %d" % self.added)
+            parts.append(T("新增 %d") % self.added)
         if self.updated:
-            parts.append("更新 %d" % self.updated)
+            parts.append(T("更新 %d") % self.updated)
         if self.deleted:
-            parts.append("删除 %d" % self.deleted)
+            parts.append(T("删除 %d") % self.deleted)
         if self.blocks:
-            parts.append("%d 个块" % self.blocks)
+            parts.append(T("%d 个块") % self.blocks)
         if self.nameplates:
-            parts.append("%d 条人名条" % self.nameplates)
+            parts.append(T("%d 条人名条") % self.nameplates)
         if self.statics:
-            parts.append("%d 个固定文本" % self.statics)
+            parts.append(T("%d 个固定文本") % self.statics)
         if self.auxiliaries:
-            parts.append("%d 条辅助" % self.auxiliaries)
+            parts.append(T("%d 条辅助") % self.auxiliaries)
         if self.plates:
-            parts.append("%d 条动画底板" % self.plates)
+            parts.append(T("%d 条动画底板") % self.plates)
         if self.cards:
-            parts.append("%d 张图文卡" % self.cards)
+            parts.append(T("%d 张图文卡") % self.cards)
         if self.skipped:
-            parts.append("跳过 %d" % self.skipped)
+            parts.append(T("跳过 %d") % self.skipped)
         return "，".join(parts)
 
 
@@ -513,7 +519,7 @@ class _Session:
         if document.sanitize_tracks():
             self.replanned = True
             self.report.notes.append(
-                "旧文档把画面轨记成了字幕轨，已改为自动选轨（不会动画面轨上的剪辑）")
+                T("旧文档把画面轨记成了字幕轨，已改为自动选轨（不会动画面轨上的剪辑）"))
 
     # ---- 基础设施 ----
     def call(self, command: str, **arguments) -> dict:
@@ -628,7 +634,7 @@ class _Session:
                           text=self.shown(cue, clip, text))
         layer_id = int(layer.get("layer") or 0)
         if layer_id <= 0:
-            raise KinoError("publish", "title.layer_add 没有返回图层 id")
+            raise KinoError("publish", T("title.layer_add 没有返回图层 id"))
         # 副本会连“隐藏”一起继承（基础层是藏着的），必须显式打开。
         self.call("title.layer_set", clip=clip_id, layer=layer_id, visible=True)
         self.apply_cue_keys(clip_id, layer_id, cue, start, block_start, duration, style, text)
@@ -709,8 +715,8 @@ class _Session:
     def require_track(self, name: str, role: str = "") -> str:
         names = self.track_names()
         if name not in names:
-            raise KinoError("unknown_track", "%s 指定的轨道 %s 不存在（现有：%s）"
-                            % (role or "剪辑", name, ", ".join(names) or "无"))
+            raise KinoError("unknown_track", T("%s 指定的轨道 %s 不存在（现有：%s）")
+                            % (role or T("剪辑"), name, ", ".join(names) or T("无")))
         return name
 
     def resolve_clip_track(self, clip: dict | None, default, role: str = "") -> str:
@@ -727,12 +733,12 @@ class _Session:
         if value.lower() in ("", "auto", "role", "none"):
             name = default() if callable(default) else default
         elif value.lower() == "above":
-            self.report.notes.append("%s：底板轨不能用 above，已按自动处理" % role)
+            self.report.notes.append(T("%s：底板轨不能用 above，已按自动处理") % role)
             name = default() if callable(default) else default
         else:
-            name = self.require_track(value, role + "底板")
+            name = self.require_track(value, role + T("底板"))
         if name and text_track and name == text_track:
-            self.report.notes.append("%s：底板轨不能与文字轨相同（%s），本次不加底板"
+            self.report.notes.append(T("%s：底板轨不能与文字轨相同（%s），本次不加底板")
                                      % (role, name))
             return ""
         return name
@@ -743,7 +749,7 @@ class _Session:
         if count == 1:
             return [base]
         if not (base.startswith("V") and base[1:].isdigit()):
-            self.report.notes.append("逐条模式：轨道 %s 不是 V 编号，重叠句只能共用一条轨" % base)
+            self.report.notes.append(T("逐条模式：轨道 %s 不是 V 编号，重叠句只能共用一条轨") % base)
             return [base]
         number = int(base[1:])
         names = ["V%d" % (number + index) for index in range(count)]
@@ -760,7 +766,7 @@ class _Session:
                 next_number += 1
         missing = [name for name in names if name not in existing]
         if missing:
-            self.report.notes.append("逐条模式：缺少车道轨 %s，已退回单轨 %s"
+            self.report.notes.append(T("逐条模式：缺少车道轨 %s，已退回单轨 %s")
                                      % (", ".join(missing), base))
             return [base]
         return names
@@ -844,8 +850,8 @@ class _Session:
                 if value not in names:
                     missing.append("%s.%s=%s" % (clip.get("id"), key, value))
         if missing:
-            raise KinoError("unknown_track", "模板指定的轨道不存在：%s（现有：%s）"
-                            % (", ".join(missing), ", ".join(sorted(names)) or "无"))
+            raise KinoError("unknown_track", T("模板指定的轨道不存在：%s（现有：%s）")
+                            % (", ".join(missing), ", ".join(sorted(names)) or T("无")))
 
     def ensure_media(self, path: str) -> tuple:
         """素材已在媒体池就复用，否则导入；返回 (media id, 时长帧)。"""
@@ -867,17 +873,17 @@ class _Session:
         """把一条带 Alpha 的素材放到轨道上（底板）；返回剪辑 id。"""
         media_id, frames = self.ensure_media(path)
         if not media_id:
-            self.report.notes.append("动画底板：素材导入失败（%s）" % path)
+            self.report.notes.append(T("动画底板：素材导入失败（%s）") % path)
             return 0
         use = min(duration, frames) if frames > 0 else duration
         if use < duration:
-            self.report.notes.append("动画底板：素材比剪辑短，已截断 %d/%d 帧"
+            self.report.notes.append(T("动画底板：素材比剪辑短，已截断 %d/%d 帧")
                                      % (use, duration))
         try:
             result = self.call("clip.add", media=media_id, track=track, at=int(start),
                                **{"source-in": 0, "source-out": int(max(1, use))})
         except KinoError as error:
-            self.report.notes.append("动画底板：%s" % error.message)
+            self.report.notes.append(T("动画底板：%s") % error.message)
             return 0
         clip_id = added_clip_id(result)
         self.mark_clip(clip_id, MARK_PLATE)
@@ -933,20 +939,20 @@ class _Session:
         if plate.get("kind") == "composition":
             item = self.find_composition(str(plate.get("value") or ""))
             if item is None:
-                self.report.notes.append("节点合成底板：媒体池里没有「%s」（需在宿主合成页建好）"
+                self.report.notes.append(T("节点合成底板：媒体池里没有「%s」（需在宿主合成页建好）")
                                          % plate.get("value"))
                 return 0
             length = self._media_frames(item)
             use = min(duration, length) if length > 0 else duration
             if use < duration:
-                self.report.notes.append("节点合成底板：合成比块短，已截断 %d/%d 帧"
+                self.report.notes.append(T("节点合成底板：合成比块短，已截断 %d/%d 帧")
                                          % (use, duration))
             try:
                 result = self.call("clip.add", media=str(item.get("id") or ""),
                                    track=track, at=int(start),
                                    **{"source-in": 0, "source-out": int(max(1, use))})
             except KinoError as error:
-                self.report.notes.append("节点合成底板：%s" % error.message)
+                self.report.notes.append(T("节点合成底板：%s") % error.message)
                 return 0
             clip_id = added_clip_id(result)
             self.mark_clip(clip_id, MARK_PLATE)
@@ -958,7 +964,7 @@ class _Session:
                                at=int(start), duration=int(max(1, duration)),
                                set=list(plate.get("set") or []))
         except KinoError as error:
-            self.report.notes.append("程序化底板：%s" % error.message)
+            self.report.notes.append(T("程序化底板：%s") % error.message)
             return 0
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
@@ -975,7 +981,7 @@ class _Session:
             try:
                 self.call("keyframe.set", **arguments)
             except KinoError as error:
-                self.report.notes.append("程序化底板关键帧：%s" % error.message)
+                self.report.notes.append(T("程序化底板关键帧：%s") % error.message)
         self.mark_clip(clip_id, MARK_PLATE)
         return clip_id
 
@@ -989,22 +995,22 @@ class _Session:
         number = int(base[1:])
         if number < 2:
             # 字幕已经在最底的 V1，没有更低的轨可放底板；硬腾会把底板放到文字轨上。
-            self.report.notes.append("动画底板：字幕轨在 V1，底板没有更低的轨可放，本次不腾轨")
+            self.report.notes.append(T("动画底板：字幕在画面轨上，没有更低的轨可放底板，本次不腾轨"))
             return ""
         before = set(self.kino.video_tracks())
         self.call("track.add", type="video")
         existing = self.kino.video_tracks()
         created = [name for name in existing if name not in before]
         if not created:
-            self.report.notes.append("动画底板：宿主没有报告新轨，本次不腾轨")
+            self.report.notes.append(T("动画底板：宿主没有报告新轨，本次不腾轨"))
             return ""
         new_track = max(created, key=lambda name: int(name[1:]) if name[1:].isdigit() else 0)
         if _vnum(new_track) <= number:
-            self.report.notes.append("动画底板：新轨 %s 不在字幕轨 %s 上方，本次不腾轨"
+            self.report.notes.append(T("动画底板：新轨 %s 不在字幕轨 %s 上方，本次不腾轨")
                                      % (new_track, base))
             return ""
         if self.kino.clip_list(new_track):
-            self.report.notes.append("动画底板：新轨 %s 上已经有剪辑，本次不腾轨" % new_track)
+            self.report.notes.append(T("动画底板：新轨 %s 上已经有剪辑，本次不腾轨") % new_track)
             return ""
         starts = {int(clip.get("id") or 0): int(clip.get("start") or 0)
                   for clip in self.kino.clip_list(base)}
@@ -1013,7 +1019,7 @@ class _Session:
                 continue
             self.call("clip.move", clip=clip_id, **{"to": starts[clip_id], "track": new_track})
         document.tracks = [new_track]
-        self.report.notes.append("动画底板：字幕已上移到 %s，%s 腾给底板" % (new_track, base))
+        self.report.notes.append(T("动画底板：字幕已上移到 %s，%s 腾给底板") % (new_track, base))
         return base
 
     def plate_spans(self) -> list:
@@ -1282,7 +1288,7 @@ class _Session:
         self.doc.plate_track = ""
         self.replanned = True
         self.report.notes.append(
-            "字幕轨 %s 已被删除或改号，本次重新选择字幕轨（旧剪辑按丢失重建）" % old)
+            T("字幕轨 %s 已被删除或改号，本次重新选择字幕轨（旧剪辑按丢失重建）") % old)
 
     def tracks(self) -> list:
         existing = self.kino.video_tracks()
@@ -1293,8 +1299,8 @@ class _Session:
             missing = [name for name in self.doc.tracks if name not in existing]
             if missing:
                 raise KinoError("unknown_track",
-                                "轨道不存在：%s（现有：%s）"
-                                % (", ".join(missing), ", ".join(existing) or "无"))
+                                T("轨道不存在：%s（现有：%s）")
+                                % (", ".join(missing), ", ".join(existing) or T("无")))
             names = list(self.doc.tracks)
             # 逐条模式车道不够时，在**上面**加轨，绝不回到画面轨
             while len(names) < lanes:
@@ -1362,7 +1368,7 @@ class _Session:
         try:
             self.call("clip.set", clip=[int(clip_id)], name=label)
         except KinoError as error:
-            self.report.notes.append("剪辑 %d 的标记没写上：%s" % (clip_id, error.message))
+            self.report.notes.append(T("剪辑 %d 的标记没写上：%s") % (clip_id, error.message))
 
     def own_plate(self, owner: str, clip_id: int) -> None:
         """登记一块底板，记住是谁铺的；清理时只删自己的那批。"""
@@ -1398,7 +1404,7 @@ class _Session:
                     if first < end and start < last:
                         raise KinoError(
                             "track_busy",
-                            "%s 的 %d-%d 帧上已经有别的剪辑（id %d）：换个轨道，或先把它移开"
+                            T("%s 的 %d-%d 帧上已经有别的剪辑（id %d）：换个轨道，或先把它移开")
                             % (track, start, end, clip_id))
 
     # ---- 样式与动效 ----
@@ -1442,7 +1448,7 @@ class _Session:
         except KinoError:
             return
         for item in markers:
-            if (item.get("name") or "").startswith("字幕块"):
+            if (item.get("name") or "").startswith(T("字幕块")):
                 self.call("marker.delete", at=int(item.get("frame") or 0))
 
     def marker(self, at: int, name: str) -> None:
@@ -1493,7 +1499,7 @@ class _Session:
                 try:
                     self.call("keyframe.set", **arguments)
                 except KinoError as error:
-                    self.report.notes.append("特效关键帧：%s" % error.message)
+                    self.report.notes.append(T("特效关键帧：%s") % error.message)
 
 
 # ---------------------------------------------------------------------------
@@ -1589,7 +1595,7 @@ def _render_title(session: _Session, *, track: str, start: int, duration: int,
 def publish_clips(session: _Session, clip: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
-    base = session.resolve_clip_track(clip, lambda: tracks[0], "字幕")
+    base = session.resolve_clip_track(clip, lambda: tracks[0], T("字幕"))
     tracks = session.lane_tracks(base, len(tracks))
     todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
     session.report.skipped = len(document.cues) - len(todo)
@@ -1602,7 +1608,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
     session.clear_retired()
     session.check_occupancy(ranges)
     if session.rebuild:
-        session.report.notes.append("逐条模式：每句一个剪辑，样式直接改剪辑就行，重建发布不需要")
+        session.report.notes.append(T("逐条模式：每句一个剪辑，样式直接改剪辑就行，重建发布不需要"))
 
     for cue, lane in zip(todo, lanes):
         style = session.style(cue.style)
@@ -1658,7 +1664,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
             plate=plate, plate_animation=str(style.get("animation") or ""),
             effects_style=style, clip_spec=local_clip, cue_animation=True)
         if clip_id <= 0:
-            raise KinoError("publish", "title.add 没有返回剪辑 id")
+            raise KinoError("publish", T("宿主没有返回新标题的剪辑 id"))
         cue.clip = clip_id
         cue.layer = 0
         cue.block = 0
@@ -1679,7 +1685,7 @@ def _blocks(cues: list, size: int) -> list:
 def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
-    track = session.resolve_clip_track(clip_spec, lambda: tracks[0], "字幕")
+    track = session.resolve_clip_track(clip_spec, lambda: tracks[0], T("字幕"))
     todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
     session.report.skipped = len(document.cues) - len(todo)
     if not todo:
@@ -1693,9 +1699,9 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
                                     for group in groups]})
     ids = {session.style(group[0].style).get("id") for group in groups}
     if len(ids) > 1:
-        session.report.notes.append("块内样式栈以每块第一句为准（特效是剪辑级的）")
+        session.report.notes.append(T("块内样式栈以每块第一句为准（特效是剪辑级的）"))
     if len(groups) > 1:
-        session.report.notes.append("分 %d 块（每块最多 %d 句）" % (len(groups), len(groups[0])))
+        session.report.notes.append(T("分 %d 块（每块最多 %d 句）") % (len(groups), len(groups[0])))
     session.clear_markers()
 
     # 一个块能不能就地改文本：结构没变、且这个剪辑只被这几句用。
@@ -1785,15 +1791,15 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
         # 空文本 → 基础层依然拿到剪辑名（时间线上看得见是哪一块），随后被隐藏。
         result = session.call("title.add", preset=document.preset, track=track,
                               at=int(start + block_start), duration=int(duration),
-                              text="字幕块 %d" % index,
+                              text=T("字幕块 %d") % index,
                               set=tplmod.text_params(text))
         clip_id = int((result.get("clip") or {}).get("id") or 0)
         if clip_id <= 0:
-            raise KinoError("publish", "title.add 没有返回剪辑 id")
+            raise KinoError("publish", T("宿主没有返回新标题的剪辑 id"))
         session.mark_clip(clip_id, MARK_SUBTITLE)
         session.report.blocks += 1
         session.report.added += len(group)
-        session.marker(start + block_start, "字幕块 %d" % index)
+        session.marker(start + block_start, T("字幕块 %d") % index)
 
         # 基础层只当画布兼“唯一款式源”：隐藏它，所有句子都是它的副本。
         session.call("title.layer_set", clip=clip_id, layer=0, visible=False)
@@ -1885,7 +1891,7 @@ def publish_nameplates(session: _Session) -> None:
         document.nameplate_clips = []
         document.nameplate_sig = ""
         if document.nameplate and not groups:
-            session.report.notes.append("人名条：没有带说话人的同期声/现场声，跳过")
+            session.report.notes.append(T("人名条：没有带说话人的同期声/现场声，跳过"))
         return
     plate_source = session.clip_plate(clip, style=spec)
     pinned = bool(session.explicit_track(clip, "track"))
@@ -1904,40 +1910,40 @@ def publish_nameplates(session: _Session) -> None:
     if document.nameplate_track:
         track = document.nameplate_track if document.nameplate_track in session.track_names() else ""
         if not track:
-            session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
+            session.report.notes.append(T("人名条：指定的轨道不存在，暂不生成"))
             return
         if plate_source:
-            plate_track = session.resolve_plate_track(clip, lambda: "", track, "人名条")
+            plate_track = session.resolve_plate_track(clip, lambda: "", track, T("人名条"))
             if not plate_track and not session.explicit_track(clip, "plate_track"):
                 plate_track = session.free_track_between(base, track, own)
             if not plate_track:
                 session.report.notes.append(
-                    "人名条：文字轨已锁定，下方没有空轨放底板，本次不加底板")
+                    T("人名条：文字轨已锁定，下方没有空轨放底板，本次不加底板"))
     elif pinned:
         try:
-            track = session.require_track(session.explicit_track(clip, "track"), "人名条")
+            track = session.require_track(session.explicit_track(clip, "track"), T("人名条"))
         except KinoError:
-            session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
+            session.report.notes.append(T("人名条：指定的轨道不存在，暂不生成"))
             return
         if plate_source:
-            plate_track = session.resolve_plate_track(clip, lambda: "", track, "人名条")
+            plate_track = session.resolve_plate_track(clip, lambda: "", track, T("人名条"))
             if not plate_track and not session.explicit_track(clip, "plate_track"):
                 plate_track = session.free_track_between(base, track, own)
             if not plate_track:
                 session.report.notes.append(
-                    "人名条：文字轨已锁定，下方没有空轨放底板，本次不加底板")
+                    T("人名条：文字轨已锁定，下方没有空轨放底板，本次不加底板"))
     else:
         if plate_source:
             plate_track = session.resolve_plate_track(
-                clip, lambda: session.free_track_above(base, own, skip_busy=False), "", "人名条")
+                clip, lambda: session.free_track_above(base, own, skip_busy=False), "", T("人名条"))
         track = session.resolve_clip_track(
             clip, lambda: session.free_track_above(plate_track or base, own, skip_busy=False),
-            "人名条")
+            T("人名条"))
     if not track:
-        session.report.notes.append("人名条：指定的轨道不存在，暂不生成")
+        session.report.notes.append(T("人名条：指定的轨道不存在，暂不生成"))
         return
     if plate_track and plate_track == track:
-        session.report.notes.append("人名条：底板轨与文字轨相同，本次不加底板")
+        session.report.notes.append(T("人名条：底板轨与文字轨相同，本次不加底板"))
         plate_track = ""
     bind = (text_element or {}).get("bind") or clip.get("bind") or "cue.speaker"
     lead = int(spec.get("lead_frames") or 0)
@@ -1957,7 +1963,7 @@ def publish_nameplates(session: _Session) -> None:
                              document.anchor])
     if document.nameplate_sig == sig \
             and session.clips_exist(old + old_plates, [track, plate_track or track]):
-        session.report.notes.append("人名条：%d 条无变化，跳过重建" % len(old))
+        session.report.notes.append(T("人名条：%d 条无变化，跳过重建") % len(old))
         return
     for clip_id in old:
         session.delete_clip(int(clip_id))
@@ -1976,7 +1982,7 @@ def publish_nameplates(session: _Session) -> None:
         if clip_id <= 0:
             built_ok = False
             session.report.errors.append(
-                "人名条「%s」没有建上（宿主返回 id 0）" % group["speaker"])
+                T("人名条「%s」没有建上（宿主返回 id 0）") % group["speaker"])
             continue
         session.mark_clip(clip_id, MARK_NAMEPLATE)
         document.nameplate_clips.append(clip_id)
@@ -2045,7 +2051,7 @@ def publish_statics(session: _Session, template: dict) -> None:
             and base[1:].isdigit() and int(top[1:]) > int(base[1:]):
         base = top
     if base == "V1":
-        session.report.notes.append("固定文本：需要第二条视频轨，暂不生成")
+        session.report.notes.append(T("固定文本：需要第二条视频轨，暂不生成"))
         return
     first = min(cue.start for cue in timed)
     last = max(cue.end for cue in timed)
@@ -2061,29 +2067,29 @@ def publish_statics(session: _Session, template: dict) -> None:
         pinned = bool(session.explicit_track(clip, "track"))
         plate_track = ""
         if pinned:
-            track_for_clip = session.resolve_clip_track(clip, lambda: "", "固定文本")
+            track_for_clip = session.resolve_clip_track(clip, lambda: "", T("固定文本"))
             if not track_for_clip:
                 continue
             if plate_source:
                 plate_track = session.resolve_plate_track(
-                    clip, lambda: "", track_for_clip, "固定文本")
+                    clip, lambda: "", track_for_clip, T("固定文本"))
                 if not plate_track and not session.explicit_track(clip, "plate_track"):
                     plate_track = session.free_track_between(base, track_for_clip, old)
                 if not plate_track:
                     session.report.notes.append(
-                        "固定文本：文字轨已锁定，下方没有空轨放底板，本次不加底板")
+                        T("固定文本：文字轨已锁定，下方没有空轨放底板，本次不加底板"))
         else:
             if plate_source:
                 plate_track = session.resolve_plate_track(
                     clip, lambda: session.free_track_above(cursor, old, skip_busy=False),
-                    "", "固定文本")
+                    "", T("固定文本"))
             track_for_clip = session.resolve_clip_track(
                 clip, lambda: session.free_track_above(plate_track or cursor, old,
-                                                       skip_busy=False), "固定文本")
+                                                       skip_busy=False), T("固定文本"))
         if not track_for_clip:
             continue
         if plate_track and plate_track == track_for_clip:
-            session.report.notes.append("固定文本：底板轨与文字轨相同，本次不加底板")
+            session.report.notes.append(T("固定文本：底板轨与文字轨相同，本次不加底板"))
             plate_track = ""
         cursor = track_for_clip
         plans.append((clip, text_element, extras, plate_source, plate_track, track_for_clip))
@@ -2104,7 +2110,7 @@ def publish_statics(session: _Session, template: dict) -> None:
                              [(item[0].get("id"), item[5], item[4], item[1].get("bind"))
                               for item in plans]])
     if document.static_sig == sig and session.clips_exist(old + old_plates, list(ranges)):
-        session.report.notes.append("固定文本：%d 条无变化，跳过重建" % len(old))
+        session.report.notes.append(T("固定文本：%d 条无变化，跳过重建") % len(old))
         return
     for clip_id in old:
         session.delete_clip(clip_id)
@@ -2120,7 +2126,7 @@ def publish_statics(session: _Session, template: dict) -> None:
         if clip_id <= 0:
             built_ok = False
             session.report.errors.append(
-                "固定文本「%s」没有建上（宿主返回 id 0）" % clip.get("id"))
+                T("固定文本「%s」没有建上（宿主返回 id 0）") % clip.get("id"))
             continue
         session.mark_clip(clip_id, MARK_STATIC)
         document.static_clips.append(clip_id)
@@ -2180,7 +2186,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
     if top and _vnum(top) > _vnum(base):
         base = top
     if base == "V1":
-        session.report.notes.append("辅助逐条：需要第二条视频轨，暂不生成")
+        session.report.notes.append(T("辅助逐条：需要第二条视频轨，暂不生成"))
         for clip_id in old:
             session.delete_clip(clip_id)
         session.delete_plates("aux")
@@ -2208,7 +2214,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
         pinned = bool(session.explicit_track(clip, "track"))
         tracks = []
         if pinned:
-            first = session.resolve_clip_track(clip, lambda: "", "辅助逐条")
+            first = session.resolve_clip_track(clip, lambda: "", T("辅助逐条"))
             if first:
                 tracks = session.lane_tracks(first, lanes)
         else:
@@ -2220,25 +2226,25 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
                 cursor = track
         tracks = [track for track in tracks if track]
         if not tracks:
-            session.report.notes.append("辅助逐条 %s：找不到可用轨道，跳过" % clip.get("id"))
+            session.report.notes.append(T("辅助逐条 %s：找不到可用轨道，跳过") % clip.get("id"))
             continue
         plate_track = ""
         if plate_source:
             if pinned:
                 plate_track = session.resolve_plate_track(
-                    clip, lambda: "", tracks[0], "辅助逐条")
+                    clip, lambda: "", tracks[0], T("辅助逐条"))
                 if not plate_track and not session.explicit_track(clip, "plate_track"):
                     plate_track = session.free_track_between(base, tracks[0], own)
                 if not plate_track:
                     session.report.notes.append(
-                        "辅助逐条 %s：文字轨已锁定，下方没有空轨放底板" % clip.get("id"))
+                        T("辅助逐条 %s：文字轨已锁定，下方没有空轨放底板") % clip.get("id"))
             else:
                 plate_track = session.resolve_plate_track(
                     clip, lambda: session.free_track_above(base, own, skip_busy=False),
-                    "", "辅助逐条")
+                    "", T("辅助逐条"))
             if plate_track and plate_track in tracks:
                 session.report.notes.append(
-                    "辅助逐条 %s：底板轨与文字轨相同，本次不加底板" % clip.get("id"))
+                    T("辅助逐条 %s：底板轨与文字轨相同，本次不加底板") % clip.get("id"))
                 plate_track = ""
         lane_of = _lanes([cue for cue, _text in rows], len(tracks))
         ranges = {}
@@ -2269,7 +2275,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
     all_tracks = {track for item in plans for track in item[6]}
     all_tracks |= {item[5] for item in plans if item[5]}
     if document.aux_sig == sig and session.clips_exist(old + old_plates, all_tracks):
-        session.report.notes.append("辅助逐条：%d 条无变化，跳过重建" % len(old))
+        session.report.notes.append(T("辅助逐条：%d 条无变化，跳过重建") % len(old))
         return
     for clip_id in old:
         session.delete_clip(clip_id)
@@ -2288,7 +2294,7 @@ def publish_aux_per_cue(session: _Session, template: dict) -> None:
             if clip_id <= 0:
                 built_ok = False
                 session.report.errors.append(
-                    "辅助逐条「%s」没有建上（宿主返回 id 0）" % clip.get("id"))
+                    T("辅助逐条「%s」没有建上（宿主返回 id 0）") % clip.get("id"))
                 continue
             session.mark_clip(clip_id, MARK_AUX)
             document.aux_clips.append(clip_id)
@@ -2337,14 +2343,14 @@ def publish_plate_media(session: _Session, template: dict) -> None:
         return
     pinned = session.explicit_track(clip, "track")
     track = session.resolve_plate_track(clip, lambda: document.plate_track or "",
-                                        pinned, "字幕底板")
+                                        pinned, T("字幕底板"))
     if not track:
         if pinned and not session.explicit_track(clip, "plate_track"):
-            session.report.notes.append("字幕底板：字幕轨已锁定，底板需要指定「底板轨」")
+            session.report.notes.append(T("字幕底板：字幕轨已锁定，底板需要指定「底板轨」"))
         return
     text_tracks = {pinned} if pinned else set(document.tracks)
     if track in text_tracks:
-        session.report.notes.append("字幕底板：底板轨不能与文字轨相同（%s）" % track)
+        session.report.notes.append(T("字幕底板：底板轨不能与文字轨相同（%s）") % track)
         return
     spans = list(session.plate_spans())
     if not spans:
@@ -2569,7 +2575,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
     elements = tplmod.clip_elements(template, spec, only_enabled=True)
     texts = [element for element in elements if element.get("kind") != "shape"]
     if not texts:
-        session.report.notes.append("图文卡 %d：模板里没有文本元素" % card.id)
+        session.report.notes.append(T("图文卡 %d：模板里没有文本元素") % card.id)
         return []
     base = None
     base_text = ""
@@ -2579,7 +2585,7 @@ def _build_static_card(session: _Session, card, template: dict, track: str,
             base, base_text = element, value
             break
     if base is None:
-        session.report.notes.append("图文卡 %d：主文本为空，跳过" % card.id)
+        session.report.notes.append(T("图文卡 %d：主文本为空，跳过") % card.id)
         return []
     clip_id = _render_title(
         session, track=track, start=start, duration=duration,
@@ -2598,12 +2604,12 @@ def _build_pages_card(session: _Session, card, template: dict, track: str,
     """翻页公告：一条卡拆成 N 条相邻剪辑，页间用宿主转场。"""
     pages = (card.fields or {}).get("pages")
     if not isinstance(pages, list) or not pages:
-        session.report.notes.append("图文卡 %d：pages 模板没有 pages 列表" % card.id)
+        session.report.notes.append(T("图文卡 %d：pages 模板没有 pages 列表") % card.id)
         return []
     count = len(pages)
     step = int(duration) // count
     if step < 1:
-        session.report.notes.append("图文卡 %d：时长不够分 %d 页" % (card.id, count))
+        session.report.notes.append(T("图文卡 %d：时长不够分 %d 页") % (card.id, count))
         return []
     base_fields = {key: value for key, value in (card.fields or {}).items()
                    if key != "pages"}
@@ -2632,21 +2638,21 @@ def _build_pages_card(session: _Session, card, template: dict, track: str,
                                    fields=fields, fade=False, cue=cue)
         if not built:
             session.report.notes.append(
-                "图文卡 %d：第 %d 页没有可显示文本，跳过" % (card.id, index + 1))
+                T("图文卡 %d：第 %d 页没有可显示文本，跳过") % (card.id, index + 1))
             previous = False
             continue
         clip_ids.extend(built)
         if previous:
             if length <= 1:
                 session.report.notes.append(
-                    "图文卡 %d：第 %d 页太短，放不下转场" % (card.id, index + 1))
+                    T("图文卡 %d：第 %d 页太短，放不下转场") % (card.id, index + 1))
             else:
                 try:
                     session.call("transition.add", clip=built[0], edge="head",
                                  type=kind, duration=min(frames, length - 1))
                 except KinoError as error:
                     session.report.notes.append(
-                        "图文卡 %d：第 %d 页转场放不下（%s），继续"
+                        T("图文卡 %d：第 %d 页转场放不下（%s），继续")
                         % (card.id, index + 1, error.message))
         previous = True
     return clip_ids
@@ -2659,11 +2665,11 @@ def _build_scroll_card(session: _Session, card, template: dict, track: str,
     elements = tplmod.clip_elements(template, spec, only_enabled=True)
     element = tplmod.find(elements, "credits", "") or tplmod.find(elements, "", "text")
     if element is None:
-        session.report.notes.append("图文卡 %d：滚动模板里没有文本元素" % card.id)
+        session.report.notes.append(T("图文卡 %d：滚动模板里没有文本元素") % card.id)
         return []
     text = _card_text(card, element, cue=cue)
     if not text:
-        session.report.notes.append("图文卡 %d：滚动文本为空，跳过" % card.id)
+        session.report.notes.append(T("图文卡 %d：滚动文本为空，跳过") % card.id)
         return []
     text = _wrap_card_text(text, (template.get("card") or {}).get("wrap"))
     clip_id = _render_title(
@@ -2707,12 +2713,12 @@ def publish_cards(session: _Session) -> None:
             template = docmod.load_card_template(card.template)
             if not template:
                 session.report.notes.append(
-                    "图文卡 %d：找不到模板 %s" % (card.id, card.template or "（空）"))
+                    T("图文卡 %d：找不到模板 %s") % (card.id, card.template or T("（空）")))
                 continue
             if not tplmod.supports_driver(template, "single"):
                 session.report.notes.append(
-                    "图文卡 %d：模板 %s 不支持单条图文（driver=%s）"
-                    % (card.id, card.template or "（空）",
+                    T("图文卡 %d：模板 %s 不支持单条图文（driver=%s）")
+                    % (card.id, card.template or T("（空）"),
                        "/".join(tplmod.infer_driver(template))))
                 continue
             mode = tplmod.presentation_of(template)
@@ -2722,10 +2728,10 @@ def publish_cards(session: _Session) -> None:
                 mode = str(card.kind)
             if mode not in tplmod.PRESENTATIONS:
                 session.report.notes.append(
-                    "图文卡 %d：未知模式 %s" % (card.id, mode))
+                    T("图文卡 %d：未知模式 %s") % (card.id, mode))
                 continue
             if card.track:
-                track = session.require_track(card.track, "图文卡")
+                track = session.require_track(card.track, T("图文卡"))
             else:
                 track = auto_tracks[lane]
             start = max(0, int(document.anchor) + int(card.start))
@@ -2752,7 +2758,7 @@ def publish_cards(session: _Session) -> None:
                             if int(item.uid) == int(card.cue_uid)), None)
                 if cue is None:
                     session.report.errors.append(
-                        "图文卡 %d：绑定的台词已不存在，本次按模板字段发布" % card.id)
+                        T("图文卡 %d：绑定的台词已不存在，本次按模板字段发布") % card.id)
             elif 0 <= int(card.cue) < len(document.cues):
                 cue = document.cues[int(card.cue)]
             template = _apply_card_positions(template, card.positions)
@@ -2779,8 +2785,8 @@ def publish_cards(session: _Session) -> None:
                                                cue=cue)
             except KinoError as error:
                 built = []
-                session.report.errors.append("图文卡 %d：%s" % (card.id, error.message))
-                session.report.notes.append("图文卡 %d 发布失败，已跳过" % card.id)
+                session.report.errors.append(T("图文卡 %d：%s") % (card.id, error.message))
+                session.report.notes.append(T("图文卡 %d 发布失败，已跳过") % card.id)
             card.clip_ids = list(built)
             card.sig = sig if built else ""
             published.extend(built)
@@ -2788,11 +2794,11 @@ def publish_cards(session: _Session) -> None:
                 session.report.cards += 1
         document.card_clips = published
     except KinoError as error:
-        session.report.errors.append("图文卡：%s" % error.message)
-        session.report.notes.append("图文卡发布中止，字幕不受影响")
+        session.report.errors.append(T("图文卡：%s") % error.message)
+        session.report.notes.append(T("图文卡发布中止，字幕不受影响"))
     except Exception as error:      # 卡片是附加功能：坏一张也不能拖垮字幕发布
-        session.report.errors.append("图文卡：%s" % error)
-        session.report.notes.append("图文卡发布中止，字幕不受影响")
+        session.report.errors.append(T("图文卡：%s") % error)
+        session.report.notes.append(T("图文卡发布中止，字幕不受影响"))
 
 
 def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
@@ -2818,7 +2824,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
             session.validate_track_refs(style)
             if not tplmod.supports_driver(style, "sequence"):
                 session.report.notes.append(
-                    "样式 %s 不支持连续字幕（driver=%s），仍按旧路径发布"
+                    T("样式 %s 不支持连续字幕（driver=%s），仍按旧路径发布")
                     % (style_id, "/".join(tplmod.infer_driver(style))))
     has_speaker = any(cue.kind in ("sync", "live") and cue.speaker.strip()
                       and cue.duration() > 0 for cue in document.cues)
@@ -2827,7 +2833,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         session.validate_track_refs(spec)
         if not tplmod.supports_driver(spec, "merged"):
             session.report.notes.append(
-                "人名条模板不支持合并驱动（driver=%s），仍按旧路径发布"
+                T("人名条模板不支持合并驱动（driver=%s），仍按旧路径发布")
                 % "/".join(tplmod.infer_driver(spec)))
     # copies 是唯一真源，必须先于 force 判断：否则“块 → 逐条”切换时会沿用
     # 旧 mode 算出 force=False，旧块剪辑不删，新逐条剪辑叠上去变重影。
@@ -2846,15 +2852,15 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
         session.force = (force or session.replanned or moved
                          or _representation_mismatch(document))
         if moved:
-            session.report.notes.append("发布锚点从 %d 改为 %d，整批重建"
+            session.report.notes.append(T("发布锚点从 %d 改为 %d，整批重建")
                                         % (document.anchor_published, document.anchor))
         if session.force:
             session.reset_representation()
         lost = session.validate_published()
         if lost:
-            session.report.notes.append("%d 句对应的剪辑已在宿主里删除，本次重建" % lost)
+            session.report.notes.append(T("%d 句对应的剪辑已在宿主里删除，本次重建") % lost)
             if rebuild:
-                session.report.notes.append("被删的剪辑只能按样式文件重建（没有基础层可参照）")
+                session.report.notes.append(T("被删的剪辑只能按样式文件重建（没有基础层可参照）"))
     try:
         if wants_subtitle:
             # 底板按属主各自清；这里不再全局删光，否则跳过重建的人名条/固定文本底板会永久消失。
@@ -2864,7 +2870,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
                     and not document.plate_track and not explicit_plate):
                 if pinned:
                     session.report.notes.append(
-                        "字幕轨道已锁定 %s：底板需要指定「底板轨」，本次不自动腾轨" % pinned)
+                        T("字幕轨道已锁定 %s：底板需要指定「底板轨」，本次不自动腾轨") % pinned)
                 else:
                     freed = session.migrate_for_plate()
                     if freed:
@@ -2883,7 +2889,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
             publish_cards(session)
     except KinoError as error:
         session.report.errors.append(error.message)
-        session.report.notes.append("发布中止在：%s" % error.code)
+        session.report.notes.append(T("发布中止在：%s") % error.code)
         try:
             error.report = session.report    # UI 至少能把“已经做到哪一步”报出来
         except Exception:
@@ -2893,7 +2899,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     if document.save_after:
         try:
             kino.call("project.save")
-            session.report.notes.append("已让 Kinoklip 保存工程")
+            session.report.notes.append(T("已让 Kinoklip 保存工程"))
         except KinoError as error:
-            session.report.notes.append("工程没存上：%s" % error.message)
+            session.report.notes.append(T("工程没存上：%s") % error.message)
     return session.report

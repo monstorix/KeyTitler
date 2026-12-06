@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import copy
 import re
 
@@ -88,7 +90,7 @@ class ColorButton(QPushButton):
         self.setStyleSheet("background:%s;color:%s;" % (self._color.name(), text))
 
     def _pick(self) -> None:
-        picked = QColorDialog.getColor(self._color, self, "选择颜色")
+        picked = QColorDialog.getColor(self._color, self, T("选择颜色"))
         if picked.isValid():
             self._color = picked
             self._paint()
@@ -98,9 +100,9 @@ class ColorButton(QPushButton):
         return self._color.name()
 
 
-GENERATOR_TYPES = (("不使用", ""), ("纯色", "solid_color"),
-                   ("线性渐变", "linear_gradient"), ("径向渐变", "radial_gradient"),
-                   ("四色渐变", "four_color_gradient"))
+GENERATOR_TYPES = ((T("不使用"), ""), (T("纯色"), "solid_color"),
+                   (T("线性渐变"), "linear_gradient"), (T("径向渐变"), "radial_gradient"),
+                   (T("四色渐变"), "four_color_gradient"))
 
 
 def _parse_settings(text: str) -> list:
@@ -139,7 +141,7 @@ class GeneratorForm(QWidget):
             self.type_box.addItem(label, value)
         index = self.type_box.findData(str(generator.get("type") or ""))
         self.type_box.setCurrentIndex(max(0, index))
-        form.addRow("类型", self.type_box)
+        form.addRow(T("类型"), self.type_box)
 
         values = {}
         for piece in generator.get("set") or []:
@@ -154,7 +156,7 @@ class GeneratorForm(QWidget):
         for number in range(1, 5):
             button = ColorButton(values.get("color%d" % number) or "#10131a", self)
             button.changed.connect(self._apply)
-            form.addRow("颜色 %d" % number, button)
+            form.addRow(T("颜色 %d") % number, button)
             self.colors.append(button)
             self._color_rows.append(form.rowCount() - 1)
             form.setRowVisible(form.rowCount() - 1, False)
@@ -164,20 +166,20 @@ class GeneratorForm(QWidget):
         self.angle.setDecimals(1)
         self.angle.setSuffix("°")
         self.angle.setValue(float(values.get("angle") or 0))
-        form.addRow("角度", self.angle)
+        form.addRow(T("角度"), self.angle)
         self.length = QSpinBox(self)
         self.length.setRange(1, 4000)
         self.length.setValue(int(float(values.get("length") or 1200)))
-        form.addRow("长度", self.length)
+        form.addRow(T("长度"), self.length)
         self.radius = QSpinBox(self)
         self.radius.setRange(1, 4000)
         self.radius.setValue(int(float(values.get("radius") or 900)))
-        form.addRow("半径", self.radius)
+        form.addRow(T("半径"), self.radius)
         self._rows = {"angle": form.rowCount() - 3, "length": form.rowCount() - 2,
                       "radius": form.rowCount() - 1}
 
         self.keys = QTableWidget(0, 3, self)
-        self.keys.setHorizontalHeaderLabels(["参数", "帧", "值"])
+        self.keys.setHorizontalHeaderLabels([T("参数"), T("帧"), T("值")])
         self.keys.setMaximumHeight(88)
         for key in generator.get("keys") or []:
             row = self.keys.rowCount()
@@ -185,13 +187,13 @@ class GeneratorForm(QWidget):
             self.keys.setItem(row, 0, QTableWidgetItem(str(key.get("param") or "")))
             self.keys.setItem(row, 1, QTableWidgetItem(str(key.get("at") or 0)))
             self.keys.setItem(row, 2, QTableWidgetItem(str(key.get("value") or "")))
-        form.addRow("关键帧", self.keys)
+        form.addRow(T("关键帧"), self.keys)
         key_row = QHBoxLayout()
         add = QPushButton(_icon("list-add", QStyle.SP_FileDialogNewFolder), "", self)
-        add.setToolTip("加一条关键帧")
+        add.setToolTip(T("加一条关键帧"))
         add.clicked.connect(self._add_key)
         remove = QPushButton(_icon("edit-delete", QStyle.SP_TrashIcon), "", self)
-        remove.setToolTip("删掉选中行")
+        remove.setToolTip(T("删掉选中行"))
         remove.clicked.connect(self._remove_key)
         key_row.addStretch(1)
         key_row.addWidget(add)
@@ -274,7 +276,7 @@ class EffectsForm(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.table = QTableWidget(0, 3, self)
-        self.table.setHorizontalHeaderLabels(["特效 id", "参数（k=v;…）", "关键帧（param@帧=值;…）"])
+        self.table.setHorizontalHeaderLabels([T("特效 id"), T("参数（k=v;…）"), T("关键帧（param@帧=值;…）")])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setMaximumHeight(110)
         for effect in clip.get("effects") or []:
@@ -288,10 +290,10 @@ class EffectsForm(QWidget):
         outer.addWidget(self.table)
         row = QHBoxLayout()
         add = QPushButton(_icon("list-add", QStyle.SP_FileDialogNewFolder), "", self)
-        add.setToolTip("加一条特效")
+        add.setToolTip(T("加一条特效"))
         add.clicked.connect(self._add)
         remove = QPushButton(_icon("edit-delete", QStyle.SP_TrashIcon), "", self)
-        remove.setToolTip("删掉选中行")
+        remove.setToolTip(T("删掉选中行"))
         remove.clicked.connect(self._remove)
         row.addStretch(1)
         row.addWidget(add)
@@ -365,17 +367,17 @@ def _make_widget(spec: dict, value, parent=None):
         widget = QComboBox(parent)
         widget.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for label, option in spec.get("options") or []:
-            widget.addItem(label, option)
+            widget.addItem(T(label), option)
         widget.setCurrentIndex(max(0, widget.findData(value)))
         return widget
     if kind == "animation":
         widget = QComboBox(parent)
-        widget.addItem("无（硬切）", "")
+        widget.addItem(T("无（硬切）"), "")
         for name in docmod.animation_names():
-            widget.addItem(name, name)
+            widget.addItem(T(name), name)
         widget.setCurrentIndex(max(0, widget.findData(value or "")))
         return widget
-    raise ValueError("未知字段类型：%s" % kind)
+    raise ValueError(T("未知字段类型：%s") % kind)
 
 
 def _read_widget(spec: dict, widget):
@@ -392,7 +394,7 @@ def _read_widget(spec: dict, widget):
         return widget.isChecked()
     if kind in ("combo", "animation"):
         return widget.currentData() or ""
-    raise ValueError("未知字段类型：%s" % kind)
+    raise ValueError(T("未知字段类型：%s") % kind)
 
 
 def _connect(spec: dict, widget, slot) -> None:
@@ -427,12 +429,15 @@ class FieldForm(QGroupBox):
         for index, spec in enumerate(self.fields):
             widget = _make_widget(spec, (values or {}).get(spec["key"], spec.get("default")))
             if spec.get("tooltip"):
-                widget.setToolTip(spec["tooltip"])
+                widget.setToolTip(T(spec["tooltip"]))
             if spec.get("type") == "text" and spec.get("placeholder") \
                     and hasattr(widget, "setPlaceholderText"):
-                widget.setPlaceholderText(spec["placeholder"])
+                widget.setPlaceholderText(T(spec["placeholder"]))
             row, column = divmod(index, columns)
-            grid.addWidget(QLabel(spec.get("label") or spec["key"]), row, column * 2)
+            label = spec.get("label") or spec["key"]
+            if spec.get("key") == "radius" and label == "圆角":
+                label = "圆角半径"
+            grid.addWidget(QLabel(T(label)), row, column * 2)
             grid.addWidget(widget, row, column * 2 + 1)
             _connect(spec, widget, self.changed)
             self.widgets[spec["key"]] = widget
@@ -461,7 +466,7 @@ class ClipPage(QWidget):
         self.baseline = tplmod.normalize(copy.deepcopy(
             template if baseline is None else baseline))
         self.clip_id = clip_id
-        self.lines = tuple(lines) or ("这是一条字幕示例", "看看位置对不对")
+        self.lines = tuple(lines) or (T("这是一条字幕示例"), T("看看位置对不对"))
         self.original_structure = self.structure()
         self._element_forms: dict = {}
         self._slot_forms: dict = {}
@@ -481,10 +486,10 @@ class ClipPage(QWidget):
         top_layout = QVBoxLayout(top)
         top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(4)
-        self.info = QLabel("轨道：auto / above / V3")
+        self.info = QLabel(T("轨道：auto / above / V3"))
         self.info.setToolTip("")
         top_layout.addWidget(self.info)
-        self.clip_form = FieldForm("剪辑",
+        self.clip_form = FieldForm(T("剪辑"),
                                    clip_fields if clip_fields is not None
                                    else (fields.get("clip") or []),
                                    {"name": clip.get("name") or clip_id,
@@ -501,13 +506,13 @@ class ClipPage(QWidget):
         media_row = QHBoxLayout()
         media_row.setContentsMargins(0, 0, 0, 0)
         media_row.addStretch(1)
-        self.browse_button = QPushButton("选择底板素材…")
+        self.browse_button = QPushButton(T("选择底板素材…"))
         self.browse_button.setIcon(_icon("document-open", QStyle.SP_DirOpenIcon))
-        self.browse_button.setToolTip("选择素材")
+        self.browse_button.setToolTip(T("选择素材"))
         self.browse_button.clicked.connect(self.browse_media)
-        clear_button = QPushButton("清除")
+        clear_button = QPushButton(T("清除"))
         clear_button.setIcon(_icon("edit-clear", QStyle.SP_DialogCloseButton))
-        clear_button.setToolTip("不使用动画底板")
+        clear_button.setToolTip(T("不使用动画底板"))
         clear_button.clicked.connect(lambda: self._set_media(""))
         media_row.addWidget(self.browse_button)
         media_row.addWidget(clear_button)
@@ -515,10 +520,10 @@ class ClipPage(QWidget):
 
         composition_row = QHBoxLayout()
         composition_row.setContentsMargins(0, 0, 0, 0)
-        composition_row.addWidget(QLabel("节点合成"))
+        composition_row.addWidget(QLabel(T("节点合成")))
         self.composition_box = QComboBox()
         self.composition_box.setEditable(True)
-        self.composition_box.addItem("（不使用）", "")
+        self.composition_box.addItem(T("（不使用）"), "")
         for name in compositions or []:
             self.composition_box.addItem(str(name), str(name))
         current = str(clip.get("composition") or "")
@@ -526,7 +531,7 @@ class ClipPage(QWidget):
             self.composition_box.addItem(current, current)
         index = self.composition_box.findData(current)
         self.composition_box.setCurrentIndex(max(0, index))
-        self.composition_box.setToolTip("节点合成")
+        self.composition_box.setToolTip(T("节点合成"))
         self.composition_box.currentTextChanged.connect(self._composition_changed)
         composition_row.addWidget(self.composition_box, 1)
         top_layout.addLayout(composition_row)
@@ -541,51 +546,51 @@ class ClipPage(QWidget):
         inner.setContentsMargins(2, 2, 2, 2)
         inner.setSpacing(6)
 
-        self.layout_form = FieldForm("组位置", fields.get("layout") or [],
+        self.layout_form = FieldForm(T("组位置"), fields.get("layout") or [],
                                      self.draft.get("layout") or {}, self, columns=2)
         self.layout_form.changed.connect(self.changed)
-        self.layout_section = Section("组位置", body)
+        self.layout_section = Section(T("组位置"), body)
         self.layout_section.add_widget(self.layout_form)
         inner.addWidget(self.layout_section)
 
         anim_spec = dict(fields.get("animation") or {})
         anim_spec.setdefault("key", "animation")
-        anim_spec.setdefault("label", "入场")
+        anim_spec.setdefault("label", T("入场"))
         anim_spec.setdefault("type", "animation")
-        self.anim_form = FieldForm("动效", [anim_spec],
+        self.anim_form = FieldForm(T("动效"), [anim_spec],
                                    {"animation": self.draft.get("animation") or ""}, self,
                                    columns=1)
         self.anim_form.changed.connect(self.changed)
         self.anim_custom = isinstance(self.draft.get("animation"), dict)
         self.anim_form.changed.connect(self._anim_form_changed)
-        self.anim_section = Section("动效", body, expanded=False)
+        self.anim_section = Section(T("动效"), body, expanded=False)
         self.anim_section.add_widget(self.anim_form)
         inner.addWidget(self.anim_section)
 
         self.element_host = QWidget(body)
         self.element_layout = QVBoxLayout(self.element_host)
         self.element_layout.setContentsMargins(0, 0, 0, 0)
-        self.element_section = Section("选中元素的属性", body)
+        self.element_section = Section(T("选中元素的属性"), body)
         self.element_section.add_widget(self.element_host)
         inner.addWidget(self.element_section)
 
         self.generator_form = GeneratorForm(clip, body)
         self.generator_form.changed.connect(self.changed)
-        self.generator_section = Section("程序化底板（渐变/纯色）", body,
+        self.generator_section = Section(T("程序化底板（渐变/纯色）"), body,
                                          expanded=bool(clip.get("generator")))
         self.generator_section.add_widget(self.generator_form)
         inner.addWidget(self.generator_section)
 
         self.effects_form = EffectsForm(clip, body)
         self.effects_form.changed.connect(self.changed)
-        self.effects_section = Section("特效（plugin / OFX / DCTL）", body,
+        self.effects_section = Section(T("特效（plugin / OFX / DCTL）"), body,
                                        expanded=bool(clip.get("effects")))
         self.effects_section.add_widget(self.effects_form)
         inner.addWidget(self.effects_section)
         inner.addStretch(1)
         outer.addWidget(scroll, 1)
 
-        elements_box = QGroupBox("图层（底 → 顶）", self)
+        elements_box = QGroupBox(T("图层（底 → 顶）"), self)
         elements_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         elements_layout = QVBoxLayout(elements_box)
         elements_layout.setContentsMargins(6, 4, 6, 4)
@@ -611,21 +616,21 @@ class ClipPage(QWidget):
         add_row = QHBoxLayout()
         add_row.setContentsMargins(0, 0, 0, 0)
         add_row.setSpacing(4)
-        add_row.addWidget(layer_button("文字", "insert-text", QStyle.SP_FileIcon,
-                                       lambda: self.add_element("text"), "新建文本图层"))
-        add_row.addWidget(layer_button("形状", "draw-rectangle",
+        add_row.addWidget(layer_button(T("文字"), "insert-text", QStyle.SP_FileIcon,
+                                       lambda: self.add_element("text"), T("新建文本图层")))
+        add_row.addWidget(layer_button(T("形状"), "draw-rectangle",
                                        QStyle.SP_FileDialogDetailedView,
-                                       lambda: self.add_element("shape"), "新建形状图层"))
+                                       lambda: self.add_element("shape"), T("新建形状图层")))
         elements_layout.addLayout(add_row)
         edit_row = QHBoxLayout()
         edit_row.setContentsMargins(0, 0, 0, 0)
         edit_row.setSpacing(4)
-        edit_row.addWidget(layer_button("删除", "", QStyle.SP_TrashIcon,
-                                        self.remove_element, "删除选中图层", True))
-        edit_row.addWidget(layer_button("上移", "", QStyle.SP_ArrowUp,
-                                        lambda: self.move_element(-1), "向上（更靠前）", True))
-        edit_row.addWidget(layer_button("下移", "", QStyle.SP_ArrowDown,
-                                        lambda: self.move_element(1), "向下（更靠后）", True))
+        edit_row.addWidget(layer_button(T("删除"), "", QStyle.SP_TrashIcon,
+                                        self.remove_element, T("删除选中图层"), True))
+        edit_row.addWidget(layer_button(T("上移"), "", QStyle.SP_ArrowUp,
+                                        lambda: self.move_element(-1), T("向上（更靠前）"), True))
+        edit_row.addWidget(layer_button(T("下移"), "", QStyle.SP_ArrowDown,
+                                        lambda: self.move_element(1), T("向下（更靠后）"), True))
         elements_layout.addLayout(edit_row)
         self.warning = QLabel("")
         self.warning.setWordWrap(True)
@@ -674,7 +679,7 @@ class ClipPage(QWidget):
         self.list.clear()
         for element_id in self.element_ids():
             element = self._element(element_id) or {}
-            label = "%s  %s" % (element_id, element.get("name") or "")
+            label = "%s  %s" % (element_id, T(element.get("name") or ""))
             self.list.addItem(label)
         self.list.blockSignals(False)
         ids = self.element_ids()
@@ -733,6 +738,8 @@ class ClipPage(QWidget):
             item = self.element_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
         self._element_forms = {}
         self._slot_forms = {}
@@ -745,21 +752,21 @@ class ClipPage(QWidget):
         spec = (self.fields.get("kinds") or {}).get(element.get("kind"), [])
         if not spec:
             return
-        form = FieldForm(element.get("name") or element["id"], spec, element, self.element_host,
+        form = FieldForm(T(element.get("name") or element["id"]), spec, element, self.element_host,
                          columns=1)
         form.changed.connect(self.changed)
         self.element_layout.addWidget(form)
         self._element_forms[element["id"]] = form
         self._form_defaults[element["id"]] = dict(form.values())
         slot_form = FieldForm(
-            "内容绑定",
-            [{"key": "source", "label": "数据",
+            T("内容绑定"),
+            [{"key": "source", "label": T("数据"),
               "type": "text",
-              "placeholder": "cue.text / cue.speaker.name / field:name / fixed:文字"},
-             {"key": "fallback", "label": "回退", "type": "text",
-              "placeholder": "数据为空时用"},
-             {"key": "prefix", "label": "前缀", "type": "text",
-              "placeholder": "如「记者：」"}],
+              "placeholder": T("cue.text / cue.speaker.name / field:name / fixed:文字")},
+             {"key": "fallback", "label": T("回退"), "type": "text",
+              "placeholder": T("数据为空时用")},
+             {"key": "prefix", "label": T("前缀"), "type": "text",
+              "placeholder": T("如「记者：」")}],
             element.get("slot") or {}, self.element_host, columns=1)
         slot_form.changed.connect(self.changed)
         self.element_layout.addWidget(slot_form)
@@ -776,8 +783,8 @@ class ClipPage(QWidget):
     # ---- 底板素材 ----
     def browse_media(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
-            self, "选择动画底板", self.current_media(),
-            "带 Alpha 的视频 (*.mov *.mp4 *.mkv *.webm);;图片 (*.png *.jpg);;所有文件 (*)")
+            self, T("选择动画底板"), self.current_media(),
+            T("带 Alpha 的视频 (*.mov *.mp4 *.mkv *.webm);;图片 (*.png *.jpg);;所有文件 (*)"))
         if path:
             self._set_media(path)
 
@@ -873,7 +880,7 @@ class ClipPage(QWidget):
             index += 1
         element_id = "el%d" % index
         base = dict(tplmod.SHAPE_DEFAULTS if kind == "shape" else tplmod.TEXT_DEFAULTS)
-        base.update({"id": element_id, "name": "形状" if kind == "shape" else "文字"})
+        base.update({"id": element_id, "name": T("形状") if kind == "shape" else T("文字")})
         self.draft["elements"].append(base)
         self._clip_by_id().setdefault("elements", []).append(element_id)
         self.warning.setText("")
@@ -892,7 +899,7 @@ class ClipPage(QWidget):
         texts = [self._element(value) for value in ids]
         text_count = sum(1 for item in texts if item and item.get("kind") == "text")
         if element.get("kind") == "text" and text_count <= 1:
-            self._warn("剪辑至少要保留一个文本图层（发布时用它绑定字幕）。")
+            self._warn(T("剪辑至少要保留一个文本图层（发布时用它绑定字幕）。"))
             return
         self.draft["elements"] = [item for item in self.draft.get("elements") or []
                                   if item.get("id") != element_id]
@@ -970,11 +977,11 @@ def _sample_lines(document) -> tuple:
                   text.rfind(" ", 0, middle + 3))
         cut = cut + 1 if cut >= 0 else middle
         return (text[:cut], text[cut:])
-    return ("这是一条字幕示例", "看看位置对不对")
+    return (T("这是一条字幕示例"), T("看看位置对不对"))
 
 
-USAGE_NAMES = {"subtitle": "字幕", "card": "图文卡", "nameplate": "人名条"}
-ASSET_NAMES = {"procedural": "程序化模板", "composition": "合成引用"}
+USAGE_NAMES = {"subtitle": T("字幕"), "card": T("图文卡"), "nameplate": T("人名条")}
+ASSET_NAMES = {"procedural": T("程序化模板"), "composition": T("合成引用")}
 
 
 class TemplateTimeline(QWidget):
@@ -995,18 +1002,18 @@ class TemplateTimeline(QWidget):
         self.in_frames = 0
         self.out_frames = 0
         self.dragging = ""
-        self.scope = "基础文字层"
+        self.scope = T("基础文字层")
         self.setMinimumHeight(64)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip("拖动两端调整入场/出场；模板动效仍按时长取关键帧")
+        self.setToolTip(T("拖动两端调整入场/出场；模板动效仍按时长取关键帧"))
 
     def set_scope(self, text: str, enabled: bool = True) -> None:
         """说明这条时间条作用于哪些图层，并在能力不适用时禁用。"""
         self.scope = str(text or "")
         self.scope_enabled = enabled
         self.setEnabled(bool(enabled))
-        self.setToolTip("作用于：%s" % self.scope if enabled
-                        else "%s，不使用入场/出场" % self.scope)
+        self.setToolTip(T("作用于：%s") % self.scope if enabled
+                        else T("%s，不使用入场/出场") % self.scope)
 
     def sizeHint(self) -> QSize:
         return QSize(420, 68)
@@ -1050,15 +1057,15 @@ class TemplateTimeline(QWidget):
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(QRectF(self.MARGIN, 3, 90, 14), Qt.AlignLeft | Qt.AlignVCenter,
-                         "剪辑动画")
+                         T("剪辑动画"))
         font.setBold(False)
         font.setPointSize(7)
         painter.setFont(font)
-        colour = "#e2b96f" if "文字" in self.scope else (
-            "#86b8ff" if "全部" in self.scope else "#8b94a7")
+        colour = "#e2b96f" if T("文字") in self.scope else (
+            "#86b8ff" if T("全部") in self.scope else "#8b94a7")
         painter.setPen(QColor(colour) if active else QColor("#5d6470"))
         painter.drawText(QRectF(self.width() - 250 - self.MARGIN, 3, 250, 14),
-                         Qt.AlignRight | Qt.AlignVCenter, "作用于 %s" % self.scope)
+                         Qt.AlignRight | Qt.AlignVCenter, T("作用于 %s") % self.scope)
 
         for step in range(7):
             x = self._x(step * 0.5)
@@ -1089,7 +1096,7 @@ class TemplateTimeline(QWidget):
         font.setPointSize(8)
         painter.setFont(font)
         painter.drawText(QRectF(self.MARGIN + 4, top + 2, 240, 16), Qt.AlignLeft | Qt.AlignVCenter,
-                         "入场 %.2fs · 出场 %.2fs" % (self.in_frames / self.fps,
+                         T("入场 %.2fs · 出场 %.2fs") % (self.in_frames / self.fps,
                                                        self.out_frames / self.fps))
 
     def _hit(self, x: float) -> str:
@@ -1142,11 +1149,11 @@ class StyleDialog(QDialog):
         if self.usage not in USAGE_NAMES:
             self.usage = "subtitle"
         if self.template_mode:
-            self.setWindowTitle("标题设计器 · %s模板" % USAGE_NAMES[self.usage])
+            self.setWindowTitle(T("标题设计器 · %s模板") % USAGE_NAMES[self.usage])
         elif self.usage == "subtitle":
-            self.setWindowTitle("标题设计器 · 字幕与人名条")
+            self.setWindowTitle(T("标题设计器 · 字幕与人名条"))
         else:
-            self.setWindowTitle("标题设计器 · %s" % USAGE_NAMES[self.usage])
+            self.setWindowTitle(T("标题设计器 · %s") % USAGE_NAMES[self.usage])
         self.compositions = list(compositions or [])
         self.setMinimumSize(1240, 740)
         self.resize(1280, 800)
@@ -1172,13 +1179,13 @@ class StyleDialog(QDialog):
         self.initial_structure = self._structure()
         self.card_form = None
         if self.usage == "card":
-            self.card_form = FieldForm("卡片元数据", self.fields.get("card") or [],
+            self.card_form = FieldForm(T("卡片元数据"), self.fields.get("card") or [],
                                        self.draft.get("card") or {}, self, columns=2)
             self.card_form.changed.connect(self._refresh_shared)
         self.nameplate_form = None
         if self.usage == "nameplate" and self.template_mode:
             self.nameplate_form = FieldForm(
-                "人名条规则",
+                T("人名条规则"),
                 (self.fields.get("extras") or {}).get("nameplate") or [],
                 self.draft, self, columns=2)
             self.nameplate_form.changed.connect(self._refresh_shared)
@@ -1187,12 +1194,12 @@ class StyleDialog(QDialog):
         self.designer_hint.setWordWrap(True)
         self.designer_hint.setStyleSheet("color:#8a94a6;")
         if self.usage == "subtitle" and not self.template_mode:
-            usage_text = "字幕 + 人名条"
+            usage_text = T("字幕 + 人名条")
         else:
             usage_text = USAGE_NAMES[self.usage]
-        self.designer_hint.setText("用途：%s · %s · 资产：%s" % (
+        self.designer_hint.setText(T("用途：%s · %s · 资产：%s") % (
             usage_text,
-            "模板" if self.template_mode else "文档覆盖",
+            T("模板") if self.template_mode else T("文档覆盖"),
             ASSET_NAMES.get(self.asset, self.asset)))
 
         outer = QGridLayout(self)
@@ -1209,7 +1216,7 @@ class StyleDialog(QDialog):
 
         self.clip_box = QComboBox(body)
         self.clip_box.setMinimumWidth(140)
-        self.clip_box.setToolTip("输出剪辑")
+        self.clip_box.setToolTip(T("输出剪辑"))
 
         self.stack = QStackedWidget(body)
 
@@ -1222,32 +1229,32 @@ class StyleDialog(QDialog):
         self.tool_buttons = QButtonGroup(self)
         self.tool_buttons.setExclusive(True)
         for label, tool, icon_name, fallback, tip in (
-                ("选择", "select", "transform-move", QStyle.SP_ArrowRight, "选择/移动"),
-                ("文字", "text", "insert-text", QStyle.SP_FileIcon, "点击放置文本框"),
-                ("矩形", "rect", "draw-rectangle", QStyle.SP_FileDialogDetailedView,
-                 "拖拽画矩形"),
-                ("圆角", "rounded", "draw-rounded-rectangle", QStyle.SP_FileDialogListView,
-                 "拖拽画圆角矩形"),
-                ("椭圆", "ellipse", "draw-ellipse", QStyle.SP_DialogApplyButton,
-                 "拖拽画椭圆")):
+                (T("选择"), "select", "transform-move", QStyle.SP_ArrowRight, T("选择/移动")),
+                (T("文字"), "text", "insert-text", QStyle.SP_FileIcon, T("点击放置文本框")),
+                (T("矩形"), "rect", "draw-rectangle", QStyle.SP_FileDialogDetailedView,
+                 T("拖拽画矩形")),
+                (T("圆角"), "rounded", "draw-rounded-rectangle", QStyle.SP_FileDialogListView,
+                 T("拖拽画圆角矩形")),
+                (T("椭圆"), "ellipse", "draw-ellipse", QStyle.SP_DialogApplyButton,
+                 T("拖拽画椭圆"))):
             button = QPushButton(label)
             button.setIcon(_icon(icon_name, fallback))
             button.setToolTip(tip)
             button.setCheckable(True)
             button.setChecked(tool == "select")
-            button.setFixedWidth(54)
+            button.setFixedWidth(64)
             button.clicked.connect(lambda _checked=False, value=tool: self.canvas.set_tool(value))
             self.tool_buttons.addButton(button)
             tool_row.addWidget(button)
         undo_button = QToolButton()
         undo_button.setIcon(_icon("edit-undo", QStyle.SP_ArrowBack))
-        undo_button.setToolTip("撤销（Ctrl+Z）")
+        undo_button.setToolTip(T("撤销（Ctrl+Z）"))
         undo_button.clicked.connect(lambda: self.canvas.undo())
         undo_button.setEnabled(False)
         self.undo_button = undo_button
         redo_button = QToolButton()
         redo_button.setIcon(_icon("edit-redo", QStyle.SP_ArrowForward))
-        redo_button.setToolTip("重做（Ctrl+Y）")
+        redo_button.setToolTip(T("重做（Ctrl+Y）"))
         redo_button.clicked.connect(lambda: self.canvas.redo())
         redo_button.setEnabled(False)
         self.redo_button = redo_button
@@ -1257,26 +1264,26 @@ class StyleDialog(QDialog):
         self.guides_box.setCheckable(True)
         self.guides_box.setChecked(True)
         self.guides_box.setIcon(_icon("view-grid", QStyle.SP_FileDialogListView))
-        self.guides_box.setToolTip("参考线")
+        self.guides_box.setToolTip(T("参考线"))
         tool_row.addWidget(self.guides_box)
         self.align_button = QToolButton()
-        self.align_button.setText("对齐")
+        self.align_button.setText(T("对齐"))
         self.align_button.setFixedWidth(54)
         self.align_button.setPopupMode(QToolButton.InstantPopup)
         self.align_button.setIcon(_icon("format-justify-center", QStyle.SP_FileDialogListView))
         align_menu = QMenu(self.align_button)
-        for label, mode, icon_name in (("左对齐", "left", "format-justify-left"),
-                                       ("水平居中", "center_x", "format-justify-center"),
-                                       ("右对齐", "right", "format-justify-right"),
-                                       ("顶对齐", "top", "go-top"),
-                                       ("垂直居中", "middle", "format-justify-center"),
-                                       ("底对齐", "bottom", "go-bottom"),
-                                       ("画面居中", "center", "zoom-fit-best")):
+        for label, mode, icon_name in ((T("左对齐"), "left", "format-justify-left"),
+                                       (T("水平居中"), "center_x", "format-justify-center"),
+                                       (T("右对齐"), "right", "format-justify-right"),
+                                       (T("顶对齐"), "top", "go-top"),
+                                       (T("垂直居中"), "middle", "format-justify-center"),
+                                       (T("底对齐"), "bottom", "go-bottom"),
+                                       (T("画面居中"), "center", "zoom-fit-best")):
             action = align_menu.addAction(QIcon.fromTheme(icon_name), label)
             action.triggered.connect(lambda _checked=False, value=mode:
                                      self.canvas.align_selected(value))
         self.align_button.setMenu(align_menu)
-        self.align_button.setToolTip("对齐画面")
+        self.align_button.setToolTip(T("对齐画面"))
         tool_row.addWidget(self.align_button)
         right_layout.addLayout(tool_row)
         self.canvas = CanvasEditor(right)
@@ -1293,25 +1300,25 @@ class StyleDialog(QDialog):
         np_page = QWidget(self)
         np_layout = QVBoxLayout(np_page)
         np_layout.setContentsMargins(0, 0, 0, 0)
-        self.np_enabled = QCheckBox("启用（独立轨）")
+        self.np_enabled = QCheckBox(T("启用（独立轨）"))
         self.np_enabled.setChecked(bool(document.nameplate))
         np_layout.addWidget(self.np_enabled)
         self.np_page = ClipPage(self.spec, "nameplate", self.fields,
-                                ("张三", "某村村民"), np_page,
-                                clip_fields=[{"key": "name", "label": "名称", "type": "text"},
-                                             {"key": "track", "label": "轨道", "type": "text",
+                                (T("张三"), T("某村村民")), np_page,
+                                clip_fields=[{"key": "name", "label": T("名称"), "type": "text"},
+                                             {"key": "track", "label": T("轨道"), "type": "text",
                                               "placeholder": "auto / above / V3",
-                                              "tooltip": "auto=字幕轨上面一条；above=同 auto（兼容旧模板）；V3=指定轨（需已存在）"},
-                                             {"key": "plate_track", "label": "底板轨",
+                                              "tooltip": T("auto=字幕轨上面一条；above=同 auto（兼容旧模板）；V3=指定轨（需已存在）")},
+                                             {"key": "plate_track", "label": T("底板轨"),
                                               "type": "text", "placeholder": "auto / V2",
-                                              "tooltip": "仅在有动画/合成底板时生效；填同一条轨可共享"},
-                                             {"key": "media", "label": "动画底板",
+                                              "tooltip": T("仅在有动画/合成底板时生效；填同一条轨可共享")},
+                                             {"key": "media", "label": T("动画底板"),
                                               "type": "text"}],
                                 compositions=self.compositions,
                                 baseline=self.base_nameplate,
                                 snapshot=lambda: self.canvas.snapshot())
         self.np_rules_form = FieldForm(
-            "合并规则",
+            T("合并规则"),
             (self.fields.get("extras") or {}).get("nameplate") or [],
             self.spec, np_page, columns=2)
         np_layout.addWidget(self.np_rules_form)
@@ -1330,20 +1337,20 @@ class StyleDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
-        actions.addWidget(QLabel("剪辑"))
+        actions.addWidget(QLabel(T("剪辑")))
         actions.addWidget(self.clip_box, 1)
         add_button = QPushButton()
         add_button.setIcon(_icon("list-add", QStyle.SP_FileDialogNewFolder))
         add_button.setFixedWidth(26)
-        add_button.setToolTip("新增剪辑")
+        add_button.setToolTip(T("新增剪辑"))
         add_button.clicked.connect(self.add_static_clip)
         copy_button = QPushButton()
         copy_button.setIcon(_icon("edit-copy", QStyle.SP_FileIcon))
-        copy_button.setToolTip("复制剪辑")
+        copy_button.setToolTip(T("复制剪辑"))
         copy_button.clicked.connect(self.duplicate_clip)
         remove_button = QPushButton()
         remove_button.setIcon(_icon("edit-delete", QStyle.SP_TrashIcon))
-        remove_button.setToolTip("删除剪辑")
+        remove_button.setToolTip(T("删除剪辑"))
         remove_button.clicked.connect(self.remove_clip)
         actions.addWidget(add_button)
         actions.addWidget(copy_button)
@@ -1397,10 +1404,10 @@ class StyleDialog(QDialog):
         buttons = QDialogButtonBox()
         self.template_buttons = buttons
         self.apply_button = buttons.addButton(
-            "保存模板" if self.template_mode else "应用", QDialogButtonBox.AcceptRole)
-        self.reset_button = buttons.addButton("恢复默认", QDialogButtonBox.ResetRole)
-        self.template_button = buttons.addButton("另存为模板…", QDialogButtonBox.ActionRole)
-        buttons.addButton("取消", QDialogButtonBox.RejectRole)
+            T("保存模板") if self.template_mode else T("应用"), QDialogButtonBox.AcceptRole)
+        self.reset_button = buttons.addButton(T("恢复默认"), QDialogButtonBox.ResetRole)
+        self.template_button = buttons.addButton(T("另存为模板…"), QDialogButtonBox.ActionRole)
+        buttons.addButton(T("取消"), QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.template_button.clicked.connect(self._save_template)
@@ -1510,7 +1517,7 @@ class StyleDialog(QDialog):
         for clip in clips:
             self.clip_box.addItem(clip.get("name") or clip["id"], clip["id"])
         if not self.template_mode:
-            self.clip_box.addItem("人名条", "nameplate")
+            self.clip_box.addItem(T("人名条"), "nameplate")
         self.clip_box.blockSignals(False)
         self.clip_box.setCurrentIndex(max(0, min(select, self.clip_box.count() - 1)))
         self._select_clip(self.clip_box.currentIndex())
@@ -1561,18 +1568,18 @@ class StyleDialog(QDialog):
                                  int(anim.get("out_frames") or 0),
                                  getattr(self.document, "fps", 25.0))
         if page is getattr(self, "np_page", None):
-            self.timeline.set_scope("文字层 + 底板")
+            self.timeline.set_scope(T("文字层 + 底板"))
             return
         usage = tplmod.infer_usage(self.base_template)
         if usage == "card":
             if tplmod.presentation_of(self.base_template) == "pages":
-                self.timeline.set_scope("翻页卡页间转场", False)
+                self.timeline.set_scope(T("翻页卡页间转场"), False)
             else:
-                self.timeline.set_scope("全部图层（文字 + 形状）")
+                self.timeline.set_scope(T("全部图层（文字 + 形状）"))
         elif usage == "nameplate":
-            self.timeline.set_scope("文字层 + 底板")
+            self.timeline.set_scope(T("文字层 + 底板"))
         else:
-            self.timeline.set_scope("基础文字层（底板按块）")
+            self.timeline.set_scope(T("基础文字层（底板按块）"))
 
     def _timeline_changed(self, in_frames: int, out_frames: int) -> None:
         page = self._timeline_page or getattr(self, "sub_page", None)
@@ -1605,11 +1612,11 @@ class StyleDialog(QDialog):
         while "el%d" % element_index in used_elements:
             element_index += 1
         element_id = "el%d" % element_index
-        element = dict(tplmod.TEXT_DEFAULTS, id=element_id, name="固定文本",
+        element = dict(tplmod.TEXT_DEFAULTS, id=element_id, name=T("固定文本"),
                        role="label", size=28, color="#ffffff")
         self.draft.setdefault("elements", []).append(element)
-        clips.append({"id": clip_id, "name": "固定文本", "role": "label",
-                      "elements": [element_id], "bind": "fixed:直播中",
+        clips.append({"id": clip_id, "name": T("固定文本"), "role": "label",
+                      "elements": [element_id], "bind": T("fixed:直播中"),
                       "copies": "none", "track": "above"})
         self.draft["clips"] = clips
         self._warn_clip("")
@@ -1623,7 +1630,7 @@ class StyleDialog(QDialog):
             return
         source = clips[row]
         if source.get("role") == "subtitle":
-            self._warn_clip("字幕剪辑不能复制（发布时只认第一个字幕剪辑）。")
+            self._warn_clip(T("字幕剪辑不能复制（发布时只认第一个字幕剪辑）。"))
             return
         used_clips = {clip["id"] for clip in clips}
         used_elements = {element["id"] for element in self.draft.get("elements") or []}
@@ -1643,14 +1650,14 @@ class StyleDialog(QDialog):
             used_elements.add(clone_id)
             clone = copy.deepcopy(element)
             clone["id"] = clone_id
-            clone["name"] = "%s 副本" % (element.get("name") or element_id)
+            clone["name"] = T("%s 副本") % (element.get("name") or element_id)
             self.draft["elements"].append(clone)
             clones.append(clone_id)
         if not clones:
             return
         copy_clip = copy.deepcopy(source)
         copy_clip["id"] = "%s-copy%d" % (source["id"], clip_index)
-        copy_clip["name"] = "%s 副本" % (source.get("name") or source["id"])
+        copy_clip["name"] = T("%s 副本") % (source.get("name") or source["id"])
         copy_clip["elements"] = clones
         clips.insert(row + 1, copy_clip)
         self.draft["clips"] = clips
@@ -1664,7 +1671,7 @@ class StyleDialog(QDialog):
             return
         clip = clips[row]
         if clip.get("role") == "subtitle":
-            self._warn_clip("字幕剪辑不能删（发布时靠它绑字幕）。")
+            self._warn_clip(T("字幕剪辑不能删（发布时靠它绑字幕）。"))
             return
         shared = {element_id for other in clips if other is not clip
                   for element_id in other.get("elements") or []}
@@ -1730,7 +1737,7 @@ class StyleDialog(QDialog):
         self.accept()
 
     def _save_template(self) -> None:
-        name, ok = QInputDialog.getText(self, "另存为模板", "模板名字：")
+        name, ok = QInputDialog.getText(self, T("另存为模板"), T("模板名字："))
         if not ok or not name.strip():
             return
         name = name.strip()

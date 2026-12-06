@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 import base64
 import json
 import os
@@ -43,32 +45,32 @@ class Kino:
     # ---- 连接 ----
     def connect(self) -> tuple[bool, str]:
         if self._sock is not None:
-            return True, "已连接"
+            return True, T("已连接")
         if not os.path.exists(self.path):
-            return False, ("找不到 Kinoklip 的控制套接字：%s\n"
+            return False, (T("找不到 Kinoklip 的控制套接字：%s\n"
                            "请在 Kinoklip 里打开 Preferences > System > Local Control，"
-                           "并保持窗口开着。" % self.path)
+                           "并保持窗口开着。") % self.path)
         try:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             sock.settimeout(20.0)
             sock.connect(self.path)
             file = sock.makefile("rwb")
         except OSError as error:
-            return False, "连接失败：%s" % error
+            return False, T("连接失败：%s") % error
         self._sock, self._file = sock, file
         try:
             self._send({"op": "hello"})
             reply = self._read()
         except (OSError, ValueError) as error:
             self.close()
-            return False, "握手失败：%s" % error
+            return False, T("握手失败：%s") % error
         if reply.get("op") != "hello":
             self.close()
-            return False, "协议不对（不是 Kinoklip 的控制套接字）"
+            return False, T("协议不对（不是 Kinoklip 的控制套接字）")
         self.hello = reply
-        return True, "已连接 %s %s（%s）" % (reply.get("app", "Kinoklip"),
+        return True, T("已连接 %s %s（%s）") % (reply.get("app", "Kinoklip"),
                                           reply.get("version", ""),
-                                          reply.get("name") or reply.get("project") or "未命名工程")
+                                          reply.get("name") or reply.get("project") or T("未命名工程"))
 
     def close(self) -> None:
         try:
@@ -107,10 +109,10 @@ class Kino:
                             progress(reply)
                         continue
                     if reply.get("op") != "result" or reply.get("id") != request["id"]:
-                        raise KinoError("protocol", "收到意外的消息：%r" % (reply.get("op"),))
+                        raise KinoError("protocol", T("收到意外的消息：%r") % (reply.get("op"),))
                     if not reply.get("ok"):
                         raise KinoError(reply.get("errorCode") or "error",
-                                        reply.get("error") or "失败")
+                                        reply.get("error") or T("失败"))
                     image = None
                     raw = reply.get("image")
                     if raw:
@@ -121,7 +123,7 @@ class Kino:
                     return reply.get("data") or {}, image
             except (OSError, ValueError) as error:
                 self.close()
-                raise KinoError("connection", "与 Kinoklip 的连接断了：%s" % error)
+                raise KinoError("connection", T("与 Kinoklip 的连接断了：%s") % error)
 
     # ---- 便捷 ----
     def version(self) -> dict:
@@ -158,5 +160,5 @@ class Kino:
     def _read(self) -> dict:
         line = self._file.readline()
         if not line:
-            raise ValueError("连接被对方关闭")
+            raise ValueError(T("连接被对方关闭"))
         return json.loads(line.decode("utf-8"))

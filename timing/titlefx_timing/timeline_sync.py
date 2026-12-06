@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from .i18n import T
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
@@ -30,21 +32,21 @@ class TimelineSyncDialog(QDialog):
         self.document = document
         self.cut = None
         self.rows: list = []
-        self.setWindowTitle("从时间线同步")
+        self.setWindowTitle(T("从时间线同步"))
         self.setMinimumSize(900, 580)
         self.resize(1040, 660)
 
         outer = QVBoxLayout(self)
-        self.summary = QLabel("正在读取时间线…")
+        self.summary = QLabel(T("正在读取时间线…"))
         self.summary.setWordWrap(True)
         outer.addWidget(self.summary)
 
-        self.audio_check = QCheckBox("声音与波形")
-        self.audio_check.setToolTip("读取时间轴音频")
+        self.audio_check = QCheckBox(T("声音与波形"))
+        self.audio_check.setToolTip(T("读取时间轴音频"))
         outer.addWidget(self.audio_check)
 
-        self.title_check = QCheckBox("接管标题")
-        self.title_check.setToolTip("接管未记录的标题")
+        self.title_check = QCheckBox(T("接管标题"))
+        self.title_check.setToolTip(T("接管未记录的标题"))
         self.title_check.toggled.connect(self._toggle_titles)
         outer.addWidget(self.title_check)
 
@@ -52,7 +54,7 @@ class TimelineSyncDialog(QDialog):
         title_layout = QVBoxLayout(self.title_panel)
         title_layout.setContentsMargins(18, 0, 0, 0)
         self.table = QTableWidget(0, 5, self.title_panel)
-        self.table.setHorizontalHeaderLabels(["接管", "时间", "轨道", "来源", "内容"])
+        self.table.setHorizontalHeaderLabels([T("接管"), T("时间"), T("轨道"), T("来源"), T("内容")])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
@@ -64,8 +66,8 @@ class TimelineSyncDialog(QDialog):
         title_layout.addWidget(self.table, 1)
 
         tools = QHBoxLayout()
-        self.check_all = QPushButton("全选")
-        self.check_none = QPushButton("全不选")
+        self.check_all = QPushButton(T("全选"))
+        self.check_none = QPushButton(T("全不选"))
         self.check_all.clicked.connect(lambda: self._set_all(True))
         self.check_none.clicked.connect(lambda: self._set_all(False))
         tools.addWidget(self.check_all)
@@ -74,8 +76,8 @@ class TimelineSyncDialog(QDialog):
         title_layout.addLayout(tools)
 
         mode_row = QHBoxLayout()
-        self.as_subtitle = QRadioButton("接管为字幕")
-        self.as_card = QRadioButton("接管为图文卡")
+        self.as_subtitle = QRadioButton(T("接管为字幕"))
+        self.as_card = QRadioButton(T("接管为图文卡"))
         self.as_subtitle.setChecked(True)
         self.card_box = QComboBox()
         for template_id in docmod.card_template_ids():
@@ -86,12 +88,12 @@ class TimelineSyncDialog(QDialog):
         self.as_card.toggled.connect(self.card_box.setEnabled)
         mode_row.addWidget(self.as_subtitle)
         mode_row.addWidget(self.as_card)
-        mode_row.addWidget(QLabel("卡片模板"))
+        mode_row.addWidget(QLabel(T("卡片模板")))
         mode_row.addWidget(self.card_box, 1)
         title_layout.addLayout(mode_row)
         outer.addWidget(self.title_panel, 1)
 
-        hint = QLabel("接管会删除宿主上的原剪辑。")
+        hint = QLabel(T("接管会删除宿主上的原剪辑。"))
         hint.setWordWrap(True)
         outer.addWidget(hint)
 
@@ -112,7 +114,7 @@ class TimelineSyncDialog(QDialog):
                 try:
                     self.cut = timeline.read(self.kino)
                 except KinoError as error:
-                    self.summary.setText("读不到时间线：%s" % error.message)
+                    self.summary.setText(T("读不到时间线：%s") % error.message)
                     return
             clips = publish.scan_titles(self.kino, self.document, marked_only=False,
                                         candidates=self.cut.title_clips)
@@ -126,21 +128,21 @@ class TimelineSyncDialog(QDialog):
 
     def _update_summary(self) -> None:
         if self.cut is None:
-            self.summary.setText("读不到时间线。")
+            self.summary.setText(T("读不到时间线。"))
             return
         fps = max(float(self.cut.fps), 1e-6)
         spans = self.cut.usable()
         marked = sum(1 for row in self.rows if row["clip"].get("marked"))
         self.summary.setText(
-            "工程 %s · %g fps · %s · %d 段可用音频。V2+ 未记录标题：%d 条"
-            "（%d 标记 / %d 未标记）。"
-            % (self.cut.path or "未命名", fps,
+            T("工程 %s · %g fps · %s · %d 段可用音频。画面轨以上未记录标题：%d 条"
+            "（%d 标记 / %d 未标记）。")
+            % (self.cut.path or T("未命名"), fps,
                docmod.format_tc(max(0, self.cut.frames), fps),
                len(spans), len(self.rows), marked, len(self.rows) - marked))
-        self.audio_check.setText("声音与波形（%d 段可用音频）" % len(spans))
+        self.audio_check.setText(T("声音与波形（%d 段可用音频）") % len(spans))
         self.audio_check.setChecked(bool(spans))
         self.audio_check.setEnabled(bool(spans))
-        self.title_check.setText("接管标题（%d 条未记录）" % len(self.rows))
+        self.title_check.setText(T("接管标题（%d 条未记录）") % len(self.rows))
         self.title_check.setEnabled(bool(self.rows))
         if not spans and self.rows:
             # 没有声音时，把接管标题作为默认动作；用户仍可取消。
@@ -162,7 +164,7 @@ class TimelineSyncDialog(QDialog):
             self.table.setItem(index, 1, QTableWidgetItem(
                 "%s – %s" % (docmod.format_tc(start, fps), docmod.format_tc(end, fps))))
             self.table.setItem(index, 2, QTableWidgetItem(str(clip.get("track") or "")))
-            basis = str(clip.get("basis") or "未标记")
+            basis = str(clip.get("basis") or T("未标记"))
             source = QTableWidgetItem(basis)
             if not clip.get("marked"):
                 source.setForeground(QBrush(QColor(255, 196, 120)))
@@ -171,12 +173,12 @@ class TimelineSyncDialog(QDialog):
             for spec in specs:
                 if spec["text"] not in texts:
                     texts.append(spec["text"])
-            preview = " / ".join(texts)[:120] or "（没有可读文字）"
+            preview = " / ".join(texts)[:120] or T("（没有可读文字）")
             if len(specs) > 1:
-                preview = "%d 句：%s" % (len(specs), preview)
+                preview = T("%d 句：%s") % (len(specs), preview)
             item = QTableWidgetItem(preview)
-            item.setToolTip("%s · %s · %d 帧"
-                            % (clip.get("name") or "（无名称）", clip.get("track"),
+            item.setToolTip(T("%s · %s · %d 帧")
+                            % (clip.get("name") or T("（无名称）"), clip.get("track"),
                                clip.get("duration")))
             self.table.setItem(index, 4, item)
         self.table.resizeRowsToContents()
@@ -215,18 +217,18 @@ class TimelineSyncDialog(QDialog):
 
     def _accept(self) -> None:
         if not self.wants_audio() and not self.wants_titles():
-            QMessageBox.information(self, "从时间线同步", "至少选一段：声音/波形或接管标题。")
+            QMessageBox.information(self, T("从时间线同步"), T("至少选一段：声音/波形或接管标题。"))
             return
         clips = self.selected_clips()
         if self.wants_titles() and not clips:
-            QMessageBox.information(self, "从时间线同步", "勾选要接管的标题。")
+            QMessageBox.information(self, T("从时间线同步"), T("勾选要接管的标题。"))
             return
         if clips:
-            mode = "图文卡" if self.wants_card() else "字幕句"
+            mode = T("图文卡") if self.wants_card() else T("字幕句")
             answer = QMessageBox.question(
-                self, "确认接管",
-                "把选中的 %d 条标题接管为%s？\n\n会删除宿主上的原剪辑，且不能撤销；"
-                "下次发布会按当前模板重绘。" % (len(clips), mode),
+                self, T("确认接管"),
+                T("把选中的 %d 条标题接管为%s？\n\n会删除宿主上的原剪辑，且不能撤销；"
+                "下次发布会按当前模板重绘。") % (len(clips), mode),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return

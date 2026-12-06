@@ -1,5 +1,7 @@
 # KeyTitler 键幕 — 字幕打轴与图文编排
 
+[English](README.en.md) | 简体中文
+
 KeyTitler 键幕是一款以键盘打轴为中心的字幕工具，由两部分组成：一个面向
 [Kinoklip](https://github.com/SeniorMatt/kinoklip) 的标题渲染插件，和一个负责听打、对轴与发布的打轴台。
 插件以独立命名空间 `io.github.monstorix.keytitler` 发布，直接装进 Kinoklip。编辑对着粗剪按回车打点，
@@ -17,7 +19,7 @@ Ctrl+N 新建，波形与画布只做校对。
 **目标与边界以 [`docs/goal-and-scope.md`](docs/goal-and-scope.md) 为准**（一句话目标、北极星指标、三个不变量、
 从 LibreTitle 拆掉的围栏）。下面只是操作手册。
 
-这里是全部产出，**不在 Kinoklip 源码目录里**：Kinoklip 只当它是普通第三方插件，源码一行没改。
+这里是全部产出，**不在 Kinoklip 源码目录里**；不修改 Kinoklip 源码。
 
 ```
 KeyTitler/                           仓库目录（GitHub 仓库名）
@@ -64,6 +66,10 @@ cd timing && python3 -m titlefx_timing
 （每句是它的一个文本图层），时间点直接落在你打的那一帧上。依赖 PySide6 + numpy + FFmpeg。
 声音不从源文件来：点「获取时间轴声音…」时，台子按时间线把音频段拼成一条缓存音轨（不改工程）。
 详见 [`timing/README.md`](timing/README.md)，规格在 [`docs/timing-app-spec.md`](docs/timing-app-spec.md)。
+
+## 界面语言
+
+视图 → 界面语言 可在简体中文与 English 之间切换，保存后重启生效。界面语言与「字幕 → 语言（断句/判定规则）」相互独立：前者决定菜单与提示，后者决定分词和断句规则。
 
 ## 装成桌面应用
 
@@ -146,7 +152,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zi
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 802 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 810 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 
