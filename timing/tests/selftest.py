@@ -4753,6 +4753,32 @@ def test_publish_scope():
           (report.cards, report.skipped))
 
 
+def test_card_lanes():
+    print("图文卡车道与优先级")
+    document = docmod.Document(fps=25.0, mode="block", style="variety")
+    overlay = docmod.Card(id=1, kind="static", start=0, end=40, template="lower_third",
+                          fields={"name": "下"}, lane_class="overlay")
+    full = docmod.Card(id=2, kind="static", start=0, end=40, template="lower_third",
+                       fields={"name": "上"}, lane_class="fullscreen")
+    document.cards = [full, overlay]
+    kino = FakeKino(tracks=("V1", "V2"))
+    publish.publish(kino, document, "block", scope="card")
+    tracks = {item.get("text"): item.get("track") for item in kino.named("title.add")}
+    check("全屏车道在叠加车道上方",
+          int(tracks["上"][1:]) > int(tracks["下"][1:]), tracks)
+
+    low = docmod.Card(id=1, kind="static", start=0, end=40, template="lower_third",
+                      fields={"name": "低"}, lane_class="overlay", priority=10)
+    high = docmod.Card(id=2, kind="static", start=0, end=40, template="lower_third",
+                       fields={"name": "高"}, lane_class="overlay", priority=90)
+    document.cards = [high, low]
+    kino = FakeKino(tracks=("V1", "V2"))
+    publish.publish(kino, document, "block", scope="card")
+    tracks = {item.get("text"): item.get("track") for item in kino.named("title.add")}
+    check("同车道高优先级在上",
+          int(tracks["高"][1:]) > int(tracks["低"][1:]), tracks)
+
+
 def test_coexist():
     print("字幕/人名条/图文卡同显")
     document = make_doc("block", 2)
@@ -5470,6 +5496,7 @@ def main():
     test_publish_segment()
     test_rundown_dialog()
     test_cards()
+    test_card_lanes()
     test_slots_and_drivers()
     test_publish_scope()
     test_coexist()

@@ -1750,6 +1750,34 @@ def _lanes(cues: list, count: int) -> list:
     return out
 
 
+def _card_lane_index(cards: list, count: int) -> list:
+    """图文卡轨道分配：aux 在底、overlay 在中、fullscreen 在顶。
+
+    同一层放不下时才往下/往上找空轨；cards 已按时间、车道和优先级排过序，
+    因此高优先级卡会优先拿到更高的轨道。
+    """
+    count = max(1, int(count))
+    ends = [None] * count
+    out = []
+    for card in cards:
+        lane = rundown.lane_of(card)
+        if lane == "aux":
+            preferred = 0
+        elif lane == "fullscreen":
+            preferred = count - 1
+        else:
+            preferred = max(0, count - 2)
+        order = [preferred] + [index for index in range(count) if index != preferred]
+        chosen = next((index for index in order
+                       if ends[index] is None or card.start >= ends[index]), None)
+        if chosen is None:
+            chosen = min(range(count),
+                         key=lambda index: ends[index] if ends[index] is not None else -1)
+        ends[chosen] = card.end
+        out.append(chosen)
+    return out
+
+
 def _render_title(session: _Session, *, track: str, start: int, duration: int,
                   elements: list, base: dict | None, base_text: str,
                   text_of, preset: str = "", mark_label: str = "",
@@ -2943,6 +2971,13 @@ def publish_cards(session: _Session) -> None:
     document = session.doc
     document.ensure_cue_uids()
     cards = [card for card in document.timed_cards() if session.card_selected(card)]
+    # 车道决定叠放顺序：aux < overlay < fullscreen；同车道低优先级在下、
+    # 高优先级在上。重叠时 _lanes 会依次给它们不同轨道，于是“车道/优先级”
+    # 真正影响宿主轨道，而不只是冲突提示。
+    lane_rank = {"aux": 0, "overlay": 1, "fullscreen": 2}
+    cards.sort(key=lambda card: (int(card.start),
+                                 lane_rank.get(rundown.lane_of(card), 1),
+                                 rundown.priority_of(card), int(card.id)))
     if not cards:
         if session.segment is not None:
             session.report.notes.append(
@@ -2964,7 +2999,7 @@ def publish_cards(session: _Session) -> None:
                     holders.append(name)
         auto_tracks = holders[-lanes:] if len(holders) >= lanes \
             else session.card_tracks(lanes, own)
-        lane_index = _lanes([card for card in cards], lanes)
+        lane_index = _card_lane_index(cards, lanes)
         plans = []
         for card, lane in zip(cards, lane_index):
             template = docmod.load_card_template(card.template)

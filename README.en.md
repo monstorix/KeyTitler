@@ -150,7 +150,7 @@ The following internal identifiers are deliberately left unchanged, so that exis
 
 ## Self-check
 
-- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 897 items, all green).
+- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 899 items, all green).
 - Plugin: still needs `plugin validate` confirmed on a real machine (dual compile of GL 3.3 / ES 3.0), and
   `plugin render preview` (all four shaders produce output).
 
