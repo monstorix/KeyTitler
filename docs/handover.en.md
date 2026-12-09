@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **824** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **857** items, all green).
 
 ## 1. What the project is
 
@@ -28,6 +28,8 @@ timing/
     ui.py             main window (work modes / toolbar / unified object table / waveform / preview / takeover entry)
     doc.py            Document/Cue data model, JSON, style/field/language loading
     publish.py        publisher: block/per-cue, self-heal, keyframes, plate, effects, language application
+    rundown.py        rundown derived model / lanes / preflight / block grouping (P0, no Qt)
+    rundowndlg.py     non-modal rundown window (P1)
     template.py       template v2: elements/clips, resolve, override, clip_elements
     styledlg.py       template editor (layers on the left + canvas in the middle + inspector on the right; template timing bar)
     canvas.py         canvas (select/drag/scale/align/tools/undo)
@@ -51,7 +53,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   824 headless self-tests (FakeKino)
+  tests/selftest.py                   857 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -194,7 +196,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 824 items, all green before committing
+python3 -B tests/selftest.py           # 857 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -218,6 +220,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 | `docs/rules.md` | Language rules, content_types, user overrides |
 | `docs/manuscript-api.md` | Manuscript API integration, mapping, incremental and reconcile |
 | `docs/timed-cards-design.md` | Timed graphic cards (Card model + static/scroll/pages) design and M1–M6 progress |
+| `docs/rundown-p0-p1-design.md` | Rundown P0/P1: segments, lanes, preflight, block grouping, P1 window prototype |
 | `docs/timeline-sync-review.md` | Reading/taking over/light reconcile of titles already on the timeline (M5.1–M5.4) |
 | `docs/workflow-migration-review.md` | Template convergence (usage) + workflow assessment (modes/unified list/host linkage) |
 | `docs/performance-review.md` | Performance investigation and limits (waveform cache, ffplay exit, plugin sampling) |
@@ -280,6 +283,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Segmentation for English abbreviations (Mr.), word-level line-start prohibitions.
 - Portable OFX/DCTL paths (absolute path → project-relative).
 - One composition per block duplicates node graphs; consider a sharing scheme.
+- Rundown P0/P1 (2026-12-09): Segment / Card lane fields / conflict preflight / block grouping are in place (857 green); P1 rundown window is implemented. See `docs/rundown-p0-p1-design.md`.
 - Timed graphic cards: M1 (model + static/scroll), M2 (pages paging + transitions), M3 (the "Graphic cards" tab,
   edit dialog, four template sets), M4 (card bound to cue, save template as, `title_scroll` preset, card-level
   position override) are done; remaining: timeline dragging, real A/B paging. Template convergence and workflow assessment: see
@@ -334,7 +338,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 824 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 857 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";

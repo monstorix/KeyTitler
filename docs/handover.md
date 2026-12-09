@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **824** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **857** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -28,6 +28,8 @@ timing/
     ui.py            主窗口（工作模式/工具栏/统一对象表/波形/预览/接管入口）
     doc.py           Document/Cue 数据模型、JSON、样式/字段/语言加载
     publish.py       发布器：块/逐条、自愈、关键帧、底板、特效、语言应用
+    rundown.py       节目单派生模型/车道/冲突预检/块切分（P0，无 Qt）
+    rundowndlg.py    非模态节目单窗口（P1）
     template.py      模板 v2：elements/clips、resolve、override、clip_elements
     styledlg.py      模板编辑器（左图层 + 中画布 + 右检查器；模板时间条）
     canvas.py        画布（选中/拖动/缩放/对齐/工具/撤销）
@@ -51,7 +53,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   824 项无界面自检（FakeKino）
+  tests/selftest.py                   857 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -191,7 +193,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 824 项，全绿才提交
+python3 -B tests/selftest.py           # 857 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -215,6 +217,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 | `docs/rules.md` | 语言规则、content_types、用户覆盖 |
 | `docs/manuscript-api.md` | 稿件 API 对接、映射、增量与对账 |
 | `docs/timed-cards-design.md` | 定时图文卡（Card 模型 + static/scroll/pages）设计与 M1–M6 进度 |
+| `docs/rundown-p0-p1-design.md` | 节目单 P0/P1：段落、车道、冲突预检、块切分与 P1 窗口原型 |
 | `docs/timeline-sync-review.md` | 时间线已有标题的读取/接管/轻对账（M5.1–M5.4） |
 | `docs/workflow-migration-review.md` | 模板融合（usage）+ 工作流研判（模式化/统一列表/宿主联动） |
 | `docs/performance-review.md` | 性能排查与上限（波形缓存、ffplay 退出、插件采样） |
@@ -277,6 +280,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 英文缩写（Mr.）断句、词级行首禁则。
 - OFX/DCTL 路径可移植（绝对路径 → 工程相对）。
 - 每个块一份 composition 会重复建节点图，考虑共享方案。
+- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（857 项全绿）；P1 节目单窗口已落地。见 `docs/rundown-p0-p1-design.md`。
 - 定时图文卡：M1（模型 + static/scroll）、M2（pages 翻页 + 转场）、M3（“图文卡”页签、
   编辑对话框、四套模板）、M4（卡片绑定 cue、模板另存、`title_scroll` 预设、卡片级
   位置覆盖）已完成；剩时间线拖拽、A/B 真翻页。模板融合与工作流研判见
@@ -331,7 +335,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 824 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 857 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
