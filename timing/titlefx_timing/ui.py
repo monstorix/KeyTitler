@@ -429,6 +429,7 @@ class MainWindow(QMainWindow):
         self._meta_loading = False
         self._card_meta_loading = False
         self.host_ctx = {}
+        self.host_fps = 0.0
         self._host_failures = 0
 
         self._build_ui()
@@ -1315,7 +1316,14 @@ class MainWindow(QMainWindow):
         if abs(new_fps - old) < 1e-6:
             return True
         if not self.document.cues:
+            scale = new_fps / old
+            for card in self.document.cards:
+                card.start = docmod.round_half_up(card.start * scale)
+                card.end = docmod.round_half_up(card.end * scale)
+            if self.frame_count:
+                self.frame_count = docmod.round_half_up(self.frame_count * scale)
             self.document.fps = new_fps
+            self.dirty = True
             self._refresh_all()
             return True
         answer = QMessageBox.question(
@@ -2821,11 +2829,17 @@ class MainWindow(QMainWindow):
             session = self.kino.session_info()
             name = session.get("name") or T("工程")
             mode = session.get("mode") or ""
+            timeline = session.get("timeline") or {}
             fps = 0.0
             try:
-                fps = float(self.kino.project_info().get("fps") or 0.0)
-            except KinoError:
-                pass
+                fps = float(timeline.get("fps") or 0.0)
+            except (TypeError, ValueError):
+                fps = 0.0
+            if not fps:
+                try:
+                    fps = float(self.kino.project_info().get("fps") or 0.0)
+                except KinoError:
+                    pass
             suffix = ""
             if mode and mode != "live":
                 suffix = T(" · 非 live 模式")
@@ -2834,6 +2848,7 @@ class MainWindow(QMainWindow):
                                     % (version, name,
                                        " · %g fps" % fps if fps else "", suffix))
             self.host_ctx = hostctx.parse(session)
+            self.host_fps = fps
             self._update_host_label()
             if hostctx.is_live(self.host_ctx):
                 self._host_timer.start()
@@ -3311,6 +3326,14 @@ class MainWindow(QMainWindow):
             scope = "card" if self.workspace_mode == "graphics" else "subtitle"
         if not self._connect():
             return
+        if self.host_fps and abs(self.host_fps - self.document.fps) > 1e-6:
+            # 帧命令以工程帧率为单位；文档来自旧工程/导入时可能不一致。
+            # 此时直接发会把 25fps 的句子按 50fps 播，长度差一倍。
+            if not self._adopt_fps(self.host_fps):
+                QMessageBox.warning(
+                    self, T("帧率不一致"),
+                    T("工程帧率与文档不一致，已取消发布。请先按比例换算文档帧率，或新建文档。"))
+                return
         if not self.check_host(auto=True):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
