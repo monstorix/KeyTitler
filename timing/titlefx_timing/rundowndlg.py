@@ -6,14 +6,16 @@ P1 只做视图与插入，不改发布器的轨道分配逻辑；内容仍由 C
 
 from __future__ import annotations
 
+import csv
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QBrush, QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox,
                                QComboBox, QFormLayout, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
-                               QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+                               QFileDialog, QInputDialog, QLabel, QLineEdit, QMenu,
+                               QMessageBox, QPushButton, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QToolButton, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout)
 
 from . import doc as docmod
 from . import rundown
@@ -160,6 +162,73 @@ def move_entry_with_ripple(document, entry, start: int, end: int,
         card.end = int(card.end) + delta
     document.sort_by_time()
     return True
+
+
+RUNDOWN_CSV_COLUMNS = ("segment_id", "segment_name", "segment_start", "segment_end",
+                       "kind", "refs", "start", "end", "lane", "title")
+
+
+def rundown_csv_rows(document, items=None) -> list:
+    """节目单导出用的 CSV 行；段落信息在每一行重复，便于在表格里筛选。"""
+    segments = {int(segment.id): segment for segment in rundown.effective_segments(document)}
+    rows = [list(RUNDOWN_CSV_COLUMNS)]
+    seen = set()
+    for item in (items if items is not None else rundown.items(document)):
+        segment = segments.get(int(item.segment_id))
+        seen.add(int(item.segment_id))
+        rows.append([int(item.segment_id),
+                     segment.name if segment is not None else "",
+                     int(segment.start) if segment is not None else 0,
+                     int(segment.end) if segment is not None else 0,
+                     item.kind, ";".join(str(value) for value in item.refs),
+                     int(item.start), int(item.end), item.lane_class, item.title])
+    for segment_id, segment in segments.items():
+        if segment_id in seen:
+            continue
+        rows.append([segment_id, segment.name, int(segment.start), int(segment.end),
+                     "segment", "", int(segment.start), int(segment.end), "", segment.name])
+    return rows
+
+
+def _csv_int(value, label: str) -> int:
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        raise ValueError(T("段落数据无效：%s") % label)
+
+
+def segments_from_csv(rows) -> list:
+    """从导出 CSV 中读取段落；同一段落的多行自动去重。只导入段落，不动内容。"""
+    if not rows:
+        raise ValueError(T("CSV 没有数据行。"))
+    missing = [key for key in ("segment_name", "segment_start", "segment_end")
+               if key not in rows[0]]
+    if missing:
+        raise ValueError(T("CSV 缺少列：%s") % "、".join(missing))
+    segments = []
+    seen = set()
+    for row in rows:
+        name = str(row.get("segment_name") or "").strip()
+        if not name:
+            raise ValueError(T("段落数据无效：%s") % T("名称为空"))
+        start = _csv_int(row.get("segment_start"), T("开始"))
+        end = _csv_int(row.get("segment_end"), T("结束"))
+        if start < 0 or end <= start:
+            raise ValueError(T("段落数据无效：%s") % T("结束必须大于开始"))
+        key = (name, start, end)
+        if key in seen:
+            continue
+        seen.add(key)
+        segments.append(docmod.Segment(id=len(segments) + 1, name=name,
+                                       start=start, end=end))
+    if not segments:
+        raise ValueError(T("没有可导入的段落。"))
+    ordered = sorted(segments, key=lambda segment: (segment.start, segment.id))
+    for previous, current in zip(ordered, ordered[1:]):
+        if current.start < previous.end:
+            raise ValueError(T("段落“%s”与“%s”范围重叠。")
+                             % (previous.name, current.name))
+    return segments
 
 
 class RundownTree(QTreeWidget):
@@ -536,6 +605,14 @@ class RundownDialog(QDialog):
         self.ripple_check.setToolTip(
             T("拖拽或改时间时，把本段后续内容一起后移/前移。"))
         bar.addWidget(self.ripple_check)
+        self.io_button = QToolButton(self)
+        self.io_button.setText(T("导入/导出"))
+        self.io_button.setPopupMode(QToolButton.InstantPopup)
+        io_menu = QMenu(self.io_button)
+        io_menu.addAction(T("导出节目单 CSV…"), self.export_csv)
+        io_menu.addAction(T("导入段落 CSV…"), self.import_segments)
+        self.io_button.setMenu(io_menu)
+        bar.addWidget(self.io_button)
         self.check_button = QPushButton(T("冲突检查"), self)
         self.check_button.clicked.connect(self.check_conflicts)
         bar.addWidget(self.check_button)
@@ -967,6 +1044,44 @@ class RundownDialog(QDialog):
         self.main.dirty = True
         self.main._refresh_all()
         self.reload()
+
+    def export_csv(self) -> None:
+        path, _filter = QFileDialog.getSaveFileName(
+            self, T("导出节目单"), "rundown.csv", T("CSV 文件 (*.csv)"))
+        if not path:
+            return
+        rows = rundown_csv_rows(self.document, rundown.items(self.document))
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as handle:
+                csv.writer(handle).writerows(rows)
+        except OSError as error:
+            QMessageBox.warning(self, T("导出节目单"), T("写不了文件：%s") % error)
+            return
+        self.detail.setText(T("已导出 %d 行到 %s") % (len(rows) - 1, path))
+
+    def import_segments(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, T("导入段落"), "", T("CSV 文件 (*.csv)"))
+        if not path:
+            return
+        try:
+            with open(path, newline="", encoding="utf-8-sig") as handle:
+                segments = segments_from_csv(list(csv.DictReader(handle)))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, T("导入段落"), str(error))
+            return
+        if QMessageBox.question(
+                self, T("导入段落"),
+                T("将用 %d 个段落替换当前段落；不移动字幕或图文卡。继续？")
+                % len(segments),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.main._snapshot()
+        self.document.segments = segments
+        self.main.dirty = True
+        self.main._refresh_all()
+        self.reload()
+        self.detail.setText(T("已导入 %d 个段落。") % len(segments))
 
     def _selected_segment_id(self):
         item = self.tree.currentItem()

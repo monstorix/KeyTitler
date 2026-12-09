@@ -4576,6 +4576,22 @@ def test_rundown_dialog():
           (ripple_doc.card_by_id(1).start, ripple_doc.card_by_id(1).end))
     dialog2.deleteLater()
 
+    csv_rows = rundowndlg.rundown_csv_rows(document, rundown.items(document))
+    check("节目单导出表头",
+          csv_rows[0][:4] == ["segment_id", "segment_name", "segment_start", "segment_end"],
+          csv_rows[0])
+    imported = rundowndlg.segments_from_csv(
+        [dict(zip(csv_rows[0], row)) for row in csv_rows[1:]])
+    check("导出 CSV 可回读段落", len(imported) == 2 and imported[0].name == "导语",
+          [(segment.name, segment.start, segment.end) for segment in imported])
+    try:
+        rundowndlg.segments_from_csv([
+            {"segment_name": "A", "segment_start": "0", "segment_end": "10"},
+            {"segment_name": "B", "segment_start": "5", "segment_end": "20"}])
+        check("导入拒绝重叠段落", False, "没有抛")
+    except ValueError as error:
+        check("导入拒绝重叠段落", True, str(error))
+
     class FakeCardDialog:
         def __init__(self, *args, **kwargs):
             self.args = args
