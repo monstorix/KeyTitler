@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **940** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **946** items, all green).
 
 ## 1. What the project is
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   940 headless self-tests (FakeKino)
+  tests/selftest.py                   946 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -200,7 +200,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 940 items, all green before committing
+python3 -B tests/selftest.py           # 946 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -348,7 +348,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 940 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 946 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -357,7 +357,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-09 · rundown P1 completion)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton) and Phase 4c (real lane timeline) are complete; `cd timing && python3 -B tests/selftest.py` passes 940 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline) and Phase 4d (timeline interactions) are complete; `cd timing && python3 -B tests/selftest.py` passes 946 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -377,7 +377,8 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Phase 3.5 (2026-12-09): the rundown dock now starts collapsed and is opened on demand from the View menu. `Document.lane_slots` plus `rundown.lane_slots / lane_pool_tracks / lane_track_plan` allocate cards into fixed aux→overlay→fullscreen track pools; `rundown.suppression_map` and the publisher implement suppress v1 (fully covered cues become transparent, fully covered cards are skipped); the conflict panel gains "Set to suppress". Self-tests 915→930.
 - Phase 4b (2026-12-09): the toolbar switches to "Cueing / Arrange"; the graphics entry becomes an Arrange filter. The centre is a `QStackedWidget` (cue table page / arrangement page); the arrangement page has "Timeline / List" tabs, a four-lane placeholder, and a read-only list sharing the same `ObjectTableModel`. Self-tests 930→934.
 - Phase 4c (2026-12-09): new `lanetimeline.py` paints segment bands, a time ruler, four lane rows with item blocks, and the playhead; click selects and syncs the object table, double-click on a cue returns to cueing, double-click on a card opens the editor; wheel zooms and Shift+wheel pans. Self-tests 934→940.
-- UI direction: switch the shell to "Cueing / Arrangement" workspaces; the graphics entry becomes an Arrangement filter. Dragging, trimming, lane changes, and the lane_slots settings UI remain for later.
+- Phase 4d (2026-12-09): drag a block to move it in time (optional ripple), drag a card edge to trim, and drag a card across overlay/fullscreen/aux lanes. The left type palette can be dropped onto the timeline: cue types create a 0-frame marker, card types open the card dialog at the drop point. Self-tests 940→946.
+- UI direction: switch the shell to "Cueing / Arrangement" workspaces; the graphics entry becomes an Arrangement filter. The lane_slots settings UI and a manual real-machine pass remain for later.
 - Key entry points:
   - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`, `RundownDialog` (standalone window shell), `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownPanel._apply_filter / _expanded_changed`;
   - `timing/titlefx_timing/publish.py`: `publish(..., segment=)`, `_resolve_segment`, `_Session.cue_selected / card_selected`;

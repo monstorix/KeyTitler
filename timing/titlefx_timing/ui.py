@@ -22,7 +22,7 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, 
                           QCursor, QKeySequence, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
                                QApplication,
-                               QComboBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
+                               QCheckBox, QComboBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView,
@@ -42,8 +42,8 @@ from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
                           ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
 from .timeline_sync import TimelineSyncDialog
-from .rundowndlg import RundownDialog, RundownPanel
-from .lanetimeline import LaneTimeline
+from .rundowndlg import (RundownDialog, RundownPanel, move_entry_with_ripple)
+from .lanetimeline import InsertPalette, LaneTimeline
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 SPEECH_KINDS = ("sync", "live")
@@ -1128,25 +1128,53 @@ class MainWindow(QMainWindow):
         self.arrange_filter_box.addItem(T("字幕"), "cue")
         self.arrange_filter_box.addItem(T("图文卡"), "card")
         self.arrange_filter_box.currentIndexChanged.connect(self._arrange_filter_changed)
+        self.arrange_filter_box.setStyleSheet(
+            "QComboBox{background:#1a1f2b;color:#c7cedb;"
+            "border:1px solid #2b3140;padding:2px 6px;}"
+            "QComboBox QAbstractItemView{background:#1a1f2b;color:#c7cedb;}")
         bar.addWidget(self.arrange_filter_box)
         self.arrange_view_count = QLabel("", page)
         self.arrange_view_count.setStyleSheet("color:#8a94a6;")
         bar.addWidget(self.arrange_view_count)
+        self.arrange_ripple = QCheckBox(T("移动后顺延"), page)
+        self.arrange_ripple.setToolTip(T("拖拽或改时间时，把本段后续内容一起平移。"))
+        bar.addWidget(self.arrange_ripple)
         bar.addStretch(1)
         box.addLayout(bar)
 
         self.arrange_tabs = QTabWidget(page)
+        self.arrange_tabs.setStyleSheet(
+            "QTabWidget::pane{border:1px solid #2b3140;background:#151922;}"
+            "QTabBar::tab{background:#202530;color:#c7cedb;padding:4px 12px;"
+            "border:1px solid #2b3140;border-bottom:none;}"
+            "QTabBar::tab:selected{background:#2f3b2f;color:#e6e9ef;}")
         timeline = QWidget(self.arrange_tabs)
-        tl = QVBoxLayout(timeline)
-        tl.setContentsMargins(4, 4, 4, 4)
-        self.lane_timeline = LaneTimeline(timeline)
+        row = QHBoxLayout(timeline)
+        row.setContentsMargins(4, 4, 4, 4)
+        self.insert_palette = InsertPalette(docmod.insert_types(), timeline)
+        self.insert_palette.setFixedWidth(132)
+        self.insert_palette.setStyleSheet(
+            "QListWidget{background:#1a1f2b;color:#c7cedb;"
+            "border:1px solid #2b3140;border-radius:4px;}"
+            "QListWidget::item{padding:4px 6px;}"
+            "QListWidget::item:selected{background:#2f3b2f;color:#e6e9ef;}")
+        self.insert_palette.itemDoubleClicked.connect(self._palette_insert)
+        row.addWidget(self.insert_palette)
+        lane_box = QWidget(timeline)
+        tl = QVBoxLayout(lane_box)
+        tl.setContentsMargins(4, 0, 0, 0)
+        self.lane_timeline = LaneTimeline(lane_box)
         self.lane_timeline.selected.connect(self._timeline_selected)
         self.lane_timeline.activated.connect(self._timeline_activated)
         self.lane_timeline.seeked.connect(self._seek_frame)
+        self.lane_timeline.edited.connect(self._timeline_edited)
+        self.lane_timeline.insertRequested.connect(self._timeline_insert)
+        self.arrange_ripple.toggled.connect(self.lane_timeline.set_ripple)
         tl.addWidget(self.lane_timeline, 1)
-        hint = QLabel(T("单击选中 · 双击定位 · 滚轮缩放 · Shift+滚轮平移"), timeline)
+        hint = QLabel(T("单击选中 · 双击定位 · 滚轮缩放 · Shift+滚轮平移"), lane_box)
         hint.setStyleSheet("color:#8a94a6;")
         tl.addWidget(hint)
+        row.addWidget(lane_box, 1)
         self.arrange_tabs.addTab(timeline, T("时间线"))
 
         list_page = QWidget(self.arrange_tabs)
@@ -1850,6 +1878,43 @@ class MainWindow(QMainWindow):
             self.select_rundown_object(kind, index, follow=True)
         elif kind == "card":
             self.edit_card_from_rundown(index)
+
+    def _timeline_insert(self, type_id: str, frame: int, lane: str) -> None:
+        self.insert_type(type_id, frame=frame, lane=lane)
+
+    def _palette_insert(self, item) -> None:
+        type_id = str(item.data(Qt.UserRole) or "")
+        if type_id:
+            self.insert_type(type_id)
+
+    def _timeline_edited(self, item, start: int, end: int, lane: str,
+                         ripple: bool) -> None:
+        lane = lane if item.kind == "card" else ""
+        lane_changed = bool(lane and lane != item.lane_class)
+        time_changed = (int(start), int(end)) != (int(item.start), int(item.end))
+        if not lane_changed and not time_changed:
+            return
+        snapped = []
+
+        def before():
+            if not snapped:
+                self._snapshot()
+                snapped.append(1)
+
+        changed = lane_changed
+        if lane_changed:
+            before()
+            card = self.document.card_by_id(int(item.refs[0]))
+            if card is not None:
+                card.lane_class = lane
+        if time_changed:
+            if move_entry_with_ripple(self.document, item, start, end,
+                                      ripple=ripple, before_change=before):
+                changed = True
+        if not changed:
+            return
+        self.dirty = True
+        self._refresh_all()
 
     def _apply_selection(self, row: int) -> None:
         self._gap_hold = False
@@ -3609,14 +3674,16 @@ class MainWindow(QMainWindow):
                 lambda _checked=False, type_id=entry.get("id"):
                 self.insert_type(str(type_id or "")))
 
-    def insert_type(self, type_id: str) -> None:
-        """按类型在当前位置新建字幕/图文；字幕是 0 帧待打轴锚点。"""
+    def insert_type(self, type_id: str, frame: int | None = None,
+                    lane: str = "") -> None:
+        """按类型新建字幕/图文；frame=None 用播放头，否则用时间线落点。"""
         entry = next((item for item in docmod.insert_types()
                       if str(item.get("id") or "") == type_id), None)
         if entry is None:
             return
         self.player.pause()
-        frame = self._now_frames()
+        from_timeline = frame is not None
+        frame = self._now_frames() if frame is None else max(0, int(frame))
         family = str(entry.get("family") or "")
         label = T(str(entry.get("label") or type_id))
         if family == "cue":
@@ -3630,22 +3697,43 @@ class MainWindow(QMainWindow):
             self.document.cues.insert(index, cue)
             self.dirty = True
             self._refresh_all()
-            self.set_workspace_mode("timing")
-            self.select_cue(index)
-            self.table.setFocus()
+            if from_timeline:
+                self.current, self.current_card = index, -1
+                self._rebuild_table()
+                self.lane_timeline.set_selected("cue", index)
+            else:
+                self.set_workspace_mode("timing")
+                self.select_cue(index)
+                self.table.setFocus()
             self.statusBar().showMessage(
                 T("已在当前位置新建%s（%s）")
                 % (label, docmod.format_tc(frame, self.document.fps)))
         elif family == "card":
             template = str(entry.get("template") or "")
-            lane = str(entry.get("lane_class") or "")
+            target_lane = lane if lane in ("overlay", "fullscreen", "aux") else \
+                str(entry.get("lane_class") or "")
             seconds = float(entry.get("duration") or 3)
             duration = max(1, int(round(self.document.fps * seconds)))
+            before_filter = self.view_filter
             self.card_panel.kino = self.kino
             self.card_panel.current_frame = self._now_frames
-            if self.card_panel.add_card(template, lane, duration,
-                                        before_add=self._snapshot) is not None:
-                self.set_workspace_mode("graphics")
+            card_id = self.card_panel.add_card(
+                template, target_lane, duration, before_add=self._snapshot,
+                start_frame=frame if from_timeline else None)
+            if card_id is not None:
+                if from_timeline:
+                    index = next((position for position, card in enumerate(self.document.cards)
+                                  if int(card.id) == int(card_id)), -1)
+                    if self.view_filter != before_filter:
+                        position = self.view_box.findData(before_filter)
+                        if position >= 0:
+                            self.view_box.setCurrentIndex(position)
+                    self.current, self.current_card = -1, index
+                    self._rebuild_table()
+                    if index >= 0:
+                        self.lane_timeline.set_selected("card", index)
+                else:
+                    self.set_workspace_mode("graphics")
                 self.statusBar().showMessage(T("已在当前位置新建%s") % label)
 
     def _new_card(self, template_id: str) -> None:
@@ -3671,8 +3759,8 @@ class MainWindow(QMainWindow):
         self.card_new_button.setVisible(arrange)
         self.more_button.setVisible(not arrange)
         if arrange:
-            key = "card" if mode == "graphics" else \
-                (self.arrange_filter_box.currentData() or "all")
+            # 进入编排默认看全部车道；图文快捷入口仍直接落到卡片筛选。
+            key = "card" if mode == "graphics" else "all"
         else:
             key = "cue"
         box_index = self.arrange_filter_box.findData(key)

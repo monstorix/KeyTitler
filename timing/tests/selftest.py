@@ -2211,7 +2211,7 @@ def test_insert_types():
           None if cue is None else (cue.start, cue.end, cue.kind, cue.content))
     calls = []
     window.card_panel.add_card = (
-        lambda template, lane, duration, before_add=None:
+        lambda template, lane, duration, before_add=None, start_frame=None:
         (calls.append((template, lane, duration)) or 1))
     window.insert_type("card_nameplate")
     check("卡片类型用默认模板/车道/时长",
@@ -3090,6 +3090,77 @@ def test_arrange_timeline():
     check("时间线双击回到打轴",
           window.center_stack.currentWidget() is window.cue_page and window.current == 0,
           (window.center_stack.currentWidget(), window.current))
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
+def test_timeline_edit():
+    print("编排时间线编辑")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    document = window.document
+    document.fps = 25.0
+    document.segments = [docmod.Segment(id=1, name="导语", start=0, end=100),
+                         docmod.Segment(id=2, name="正文", start=100, end=200)]
+    document.cues = [docmod.Cue(uid=11, start=0, end=10, text="一"),
+                     docmod.Cue(uid=12, start=40, end=50, text="二"),
+                     docmod.Cue(uid=13, start=120, end=130, text="三")]
+    document.cards = [docmod.Card(id=7, kind="static", start=20, end=30,
+                                  template="lower_third", fields={"name": "张"},
+                                  lane_class="overlay")]
+    window._refresh_all()
+    window.set_workspace_mode("arrange")
+    timeline = window.lane_timeline
+    cue_item = next(item for item in timeline.items
+                    if item.kind == "cue_run" and 11 in item.refs)
+    window._timeline_edited(cue_item, 5, 10, "", True)
+    card = document.card_by_id(7)
+    check("时间线顺延移动字幕",
+          (document.cues[0].start, document.cues[0].end,
+           document.cues[1].start, document.cues[1].end,
+           card.start, card.end) == (5, 15, 45, 55, 25, 35),
+          ([(cue.start, cue.end) for cue in document.cues], card.start, card.end))
+    card_item = next(item for item in timeline.items if item.kind == "card")
+    window._timeline_edited(card_item, card.start + 10, card.end + 10,
+                            "fullscreen", False)
+    check("时间线拖卡片改时间与车道",
+          (card.start, card.end, card.lane_class) == (35, 45, "fullscreen"),
+          (card.start, card.end, card.lane_class))
+    cue_item = next(item for item in timeline.items
+                    if item.kind == "cue_run" and 11 in item.refs)
+    window._timeline_edited(cue_item, 0, 10, "", False)
+    check("时间线移动字幕不带动后续",
+          (document.cues[0].start, document.cues[0].end,
+           document.cues[1].start, document.cues[1].end) == (0, 10, 45, 55),
+          [(cue.start, cue.end) for cue in document.cues])
+    before_filter = window.view_filter
+    window.insert_type("cue_dialogue", frame=60)
+    created = next((cue for cue in document.cues
+                    if cue.start == 60 and cue.end == 60), None)
+    check("时间线落点新建待打轴锚点",
+          created is not None and window.workspace_mode == "arrange"
+          and window.view_filter == before_filter,
+          (created, window.workspace_mode, window.view_filter))
+    mime = window.insert_palette.mimeData([window.insert_palette.item(0)])
+    check("插入面板可拖出类型",
+          window.insert_palette.count() >= 10
+          and mime.hasFormat("application/x-titlefx-insert"))
+    calls = []
+    window.card_panel.add_card = (
+        lambda template, lane, duration, before_add=None, start_frame=None:
+        (calls.append((template, lane, duration, start_frame)) or None))
+    window.insert_type("card_nameplate", frame=70, lane="fullscreen")
+    check("图文落点新建用落点与车道",
+          bool(calls) and calls[0][1] == "fullscreen" and calls[0][3] == 70, calls)
     window.dirty = False
     window.close()
     application.processEvents()
@@ -5828,6 +5899,7 @@ def main():
     test_card_ui()
     test_view_filter_and_card_band()
     test_arrange_timeline()
+    test_timeline_edit()
     test_object_table_model()
     test_w2_current_frame()
     test_lanes()

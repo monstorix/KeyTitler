@@ -646,7 +646,7 @@ class CardPanel(QWidget):
         return self._selected_id
 
     def add_card(self, template_id: str = "", lane_class: str = "",
-                 duration_frames: int = 0, before_add=None):
+                 duration_frames: int = 0, before_add=None, start_frame=None):
         if self.document is None:
             return None
         template = template_id or (
@@ -655,12 +655,13 @@ class CardPanel(QWidget):
         if not template:
             QMessageBox.warning(self, T("没有模板"), T("templates/cards 下没有可用的卡片模板。"))
             return None
-        start_frame = None
-        if callable(self.current_frame):
+        if start_frame is None and callable(self.current_frame):
             try:
                 start_frame = int(self.current_frame())
             except Exception:
                 start_frame = None
+        elif start_frame is not None:
+            start_frame = max(0, int(start_frame))
         dialog = CardDialog(self.document, template_id=template, parent=self,
                             start_frame=start_frame, kino=self.kino,
                             compositions=self._composition_list())

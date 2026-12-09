@@ -7,12 +7,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem,
+                               QToolTip, QWidget)
 
 from . import rundown
 from .i18n import T
+
+MIME_INSERT = "application/x-titlefx-insert"
 
 LANE_ROWS = (
     ("subtitle", T("字幕")),
@@ -41,12 +44,45 @@ SEG_BG = QColor("#232a38")
 SEG_CURRENT = QColor("#2f3b2f")
 
 
+class InsertPalette(QListWidget):
+    """编排页左侧的类型面板；拖到时间线即在落点新建。"""
+
+    def __init__(self, entries, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
+        self.setDefaultDropAction(Qt.CopyAction)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        last_family = None
+        for entry in entries or []:
+            family = str(entry.get("family") or "")
+            label = T(str(entry.get("label") or entry.get("id") or ""))
+            if last_family is not None and family != last_family:
+                separator = QListWidgetItem("—")
+                separator.setFlags(Qt.NoItemFlags)
+                self.addItem(separator)
+            last_family = family
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, str(entry.get("id") or ""))
+            item.setToolTip(T("拖到时间线落点新建：%s") % label)
+            self.addItem(item)
+
+    def mimeData(self, items) -> QMimeData:
+        data = QMimeData()
+        if items:
+            value = str(items[0].data(Qt.UserRole) or "")
+            data.setData(MIME_INSERT, value.encode("utf-8"))
+        return data
+
+
 class LaneTimeline(QWidget):
     """四车道时间线：标尺、段落带、条目块、播放头与选中同步。"""
 
     selected = Signal(str, int)      # cue/card, 文档下标
     activated = Signal(str, int)     # 双击：定位并进入编辑
     seeked = Signal(int)             # 帧
+    edited = Signal(object, int, int, str, bool)   # item, start, end, lane, ripple
+    insertRequested = Signal(str, int, str)        # type_id, frame, lane
 
     HEADER_W = 56
     SEG_H = 22
@@ -71,9 +107,13 @@ class LaneTimeline(QWidget):
         self.view_start = 0.0
         self.view_span = 0.0
         self._hover = None
+        self._drag = None
+        self._preview = None
+        self.ripple = False
         self.setMinimumHeight(180)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setAcceptDrops(True)
 
     # ------------------------------------------------------------------ 数据
     def set_document(self, document) -> None:
@@ -130,6 +170,9 @@ class LaneTimeline(QWidget):
         self.selected_key = None
         self.update()
 
+    def set_ripple(self, enabled: bool) -> None:
+        self.ripple = bool(enabled)
+
     def _key_for(self, kind: str, index: int):
         if self.document is None:
             return None
@@ -185,12 +228,14 @@ class LaneTimeline(QWidget):
         # 车道保持紧凑；多出来的高度留给后续的检查器/详情区。
         return max(26, min(44, (self.height() - top - 4) // 4))
 
-    def _item_rect(self, item) -> QRectF:
-        row = LANE_INDEX.get(item.lane_class, 0)
+    def _item_rect(self, item, start=None, end=None, lane=None) -> QRectF:
+        row = LANE_INDEX.get(lane or item.lane_class, 0)
         lane_h = self._lane_height()
         y = self.SEG_H + self.RULER_H + row * lane_h + 3
-        x1 = self._x(item.start)
-        x2 = self._x(max(item.end, item.start + 1))
+        first = int(item.start if start is None else start)
+        last = int(item.end if end is None else end)
+        x1 = self._x(first)
+        x2 = self._x(max(last, first + 1))
         return QRectF(x1, y, max(3.0, x2 - x1), lane_h - 6)
 
     # ------------------------------------------------------------------ 绘制
@@ -216,14 +261,20 @@ class LaneTimeline(QWidget):
                              Qt.AlignVCenter | Qt.AlignLeft, label)
 
         for item in self.items:
-            rect = self._item_rect(item)
+            preview = self._preview if self._preview and self._preview[0] is item else None
+            rect = (self._item_rect(item, preview[1], preview[2], preview[3])
+                    if preview else self._item_rect(item))
             if rect.right() < self.HEADER_W or rect.left() > self.width():
                 continue
             rect.setLeft(max(rect.left(), self.HEADER_W + 1))
             rect.setRight(min(rect.right(), self.width() - 2))
             if rect.width() < 1:
                 continue
+            if preview:
+                painter.setOpacity(0.68)
             self._paint_item(painter, item, rect)
+            if preview:
+                painter.setOpacity(1.0)
 
         px = self._x(self.playhead, left, span)
         if self.HEADER_W <= px <= self.width():
@@ -364,6 +415,22 @@ class LaneTimeline(QWidget):
                 found = item
         return found
 
+    def _lane_at(self, y: float) -> str:
+        row = int((y - self.SEG_H - self.RULER_H) // self._lane_height())
+        if 0 <= row < len(LANE_ROWS):
+            return LANE_ROWS[row][0]
+        return ""
+
+    def _drag_mode(self, item, position) -> str:
+        if item.kind != "card":
+            return "move"
+        rect = self._item_rect(item)
+        if abs(position.x() - rect.left()) <= 5:
+            return "trim_start"
+        if abs(position.x() - rect.right()) <= 5:
+            return "trim_end"
+        return "move"
+
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.LeftButton:
             return
@@ -382,6 +449,8 @@ class LaneTimeline(QWidget):
             if kind and index >= 0:
                 self.set_selected(kind, index)
                 self.selected.emit(kind, index)
+                self._drag = {"item": item, "mode": self._drag_mode(item, position),
+                              "origin_x": position.x(), "moved": False}
             return
         self.seeked.emit(int(self._frame_at(position.x())))
 
@@ -396,9 +465,45 @@ class LaneTimeline(QWidget):
         if kind and index >= 0:
             self.activated.emit(kind, index)
 
+    def _update_drag(self, position) -> None:
+        drag = self._drag
+        if drag is None:
+            return
+        item = drag["item"]
+        delta = int(round((position.x() - drag["origin_x"]) / self._width() * self._span()))
+        start, end = int(item.start), int(item.end)
+        lane = item.lane_class
+        mode = drag["mode"]
+        if mode == "move":
+            new_start = max(0, start + delta)
+            new_end = new_start + max(0, end - start)
+            if item.kind == "card":
+                target = self._lane_at(position.y())
+                if target in ("overlay", "fullscreen", "aux"):
+                    lane = target
+        elif mode == "trim_start":
+            new_start = max(0, min(start + delta, end - 1))
+            new_end = end
+        else:
+            new_start = start
+            new_end = max(start + 1, end + delta)
+        if abs(position.x() - drag["origin_x"]) > 2:
+            drag["moved"] = True
+        self._preview = (item, new_start, new_end, lane)
+        self.setCursor(Qt.SizeHorCursor if mode != "move" else Qt.ClosedHandCursor)
+        self.update()
+
     def mouseMoveEvent(self, event) -> None:
+        if self._drag is not None:
+            self._update_drag(event.position())
+            event.accept()
+            return
         item = self._item_at(event.position())
-        self.setCursor(Qt.PointingHandCursor if item is not None else Qt.ArrowCursor)
+        if item is not None:
+            mode = self._drag_mode(item, event.position())
+            self.setCursor(Qt.SizeHorCursor if mode != "move" else Qt.PointingHandCursor)
+        else:
+            self.setCursor(Qt.ArrowCursor)
         if item is not self._hover:
             self._hover = item
             if item is None:
@@ -412,11 +517,44 @@ class LaneTimeline(QWidget):
                     self)
         super().mouseMoveEvent(event)
 
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.LeftButton or self._drag is None:
+            return
+        drag, preview = self._drag, self._preview
+        self._drag, self._preview, self._hover = None, None, None
+        self.setCursor(Qt.ArrowCursor)
+        if drag.get("moved") and preview is not None:
+            item, start, end, lane = preview
+            if (start, end, lane) != (int(item.start), int(item.end), item.lane_class):
+                self.edited.emit(item, int(start), int(end), lane,
+                                 bool(self.ripple and drag["mode"] == "move"))
+        self.update()
+
     def leaveEvent(self, event) -> None:
         self._hover = None
         self.setCursor(Qt.ArrowCursor)
         QToolTip.hideText()
         super().leaveEvent(event)
+
+    # ---- 从左侧类型面板拖入 ----
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasFormat(MIME_INSERT):
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasFormat(MIME_INSERT):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        if not event.mimeData().hasFormat(MIME_INSERT):
+            return
+        type_id = bytes(event.mimeData().data(MIME_INSERT)).decode("utf-8", "ignore")
+        if not type_id:
+            return
+        frame = max(0, int(self._frame_at(event.position().x())))
+        lane = self._lane_at(event.position().y())
+        self.insertRequested.emit(type_id, frame, lane)
+        event.acceptProposedAction()
 
     def wheelEvent(self, event) -> None:
         if self.total <= 0:
