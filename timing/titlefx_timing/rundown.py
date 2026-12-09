@@ -167,7 +167,9 @@ def _cue_items(document, cues) -> list:
         if runs:
             run = runs[-1]
             card_between = any(run["end"] <= card.start < cue.start for card in cards)
+            # 重叠的 cue 不合并：否则 preflight 看不到同车道重叠，发布会出现双显/叠字。
             if (run["key"] == key and len(run["refs"]) < MAX_RUN
+                    and cue.start >= run["end"]
                     and cue.start - run["end"] <= gap and not card_between):
                 run["refs"].append(cue.uid)
                 run["end"] = cue.end
@@ -219,8 +221,25 @@ def _policy(first: RundownItem, second: RundownItem) -> str:
     return ""
 
 
-def preflight(document, entries=None) -> list:
-    """发布前冲突检查；只读文档，返回 error/warning 列表。"""
+def _in_scope(item, scope: str) -> bool:
+    """条目是否属于本次发布范围；unknown scope 按全部处理。"""
+    if scope in ("", "all"):
+        return True
+    if scope == "card":
+        return item.kind == "card"
+    if scope in ("subtitle", "nameplate"):
+        return item.kind == "cue_run"
+    return True
+
+
+def preflight(document, entries=None, scope=None) -> list:
+    """发布前冲突检查；只读文档，返回 error/warning 列表。
+
+    scope 与发布范围一致：同车道 error 要求双方都在范围内，避免只发字幕时被
+    卡片冲突挡住；跨层 warning 只要一方在范围内就保留，用于提示新发布内容会
+    覆盖已有内容。explicit_error 视为显式约束，只要涉及本次发布对象就阻断。
+    """
+    scope = (scope or "all").strip().lower()
     ordered = entries if entries is not None else items(document)
     issues = []
     for index, first in enumerate(ordered):
@@ -229,10 +248,16 @@ def preflight(document, entries=None) -> list:
                 break
             if not (first.start < second.end and second.start < first.end):
                 continue
+            first_in = _in_scope(first, scope)
+            second_in = _in_scope(second, scope)
+            if not (first_in or second_in):
+                continue
             start = max(first.start, second.start)
             end = min(first.end, second.end)
             policy = _policy(first, second)
             if first.lane_class == second.lane_class:
+                if not (first_in and second_in):
+                    continue
                 issues.append(RundownIssue("error", "same_lane", first.lane_class,
                                            first, second, start, end))
                 continue

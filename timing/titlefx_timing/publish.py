@@ -3044,7 +3044,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     document.mode = mode or document.mode or "block"
     session = _Session(kino, document)
     session.report.undo_before = _undo_index(kino)
-    session.report.conflicts = rundown.preflight(document)
+    session.report.conflicts = rundown.preflight(document, scope=scope)
     wants_subtitle = scope in ("all", "subtitle")
     wants_nameplate = scope in ("all", "subtitle", "nameplate")
     if wants_subtitle or wants_nameplate:

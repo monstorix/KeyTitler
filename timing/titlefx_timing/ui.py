@@ -3431,7 +3431,7 @@ class MainWindow(QMainWindow):
                                      T("段落范围重叠，已停止发布：") + "\n"
                                      + self._segment_text(segment_problems))
                 return
-        issues = rundown.preflight(self.document)
+        issues = rundown.preflight(self.document, scope=scope)
         errors = [issue for issue in issues if issue.level == "error"]
         warnings = [issue for issue in issues if issue.level == "warning"]
         if errors:

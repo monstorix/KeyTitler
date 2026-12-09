@@ -4172,6 +4172,18 @@ def test_rundown_model():
     merged = rundown.items(document)
     check("连续同段同内容对白合并", len([item for item in merged if item.kind == "cue_run"]) == 1
           and len(merged[0].refs) == 2, merged)
+    overlap = docmod.Document(fps=25.0)
+    overlap.cues = [docmod.Cue(uid=1, start=0, end=50, text="甲"),
+                    docmod.Cue(uid=2, start=40, end=90, text="乙")]
+    overlap_items = rundown.items(overlap)
+    check("重叠对白不合并", [(item.kind, tuple(item.refs)) for item in overlap_items]
+          == [("cue_run", (1,)), ("cue_run", (2,))],
+          [(item.kind, tuple(item.refs)) for item in overlap_items])
+    overlap_issues = rundown.preflight(overlap)
+    check("重叠对白报同车道错误", any(
+        issue.level == "error" and issue.reason == "same_lane"
+        and {tuple(issue.first.refs), tuple(issue.second.refs)} == {(1,), (2,)}
+        for issue in overlap_issues), overlap_issues)
     card = docmod.Card(id=2, kind="scroll", start=30, end=40)
     document.cards.append(card)
     check("滚动卡推导全屏", rundown.lane_of(card) == "fullscreen"
@@ -4252,6 +4264,45 @@ def test_rundown_conflicts():
     check("同车道即使 stack 也报错", any(issue.level == "error" and issue.reason == "same_lane"
                                            for issue in rundown.preflight(document)),
           rundown.preflight(document))
+
+
+def test_rundown_scope():
+    print("节目单：发布范围过滤")
+    document = docmod.Document(fps=25.0)
+    document.cues = [docmod.Cue(uid=1, start=0, end=50, text="甲"),
+                     docmod.Cue(uid=2, start=40, end=90, text="乙")]
+    document.cards = [
+        docmod.Card(id=1, kind="static", start=10, end=30, template="lower_third"),
+        docmod.Card(id=2, kind="static", start=20, end=40, template="lower_third"),
+        docmod.Card(id=3, kind="scroll", start=30, end=45, template="credits")]
+
+    def has(issues, level, reason, kinds):
+        return any(issue.level == level and issue.reason == reason
+                   and {issue.first.kind, issue.second.kind} == set(kinds)
+                   for issue in issues)
+
+    every = rundown.preflight(document)
+    check("全范围报字幕重叠", has(every, "error", "same_lane", ("cue_run", "cue_run")), every)
+    check("全范围报卡片重叠", has(every, "error", "same_lane", ("card", "card")), every)
+
+    cards = rundown.preflight(document, scope="card")
+    check("发图文不报字幕重叠", not has(cards, "error", "same_lane",
+                                        ("cue_run", "cue_run")), cards)
+    check("发图文仍报卡片重叠", has(cards, "error", "same_lane", ("card", "card")), cards)
+    check("发图文保留跨层提示", has(cards, "warning", "covers", ("card", "cue_run")), cards)
+
+    subtitles = rundown.preflight(document, scope="subtitle")
+    check("发字幕不报卡片重叠", not has(subtitles, "error", "same_lane",
+                                        ("card", "card")), subtitles)
+    check("发字幕仍报字幕重叠", has(subtitles, "error", "same_lane",
+                                    ("cue_run", "cue_run")), subtitles)
+    check("发字幕保留跨层提示", has(subtitles, "warning", "covers",
+                                    ("card", "cue_run")), subtitles)
+
+    nameplates = rundown.preflight(document, scope="nameplate")
+    check("人名条按字幕范围检查", has(nameplates, "error", "same_lane",
+                                      ("cue_run", "cue_run"))
+          and not has(nameplates, "error", "same_lane", ("card", "card")), nameplates)
 
 
 def test_rundown_dialog():
@@ -5284,6 +5335,7 @@ def main():
     test_rundown_model()
     test_rundown_blocks()
     test_rundown_conflicts()
+    test_rundown_scope()
     test_rundown_dialog()
     test_cards()
     test_slots_and_drivers()
