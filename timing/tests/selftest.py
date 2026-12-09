@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from titlefx_timing import doc as docmod
 from titlefx_timing import i18n
 import re
-from titlefx_timing import audio, build_label, cardui, checkup, manuscript, media, publish, segmentation, template, timeline
+from titlefx_timing import audio, build_label, cardui, checkup, hostctx, manuscript, media, publish, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
 
 try:
@@ -3173,6 +3173,46 @@ def test_m54_reconcile():
     check("改字段清签名", card.sig == "", card.sig)
 
 
+def test_host_context_and_style():
+    print("宿主上下文与样式读回")
+    context = hostctx.parse({
+        "mode": "live", "name": "工程", "activeTimelineName": "主时间线",
+        "fps": 25.0, "playhead": {"frame": 125, "timecode": "00:00:05:00"},
+        "selection": {"clips": [{"id": 7, "name": "titlefx:cues", "track": "V2",
+                                 "start": 100, "end": 150}],
+                      "currentClip": 7, "tracks": ["V2"]},
+        "undo": {"index": 3, "count": 5, "undoText": "Batch run"}})
+    check("上下文读取播放头", context["frame"] == 125 and context["timecode"] == "00:00:05:00",
+          context)
+    check("上下文读取选择", hostctx.selected_ids(context) == [7], context)
+    check("上下文读取撤销位置", context["undo_index"] == 3 and context["undo_count"] == 5, context)
+    check("文件模式不冒充 live", not hostctx.is_live(hostctx.parse({"mode": "file"})))
+
+    kino = FakeKino(tracks=("V1", "V2"))
+    document = make_doc("clips", 1)
+    document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
+    publish.publish(kino, document, "clips")
+    cue = document.cues[0]
+    layer = next(item for item in kino.layers[cue.clip]
+                 if item.get("kind") == "text" and item.get("visible"))
+    element = publish._cue_style_element(document, cue)
+    params = publish._style_expected(element)
+    layer["params"] = dict(params)
+    diffs = publish.inspect_host(kino, document)
+    check("样式一致不报差异", not any(item.get("readonly") for item in diffs), diffs)
+    layer["params"]["size"] = float(params["size"]) + 4
+    diffs = publish.inspect_host(kino, document)
+    style = [item for item in diffs if item.get("readonly")]
+    check("样式不一致可读", any(item["field"] == "样式 · size" for item in style), style)
+    kino.calls.clear()
+    fixed = publish.apply_style_to_host(kino, style)
+    check("按文档修样式写回宿主", fixed == 1, fixed)
+    sets = kino.named("title.layer_set")
+    check("写回值来自文档", bool(sets) and any(
+        "size=%s" % publish.docmod.value_text(params["size"]) in (item.get("set") or [])
+        for item in sets), sets)
+
+
 def test_timeline_read():
     print("粗剪读取")
     kino = FakeKino(
@@ -4919,6 +4959,7 @@ def main():
     test_takeover_dialog()
     test_timeline_sync_dialog()
     test_m54_reconcile()
+    test_host_context_and_style()
     test_timeline_read()
     test_timeline_mix()
     test_checkup()

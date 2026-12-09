@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
-from . import i18n, settings
+from . import hostctx, i18n, settings
 from . import manuscript, media, publish, segmentation, timeline
 from . import template as tplmod
 from .audio import Player
@@ -428,6 +428,8 @@ class MainWindow(QMainWindow):
         self._preview_timer.timeout.connect(self._do_preview)
         self._meta_loading = False
         self._card_meta_loading = False
+        self.host_ctx = {}
+        self._host_failures = 0
 
         self._build_ui()
         self._cleanup_stale_cuts()
@@ -439,6 +441,9 @@ class MainWindow(QMainWindow):
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
+        self._host_timer = QTimer(self)
+        self._host_timer.setInterval(1000)
+        self._host_timer.timeout.connect(self._poll_host)
         self._refresh_all()
         self._connect(quiet=True)
 
@@ -683,6 +688,9 @@ class MainWindow(QMainWindow):
         self.kino_label.setIcon(themed_icon("network-transmit-receive"))
         self.kino_label.clicked.connect(lambda: self._connect(quiet=False))
         self.statusBar().addPermanentWidget(self.kino_label)
+        self.host_label = QLabel(T("宿主 —"), self)
+        self.host_label.setToolTip(T("Kinoklip 当前播放头、选中对象与撤销位置"))
+        self.statusBar().addPermanentWidget(self.host_label)
 
         # ---- 菜单栏：分组归位，工具栏只留高频（左侧读、右侧发） ----
         menus = self.menuBar()
@@ -734,6 +742,15 @@ class MainWindow(QMainWindow):
         subtitle_menu.addAction(self.act_current_template)
         subtitle_menu.addAction(T("在当前帧新建字幕句"), self.new_cue_at_current)
         subtitle_menu.addAction(T("在当前帧新建图文卡…"), self.new_card_at_current)
+        subtitle_menu.addSeparator()
+        self.act_locate_host = QAction(T("定位宿主选中的标题"), self)
+        self.act_locate_host.setToolTip(T("只选中列表行，不移动宿主播放头"))
+        self.act_locate_host.triggered.connect(self.locate_host_selection)
+        subtitle_menu.addAction(self.act_locate_host)
+        self.act_new_host = QAction(T("在宿主当前帧新建字幕句"), self)
+        self.act_new_host.setToolTip(T("以宿主播放头为起点新建一句"))
+        self.act_new_host.triggered.connect(self.new_cue_at_host)
+        subtitle_menu.addAction(self.act_new_host)
         subtitle_menu.addSeparator()
         subtitle_menu.addAction(T("编辑当前模板…"), self.edit_style)
         subtitle_menu.addAction(T("模板库 / 标题设计器…"), self.open_library)
@@ -2756,12 +2773,14 @@ class MainWindow(QMainWindow):
         self.card_panel.current_frame = self._now_frames
         self.card_panel.add_card()
 
-    def add_cue(self) -> None:
+    def add_cue(self, start: int | None = None) -> None:
         self._snapshot()
-        start = self._now_frames()
-        self.document.insert(len(self.document.cues), start, start + self.default_len)
+        start = self._now_frames() if start is None else max(0, int(start))
+        index = next((position for position, cue in enumerate(self.document.cues)
+                      if cue.start > start), len(self.document.cues))
+        self.document.insert(index, start, start + self.default_len)
         self._refresh_all()
-        self.select_cue(len(self.document.cues) - 1)
+        self.select_cue(index)
 
     def delete_cue(self) -> None:
         if not (0 <= self.current < len(self.document.cues)):
@@ -2791,6 +2810,9 @@ class MainWindow(QMainWindow):
         ok, message = self.kino.connect()
         if not ok:
             self.kino_label.setText(T("○ 未连接"))
+            self.host_ctx = {}
+            self._host_timer.stop()
+            self._update_host_label()
             if not quiet:
                 QMessageBox.information(self, T("连不上 Kinoklip"), message)
             return False
@@ -2811,9 +2833,109 @@ class MainWindow(QMainWindow):
             self.kino_label.setText(T("● 已连接 · Kinoklip %s · %s%s%s ")
                                     % (version, name,
                                        " · %g fps" % fps if fps else "", suffix))
+            self.host_ctx = hostctx.parse(session)
+            self._update_host_label()
+            if hostctx.is_live(self.host_ctx):
+                self._host_timer.start()
+            else:
+                self._host_timer.stop()
         except KinoError:
             self.kino_label.setText(T("● 已连接"))
+            self.host_ctx = {}
+            self._host_timer.stop()
+            self._update_host_label()
         return True
+
+    def _poll_host(self) -> None:
+        """一秒一次只读 `session.info`；连续失败就停下，不打扰发布。"""
+        if not getattr(self.kino, "connected", True):
+            self._host_timer.stop()
+            return
+        try:
+            info = self.kino.session_info()
+        except KinoError:
+            self._host_failures += 1
+            if self._host_failures >= 3:
+                self._host_timer.stop()
+                self.host_ctx = {}
+                self.act_locate_host.setEnabled(False)
+                self.act_new_host.setEnabled(False)
+                self.host_label.setText(T("宿主上下文不可用"))
+            return
+        self._host_failures = 0
+        self.host_ctx = hostctx.parse(info)
+        self._update_host_label()
+        if not hostctx.is_live(self.host_ctx):
+            self._host_timer.stop()
+
+    def _update_host_label(self) -> None:
+        context = self.host_ctx or {}
+        live = hostctx.is_live(context)
+        self.act_locate_host.setEnabled(live)
+        self.act_new_host.setEnabled(live)
+        if not live:
+            self.host_label.setText(T("宿主：文件模式") if context.get("mode") else T("宿主 —"))
+            self.host_label.setToolTip(T("Kinoklip 当前播放头、选中对象与撤销位置"))
+            return
+        count = len(context.get("selection") or [])
+        text = T("宿主 %s") % (context.get("timecode") or "—")
+        if count:
+            text += T(" · 选中 %d") % count
+        self.host_label.setText(text)
+        lines = [T("工程 %s") % (context.get("project") or T("（未保存）")),
+                 T("时间线 %s") % (context.get("timeline") or "—"),
+                 T("播放头 %s") % (context.get("timecode") or "—"),
+                 T("选中 %d 个") % count,
+                 T("撤销 %d/%d %s") % (context.get("undo_index") or 0,
+                                      context.get("undo_count") or 0,
+                                      context.get("undo_text") or "")]
+        for item in context.get("selection") or []:
+            lines.append("%s · %s" % (item.get("name") or item.get("id"), item.get("track") or ""))
+        self.host_label.setToolTip("\n".join(lines))
+
+    def locate_host_selection(self) -> None:
+        """选中宿主当前选中的标题；只选行，不 seek、不改文档。"""
+        context = self.host_ctx or {}
+        ids = hostctx.selected_ids(context)
+        if not ids:
+            self.statusBar().showMessage(T("宿主当前没有选中标题"))
+            return
+        frame = int(context.get("frame") or 0) - int(self.document.anchor)
+        candidates = [index for index, cue in enumerate(self.document.cues)
+                      if cue.clip and int(cue.clip) in ids]
+        picked = None
+        for index in candidates:
+            cue = self.document.cues[index]
+            if cue.start <= frame < cue.end:
+                picked = index
+                break
+        if picked is None and candidates:
+            picked = candidates[0]
+        if picked is not None:
+            self.select_cue(picked)
+            self.statusBar().showMessage(T("已定位到宿主选中的标题"))
+            return
+        for index, card in enumerate(self.document.cards):
+            if any(int(value) in ids for value in card.clip_ids or []):
+                self._select_card(index)
+                self.statusBar().showMessage(T("已定位到宿主选中的图文卡"))
+                return
+        self.statusBar().showMessage(T("宿主当前选中的不是已记录的 KeyTitler 标题"))
+
+    def new_cue_at_host(self) -> None:
+        """以宿主当前播放头为起点新建一句；不移动宿主。"""
+        context = self.host_ctx or {}
+        if not hostctx.is_live(context):
+            self.statusBar().showMessage(T("宿主不在 live 模式，读不到播放头"))
+            return
+        frame = int(context.get("frame") or 0) - int(self.document.anchor)
+        if frame < 0:
+            self.statusBar().showMessage(T("宿主播放头在文档起点之前"))
+            return
+        self.player.pause()
+        self.add_cue(frame)
+        self.statusBar().showMessage(T("已在宿主当前帧新建字幕句（%s）")
+                                     % docmod.format_tc(frame, self.document.fps))
 
     def _mode_changed(self, _index: int) -> None:
         if self._loading:
@@ -3037,26 +3159,41 @@ class MainWindow(QMainWindow):
                  for item in shown]
         if len(diffs) > len(shown):
             lines.append(T("… 还有 %d 处") % (len(diffs) - len(shown)))
+        style_diffs = [item for item in diffs if item.get("readonly")]
+        host_diffs = [item for item in diffs if not item.get("readonly")]
         box = QMessageBox(self)
         box.setWindowTitle(T("宿主与文档不一致"))
         box.setIcon(QMessageBox.Warning)
         box.setText(T("发现 %d 处差异。要以哪边为准？") % len(diffs))
-        box.setInformativeText(T("以宿主为准会改文档（块模式的文本差异不套用）；"
-                               "以文档为准则继续，发布时按文档覆盖。"))
+        box.setInformativeText(
+            T("以宿主为准会改文档（块模式的文本差异不套用）；以文档为准只补剪辑标记。")
+            + T("样式差异不自动套用，可用“按文档修宿主样式”写回。"))
         box.setDetailedText("\n".join(lines))
         doc_button = box.addButton(T("以文档为准"), QMessageBox.AcceptRole)
         host_button = box.addButton(T("以宿主为准"), QMessageBox.ActionRole)
+        host_button.setEnabled(bool(host_diffs))
+        style_button = None
+        if style_diffs:
+            style_button = box.addButton(T("按文档修宿主样式"), QMessageBox.ActionRole)
         cancel_button = box.addButton(T("取消"), QMessageBox.RejectRole)
         box.setDefaultButton(doc_button)
         box.exec()
-        if box.clickedButton() is cancel_button:
+        clicked = box.clickedButton()
+        if clicked is cancel_button:
             return False
-        if box.clickedButton() is host_button:
+        if clicked is style_button:
+            try:
+                fixed = publish.apply_style_to_host(self.kino, style_diffs)
+            except KinoError as error:
+                self.statusBar().showMessage(T("修宿主样式失败：%s") % error.message)
+                return False
+            self.statusBar().showMessage(T("已按文档修正 %d 层的样式") % fixed)
+        elif clicked is host_button:
             applied = publish.apply_host(self.document, diffs)
             self.dirty = True
             self._refresh_all()
             self.statusBar().showMessage(T("已按宿主更新 %d 处（块模式文本未改）") % applied)
-        elif box.clickedButton() is doc_button:
+        elif clicked is doc_button:
             fixed = publish.remark_titles(self.kino, self.document)
             if fixed:
                 self.statusBar().showMessage(T("已按文档补写 %d 条剪辑标记") % fixed)

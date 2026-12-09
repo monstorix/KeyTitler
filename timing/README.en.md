@@ -297,7 +297,7 @@ The bar is a layer shared within the block, so keyframes are computed per block,
 **Variety-style "one bar per cue"** (the plate appearing/disappearing with each cue) is **not implemented** and is on the backlog: it would double the layer count
 and force the block cue limit down to 10; it will be done when there is a real variety requirement.
 
-**Self-healing at publish** (each publish starts by reconciling the host):
+**Self-healing at publish** (each publish starts by reconciling the host; the menu can also check manually):
 
 | Situation in the host | Handling at publish |
 |---|---|
@@ -329,9 +329,23 @@ When a block has been deleted you cannot rebuild "from host style" (there is no 
 - Old documents are rebuilt once on their first publish (no fingerprint was recorded before), after which the fingerprint decides.
 - Per-cue mode: one clip per cue, the style is on the clip, there is no "copy" to rebuild, and this button is not needed.
 
-**Known boundary**: the command layer cannot read layer parameters (`title.layer_list` only gives text/visible/name), so "push a fixed-up layer 1
-in the host down to the remaining layers" cannot be done; for now it relies on **republishing** so the copies get recreated from the base layer. To do real templates where you
-"design one → copy N times", Kinoklip would need `clip.duplicate` or layer parameter reading (already on the backlog).
+**Style check** (Kinoklip 1.16.1 and later): `title.layer_list --params` reads the effective font, size, color, position,
+outline, shadow, and background. The desk's "Check host" compares text-layer styles against the current template:
+text/timing differences can be taken from the document or the host; style differences are read-only and have a separate
+"Fix host style from document" action (layers with animation keyframes are skipped).
+This is still not "push layer 1's style to all other layers": copying styles in bulk needs `clip.duplicate` (on the backlog),
+so copies are still recreated from the base layer at publish.
+
+**Host context**
+
+When connected in live mode, the status bar refreshes the host playhead and selection count once a second
+(read-only `session.info`; nothing is written). The Subtitle menu has two explicit actions:
+
+- **Locate the title selected in the host**: selects the list row only; it does not move the host playhead.
+- **New subtitle cue at the host playhead**: starts a cue at the host playhead and inserts it in time order.
+
+The actions are disabled outside live mode or while disconnected; three consecutive poll failures stop the timer
+without disturbing publish.
 
 ## Subtitle styles (dialog) and templates
 

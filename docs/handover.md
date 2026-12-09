@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **810** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **818** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -33,6 +33,7 @@ timing/
     canvas.py        画布（选中/拖动/缩放/对齐/工具/撤销）
     objecttable.py   统一对象表模型（字幕句 + 图文卡 + 外部标题）
     cardui.py        图文卡编辑对话框与卡片控制器
+    hostctx.py       session.info 的 live 上下文解析（播放头/选择/撤销）
     timeline_sync.py 时间线同步对话框（声音/波形/接管）
     takeoverdlg.py   从时间线接管标题的勾选对话框
     templatelib.py   统一模板库（字幕+图文卡，缩略图/套用/新建卡/派生/导入导出）
@@ -50,7 +51,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   810 项无界面自检（FakeKino）
+  tests/selftest.py                   818 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -87,8 +88,9 @@ docs/ 与 README.md                    仓库根文档
    最后 `publish_cards()` 发定时图文卡（M1/M2 做 static/scroll/pages；见 `docs/timed-cards-design.md`）；
 6. 自愈：`validate_published()` 用 `clip.list` 校对，宿主里被删的剪辑退回未发布；
    `block_layer_state()` 判断基础层/副本是否还在；
-   UI 在发布前调用 `check_host()` 轻对账：只比文档记录过的剪辑（存在/标记/时间/文本/
-   卡片字段），差异先提示，可选以文档或宿主为准（M5.4）；
+   UI 在发布前调用 `check_host()` 轻对账：比文档记录过的剪辑（存在/标记/时间/文本/
+   卡片字段）与文本层样式参数；样式差异只读，可显式“按文档修宿主样式”写回；
+   另有宿主上下文轮询（播放头/选择/撤销位置）与“定位选中标题/在宿主当前帧新建”两个动作；
 7. 报告：steps/added/updated/skipped/blocks/nameplates/statics/plates/cards/errors/notes。
 
 **不变量**：
@@ -185,7 +187,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 810 项，全绿才提交
+python3 -B tests/selftest.py           # 818 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -277,7 +279,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   `docs/workflow-migration-review.md`（见 `docs/timed-cards-design.md`）。
 - M5 融合：M5.1（台词/图文卡统一列表）、M5.2（模板 `usage` + 用户目录优先）、
   M5.3（发布写 `titlefx:` 剪辑名、扫描外部标题、只读行、接管为字幕/卡片）、
-  M5.4（轻对账：发布前/菜单检查可读字段，差异先提示，以文档或宿主为准）已完成；
+  M5.4（轻对账：发布前/菜单检查可读字段与样式，差异先提示，可写回）已完成；
   剩 M5.5 工程 JSON 深度读取（可选，默认关闭）。边界见
   `docs/timeline-sync-review.md`。
 - **W1 批量接管**（2026-12-05 已完成）：`文件 → 从时间线接管…` 扫描 V2+ 未记录标题
@@ -325,7 +327,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 810 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 818 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；

@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **810** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **818** items, all green).
 
 ## 1. What the project is
 
@@ -33,6 +33,7 @@ timing/
     canvas.py         canvas (select/drag/scale/align/tools/undo)
     objecttable.py    unified object table model (subtitle cues + graphic cards + external titles)
     cardui.py         graphic-card edit dialog and card controller
+    hostctx.py        live context parsing from session.info (playhead/selection/undo)
     timeline_sync.py  timeline sync dialog (sound/waveform/takeover)
     takeoverdlg.py    checkbox dialog for taking over titles from the timeline
     templatelib.py    unified template library (subtitles + graphic cards; thumbnails/apply/new card/derive/import-export)
@@ -50,7 +51,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   810 headless self-tests (FakeKino)
+  tests/selftest.py                   818 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -87,8 +88,10 @@ docs/ and README.md                   repository-root docs
    finally `publish_cards()` publishes timed graphic cards (M1/M2 do static/scroll/pages; see `docs/timed-cards-design.md`);
 6. self-heal: `validate_published()` checks against `clip.list`, and clips deleted in the host are returned to unpublished;
    `block_layer_state()` determines whether the base layer/copy still exists;
-   before publishing the UI calls `check_host()` for a light reconcile: it compares only clips recorded in the document (existence/marker/time/text/
-   card fields), prompts on differences first, and can optionally take the document or the host as authoritative (M5.4);
+   before publishing the UI calls `check_host()` for a light reconcile: it compares clips recorded in the document (existence/marker/time/text/
+   card fields) plus text-layer style parameters; style differences are read-only and can be written back explicitly with
+   "Fix host style from document"; the UI also polls host context (playhead/selection/undo) and offers
+   "locate the host-selected title" / "new cue at the host playhead";
 7. report: steps/added/updated/skipped/blocks/nameplates/statics/plates/cards/errors/notes.
 
 **Invariants**:
@@ -185,7 +188,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 810 items, all green before committing
+python3 -B tests/selftest.py           # 818 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -277,7 +280,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
   `docs/workflow-migration-review.md` (see `docs/timed-cards-design.md`).
 - M5 convergence: M5.1 (unified list of cues/graphic cards), M5.2 (template `usage` + user directory priority),
   M5.3 (publish writes `titlefx:` clip names, scan external titles, read-only rows, take over as subtitle/card),
-  M5.4 (light reconcile: readable fields before publish/menu check, prompt on differences first, document or host as authoritative) are done;
+  M5.4 (light reconcile: readable fields and styles before publish/menu check, prompt on differences first, optional write-back) are done;
   remaining M5.5 deep project-JSON reading (optional, off by default). Boundaries: see
   `docs/timeline-sync-review.md`.
 - **W1 batch takeover** (done 2026-12-05): `File → Take over from timeline…` scans V2+ unrecorded titles
@@ -325,7 +328,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 810 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 818 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";

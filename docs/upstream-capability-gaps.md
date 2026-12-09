@@ -4,6 +4,8 @@
 
 基线：Kinoklip `f5eb82ca`，KeyTitler `edb256a`。
 
+> 2026-12-09 补记：Kinoklip 1.16.1 已加入标题层参数、播放头/选择、原生字幕 cue、批处理和可检查撤销。本文保留为当时的缺口基线；最新核实与适配方案见 [upstream-1.16-assessment.md](upstream-1.16-assessment.md)。
+
 KeyTitler 通过 MCP 在外围控制 Kinoklip，不嵌入、不注册面板、不改宿主源码。
 所以这份报告不按功能模块铺开，只按一件事组织：
 

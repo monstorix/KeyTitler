@@ -111,12 +111,22 @@ def scan_tool_titles(kino, document, candidates=None) -> list:
     return scan_titles(kino, document, marked_only=True, candidates=candidates)
 
 
-def read_title_layers(kino, clip_id: int) -> list:
-    """可见文本层（含 id/文本）；形状层与隐藏层跳过。"""
+def read_title_layers(kino, clip_id: int, with_params: bool = False) -> list:
+    """可见文本层（含 id/文本）；形状层与隐藏层跳过。
+
+    with_params 走 1.16 的 `title.layer_list --params`，带上该层的有效参数；
+    旧宿主不认这个选项时退回到不带参数的调用，读不到样式而不是报错。
+    """
     try:
-        data = kino.call("title.layer_list", clip=clip_id)
+        data = kino.call("title.layer_list", clip=clip_id, params=True) \
+            if with_params else kino.call("title.layer_list", clip=clip_id)
     except KinoError:
-        return []
+        if not with_params:
+            return []
+        try:
+            data = kino.call("title.layer_list", clip=clip_id)
+        except KinoError:
+            return []
     layers = []
     for item in data.get("layers") or []:
         if item.get("kind") != "text" or not item.get("visible", True):
@@ -124,7 +134,10 @@ def read_title_layers(kino, clip_id: int) -> list:
         text = str(item.get("text") or "").strip()
         if not text:
             continue
-        layers.append({"layer": int(item.get("layer") or 0), "text": text})
+        row = {"layer": int(item.get("layer") or 0), "text": text}
+        if with_params and isinstance(item.get("params"), dict):
+            row["params"] = dict(item["params"])
+        layers.append(row)
     return layers
 
 
@@ -143,7 +156,8 @@ def _opacity_keys(kino, clip_id: int, layer: int) -> list:
     return []
 
 
-def title_cue_specs(kino, clip: dict, include_unkeyed: bool = False) -> list:
+def title_cue_specs(kino, clip: dict, include_unkeyed: bool = False,
+                    with_params: bool = False) -> list:
     """把一条标题剪辑读回句子：可见文本层 + layerOpacity 关键帧。
 
     返回绝对时间线帧的 [{start,end,text,layer}]；没有 layerOpacity 关键帧的层默认跳过。
@@ -152,7 +166,7 @@ def title_cue_specs(kino, clip: dict, include_unkeyed: bool = False) -> list:
     """
     clip_id = int(clip.get("id") or 0)
     out = []
-    for item in read_title_layers(kino, clip_id):
+    for item in read_title_layers(kino, clip_id, with_params=with_params):
         keys = _opacity_keys(kino, clip_id, item["layer"])
         spans = []
         start_at = None
@@ -168,14 +182,20 @@ def title_cue_specs(kino, clip: dict, include_unkeyed: bool = False) -> list:
         if not spans:
             continue
         for start, end in spans:
-            out.append({"start": int(start), "end": int(end),
-                        "text": item["text"], "layer": item["layer"]})
+            row = {"start": int(start), "end": int(end),
+                   "text": item["text"], "layer": item["layer"]}
+            if item.get("params") is not None:
+                row["params"] = item["params"]
+            out.append(row)
     if not out and include_unkeyed:
         start = int(clip.get("start") or 0)
         end = start + max(1, int(clip.get("duration") or 1))
-        for item in read_title_layers(kino, clip_id):
-            out.append({"start": start, "end": end,
-                        "text": item["text"], "layer": item["layer"]})
+        for item in read_title_layers(kino, clip_id, with_params=with_params):
+            row = {"start": start, "end": end,
+                   "text": item["text"], "layer": item["layer"]}
+            if item.get("params") is not None:
+                row["params"] = item["params"]
+            out.append(row)
     out.sort(key=lambda row: (row["start"], row["end"], row["layer"]))
     # 同一层同一句可能读到重复关键帧；按 (start,end,text) 去重
     unique = []
@@ -298,6 +318,126 @@ def expected_text(document, cue) -> str:
     return cue.text
 
 
+STYLE_COMPARE_KEYS = (
+    "font", "size", "color", "bold", "italic", "underline", "strikethrough",
+    "align", "anchor", "tracking", "lineSpacing",
+    "outlineColor", "outlineWidth", "shadow",
+    "bgEnabled", "bgColor", "bgOpacity", "textPosX", "textPosY",
+)
+STYLE_COLOR_KEYS = {"color", "outlineColor", "bgColor"}
+
+
+def _style_color(value) -> str:
+    text = str(value or "").strip().lower()
+    if text.startswith("#") and len(text) == 7:
+        return "#ff" + text[1:]
+    return text
+
+
+def _style_same(key: str, want, got) -> bool:
+    if key in STYLE_COLOR_KEYS:
+        return _style_color(want) == _style_color(got)
+    if isinstance(want, bool) or isinstance(got, bool):
+        return bool(want) == bool(got)
+    if isinstance(want, (int, float)) and isinstance(got, (int, float)):
+        return abs(float(want) - float(got)) <= 0.01
+    return str(want) == str(got)
+
+
+def _style_expected(element: dict) -> dict:
+    """模板文本元素的“应然”参数；空字体名不比较（宿主用自己的默认字体）。"""
+    out = {}
+    for key in tplmod.TEXT_KEYS:
+        if key not in element:
+            continue
+        value = element.get(key)
+        if key == "font" and not str(value or "").strip():
+            continue
+        out[key] = value
+    if element.get("x") is not None:
+        out["textPosX"] = element.get("x")
+    if element.get("y") is not None:
+        out["textPosY"] = element.get("y")
+    return out
+
+
+def _cue_style_element(document, cue) -> dict | None:
+    if not str(cue.style or "").strip():
+        return None
+    style = docmod.load_style(cue.style)
+    if not style:
+        return None
+    template = tplmod.normalize(style)
+    clip = (tplmod.clips(template) or [None])[0]
+    if not clip:
+        return None
+    for element in tplmod.clip_elements(template, clip):
+        if element.get("kind") == "text" and element.get("enabled", True):
+            return element
+    return None
+
+
+def style_changes(document, cue, params: dict | None) -> list:
+    """按当前文档模板比较宿主层参数；返回 [(字段, 文档值, 宿主值)]。"""
+    if not params:
+        return []
+    element = _cue_style_element(document, cue)
+    if element is None:
+        return []
+    expected = _style_expected(element)
+    out = []
+    for key in STYLE_COMPARE_KEYS:
+        if key not in expected or key not in params:
+            continue
+        want, got = expected[key], params[key]
+        if not _style_same(key, want, got):
+            out.append((key, want, got))
+    return out
+
+
+def apply_style_to_host(kino, diffs: list) -> int:
+    """把样式差异按文档值写回宿主；只处理样式行，返回修过的层数。"""
+    groups = {}
+    for diff in diffs:
+        if not diff.get("readonly") or not diff.get("params"):
+            continue
+        key = (int(diff.get("clip") or 0), int(diff.get("layer") or 0))
+        if key[0] <= 0 or key[1] < 0:
+            continue
+        groups.setdefault(key, {}).update(diff["params"])
+    fixed = 0
+    for (clip, layer), params in groups.items():
+        # Animated parameters belong to the keyframes, not to the static style;
+        # writing them back would flatten the animation.  If the host cannot
+        # tell us which parameters are animated, leave the layer alone.
+        try:
+            data = kino.call("title.layer_list", clip=clip, keyframes=True)
+        except KinoError:
+            continue
+        animated = set()
+        for item in data.get("layers") or []:
+            if int(item.get("layer") or 0) == layer:
+                animated = set((item.get("keyframes") or {}).keys())
+                break
+        values = []
+        for key, value in params.items():
+            if key == "text" or key in animated:
+                continue
+            if isinstance(value, bool):
+                text = "true" if value else "false"
+            elif isinstance(value, (int, float)):
+                text = ("%.4f" % float(value)).rstrip("0").rstrip(".")
+                text = text or "0"
+            else:
+                text = str(value)
+            values.append("%s=%s" % (key, text))
+        if not values:
+            continue
+        kino.call("title.layer_set", clip=clip, layer=layer, set=values)
+        fixed += 1
+    return fixed
+
+
 def inspect_host(kino, document) -> list:
     """轻对账：只比“本次文档里记录过、已发布”的对象，返回差异列表。
 
@@ -307,6 +447,13 @@ def inspect_host(kino, document) -> list:
     index = host_inventory(kino)
     anchor = int(document.anchor)
     diffs = []
+    layer_cache = {}
+
+    def layers_for(clip_id):
+        if clip_id not in layer_cache:
+            layer_cache[clip_id] = read_title_layers(kino, clip_id, with_params=True)
+        return layer_cache[clip_id]
+
     for position, cue in enumerate(document.cues):
         if not cue.clip:
             continue
@@ -335,24 +482,41 @@ def inspect_host(kino, document) -> list:
         want_text = expected_text(document, cue)
         if want_text:
             if document.mode != "block":
-                layers = read_title_layers(kino, key)
+                layers = layers_for(key)
                 host_text = layers[0]["text"] if layers else ""
                 if host_text != want_text:
                     diffs.append({"kind": "cue", "key": position, "clip": key,
                                   "label": T("第 %d 句") % (position + 1), "field": T("文本"),
                                   "document": want_text, "host": host_text or T("（空）")})
+                params = layers[0].get("params") if layers else None
+                layer_id = int(layers[0]["layer"]) if layers else 0
+                for style_key, want, got in style_changes(document, cue, params):
+                    diffs.append({"kind": "cue", "key": position, "clip": key,
+                                  "layer": layer_id, "field": T("样式 · %s") % style_key,
+                                  "document": str(want), "host": str(got),
+                                  "readonly": True,
+                                  "params": {style_key: want}})
             else:
-                specs = title_cue_specs(kino, clip)
+                specs = title_cue_specs(kino, clip, with_params=True)
                 found = next((row for row in specs if row["text"] == want_text), None)
                 if found is None:
                     diffs.append({"kind": "cue", "key": position, "clip": key,
                                   "label": T("第 %d 句") % (position + 1), "field": T("文本"),
                                   "document": want_text, "host": T("块内找不到这句")})
-                elif (found["start"], found["end"]) != (want_start, want_end):
-                    diffs.append({"kind": "cue", "key": position, "clip": key,
-                                  "label": T("第 %d 句") % (position + 1), "field": T("时间"),
-                                  "document": "%d-%d" % (want_start, want_end),
-                                  "host": "%d-%d" % (found["start"], found["end"])})
+                else:
+                    if (found["start"], found["end"]) != (want_start, want_end):
+                        diffs.append({"kind": "cue", "key": position, "clip": key,
+                                      "label": T("第 %d 句") % (position + 1), "field": T("时间"),
+                                      "document": "%d-%d" % (want_start, want_end),
+                                      "host": "%d-%d" % (found["start"], found["end"])})
+                    for style_key, want, got in style_changes(
+                            document, cue, found.get("params")):
+                        diffs.append({"kind": "cue", "key": position, "clip": key,
+                                      "layer": int(found["layer"]),
+                                      "field": T("样式 · %s") % style_key,
+                                      "document": str(want), "host": str(got),
+                                      "readonly": True,
+                                      "params": {style_key: want}})
     for card in document.cards:
         if not card.clip_ids:
             continue
@@ -397,6 +561,8 @@ def apply_host(document, diffs: list) -> int:
     missing, empty = T("缺失"), T("（空）")
     field_prefix = T("字段 %s").split("%s", 1)[0]
     for diff in diffs:
+        if diff.get("readonly"):
+            continue
         field, host = diff["field"], str(diff["host"])
         if diff["kind"] == "cue":
             position = int(diff["key"])
