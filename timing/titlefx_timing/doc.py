@@ -282,7 +282,8 @@ class Document:
     nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
     cards: list = field(default_factory=list)      # 定时图文卡（人名条/标题条/滚动字幕/公告）
     segments: list = field(default_factory=list)   # 节目单段落；空 = 隐式“全片”
-    card_lanes: int = 2         # 并排的图文轨数量（不够会自动加轨）
+    card_lanes: int = 2         # 并排的图文轨数量（旧字段；lane_slots 为空时用它推导）
+    lane_slots: dict = field(default_factory=dict)  # 图文车道槽位：aux/overlay/fullscreen
     card_clips: list = field(default_factory=list)  # 上次发布生成的卡片剪辑（用于清理）
     hidden_columns: list = field(default_factory=lambda: ["类型", "时长", "字数", "CPS"])
     latency_ms: int = 0
@@ -339,6 +340,9 @@ class Document:
                 "cues": [cue.to_json() for cue in self.cues]}
         if self.segments:
             data["segments"] = [segment.to_json() for segment in self.segments]
+        if self.lane_slots:
+            data["lane_slots"] = {str(key): int(value)
+                                  for key, value in self.lane_slots.items()}
         return data
 
     def save(self, path: str | None = None) -> str:
@@ -401,6 +405,9 @@ class Document:
         doc.cards = [Card.from_json(item) for item in data.get("cards") or []]
         doc.segments = [Segment.from_json(item) for item in data.get("segments") or []]
         doc.card_lanes = max(1, int(data.get("card_lanes") or 2))
+        doc.lane_slots = {str(key): max(0, int(value))
+                          for key, value in (data.get("lane_slots") or {}).items()
+                          if str(key) in ("aux", "overlay", "fullscreen")}
         doc.card_clips = [int(value) for value in data.get("card_clips") or []]
         doc.hidden_columns = list(data.get("hidden_columns") or ["类型", "时长", "字数", "CPS"])
         doc.latency_ms = int(data.get("latency_ms") or 0)

@@ -803,7 +803,8 @@ class _Session:
             return segmentation.strip_punctuation(cue.text)
         return cue.text
     
-    def mark(self, cue, style=None, clip: dict | None = None) -> None:
+    def mark(self, cue, style=None, clip: dict | None = None,
+             suppressed=None) -> None:
         """记住这次上屏的内容（含去标点后的文本、样式/特效指纹），供增量比对 。"""
         data = cue.snapshot()
         data["shown"] = self.shown(cue, clip)
@@ -811,6 +812,8 @@ class _Session:
             data["style_hash"] = docmod.style_hash(style)
             data["effects_hash"] = self.effects_hash(style, clip)
             data["structure_hash"] = self.structure_hash(style, clip)
+        if suppressed is not None:
+            data["suppressed"] = bool(suppressed)
         cue.pub = data
 
     def effects_hash(self, style: dict, clip: dict | None = None) -> str:
@@ -845,7 +848,8 @@ class _Session:
     # ---- 图层 ----
     def add_cue_layer(self, clip_id: int, cue, start: int, block_start: int,
                       duration: int, style: dict | None = None,
-                      text: dict | None = None, clip: dict | None = None) -> int:
+                      text: dict | None = None, clip: dict | None = None,
+                      suppressed: bool = False) -> int:
         """一句 = 基础层的副本 + 文本 + 显隐（及可选动画）关键帧。"""
         layer = self.call("title.layer_add", clip=clip_id, duplicate=0,
                           text=self.shown(cue, clip, text))
@@ -854,12 +858,13 @@ class _Session:
             raise KinoError("publish", T("title.layer_add 没有返回图层 id"))
         # 副本会连“隐藏”一起继承（基础层是藏着的），必须显式打开。
         self.call("title.layer_set", clip=clip_id, layer=layer_id, visible=True)
-        self.apply_cue_keys(clip_id, layer_id, cue, start, block_start, duration, style, text)
+        self.apply_cue_keys(clip_id, layer_id, cue, start, block_start, duration, style, text,
+                            suppressed=suppressed)
         return layer_id
 
     def apply_cue_keys(self, clip_id: int, layer_id: int, cue, start: int,
                        block_start: int, duration: int, style: dict | None = None,
-                       text: dict | None = None) -> None:
+                       text: dict | None = None, suppressed: bool = False) -> None:
         """关键帧：句间硬切（hold）；模板带了 `animation` 就加淡入/上滑/缩放。"""
         hold = "hold"
         anim = docmod.load_animation((style or {}).get("animation"))
@@ -877,6 +882,13 @@ class _Session:
         def key(param: str, at: int, value, interp: str) -> None:
             self.call("keyframe.set", clip=clip_id, layer=layer_id, param=param,
                       at=int(at), value=docmod.value_text(value), interp=interp)
+
+        if suppressed:
+            # v1：整句被更高车道的 suppress 卡覆盖 → 图层全程透明，不进/出动画。
+            if local_start > 0:
+                key("layerOpacity", block_at, 0, hold)
+            key("layerOpacity", cue_start, 0, hold)
+            return
 
         if local_start > 0:
             key("layerOpacity", block_at, 0, hold)
@@ -1408,6 +1420,7 @@ class _Session:
         @p apply_style 为 True（台子/文件为准）时先把新样式写到基础层；
         为 False（宿主为准）时基础层不动，副本直接按它复制。
         """
+        suppressed_cues = rundown.suppression_map(self.doc)["cues"]
         layers = self.call("title.layer_list", clip=clip_id).get("layers") or []
         # 只删“这些句子的旧副本”，用户手加的图层与模板 extras 全部保留。
         # 旧代码把非 0 文本层一律删掉，刷新一次就把人名/固定文本/手改图层吃光。
@@ -1433,12 +1446,13 @@ class _Session:
         block_start = group[0].start
         duration = max(1, max(cue.end for cue in group) - block_start)
         for cue in group:
+            suppressed = int(cue.uid) in suppressed_cues
             layer_id = self.add_cue_layer(clip_id, cue, start, block_start, duration, style,
-                                          text, clip)
+                                          text, clip, suppressed=suppressed)
             cue.clip = clip_id
             cue.layer = layer_id
             self.report.updated += 1
-            self.mark(cue, style, clip)
+            self.mark(cue, style, clip, suppressed=suppressed)
         # 副本插在基础层上方，会把底板顶到最上层；把底板压回最底
         if plate_id:
             self.ensure_plate_bottom(clip_id, plate_id)
@@ -1750,34 +1764,6 @@ def _lanes(cues: list, count: int) -> list:
     return out
 
 
-def _card_lane_index(cards: list, count: int) -> list:
-    """图文卡轨道分配：aux 在底、overlay 在中、fullscreen 在顶。
-
-    同一层放不下时才往下/往上找空轨；cards 已按时间、车道和优先级排过序，
-    因此高优先级卡会优先拿到更高的轨道。
-    """
-    count = max(1, int(count))
-    ends = [None] * count
-    out = []
-    for card in cards:
-        lane = rundown.lane_of(card)
-        if lane == "aux":
-            preferred = 0
-        elif lane == "fullscreen":
-            preferred = count - 1
-        else:
-            preferred = max(0, count - 2)
-        order = [preferred] + [index for index in range(count) if index != preferred]
-        chosen = next((index for index in order
-                       if ends[index] is None or card.start >= ends[index]), None)
-        if chosen is None:
-            chosen = min(range(count),
-                         key=lambda index: ends[index] if ends[index] is not None else -1)
-        ends[chosen] = card.end
-        out.append(chosen)
-    return out
-
-
 def _render_title(session: _Session, *, track: str, start: int, duration: int,
                   elements: list, base: dict | None, base_text: str,
                   text_of, preset: str = "", mark_label: str = "",
@@ -1854,11 +1840,23 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
     tracks = session.lane_tracks(base, len(tracks))
     chosen = [cue for cue in document.cues if session.cue_selected(cue)]
     todo = [cue for cue in chosen if cue.duration() > 0 and cue.text.strip()]
-    session.report.skipped = len(chosen) - len(todo)
-    lanes = _lanes(todo, len(tracks))
+    suppressed_cues = rundown.suppression_map(document)["cues"]
+    visible = [cue for cue in todo if int(cue.uid) not in suppressed_cues]
+    session.report.skipped = len(chosen) - len(visible)
+    # 被完整覆盖的逐条字幕：删旧剪辑、记下抑制状态，不占车道。
+    for cue in todo:
+        if int(cue.uid) not in suppressed_cues:
+            continue
+        if cue.clip:
+            session.delete_clip(int(cue.clip))
+        cue.clip, cue.layer, cue.block = 0, 0, 0
+        style = session.style(cue.style)
+        local_clip = clip or tplmod.clip_by_role(tplmod.normalize(style))
+        session.mark(cue, style, local_clip, suppressed=True)
+    lanes = _lanes(visible, len(tracks))
 
     ranges = {}
-    for cue, lane in zip(todo, lanes):
+    for cue, lane in zip(visible, lanes):
         ranges.setdefault(tracks[lane], []).append(
             (document.anchor + cue.start, document.anchor + cue.end))
     session.clear_retired()
@@ -1867,7 +1865,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
         session.report.notes.append(T("逐条模式：每句一个剪辑，样式直接改剪辑就行，重建发布不需要"))
 
     pending = []
-    for cue, lane in zip(todo, lanes):
+    for cue, lane in zip(visible, lanes):
         style = session.style(cue.style)
         local_clip = clip or tplmod.clip_by_role(tplmod.normalize(style))
         text_element, _extras, _plate = session.parts(style, clip=local_clip)
@@ -1947,6 +1945,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
 
 def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
     document = session.doc
+    suppressed_cues = rundown.suppression_map(document)["cues"]
     tracks = session.tracks()
     track = session.resolve_clip_track(clip_spec, lambda: tracks[0], T("字幕"))
     chosen = [cue for cue in document.cues if session.cue_selected(cue)]
@@ -2002,6 +2001,8 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
                                   and cue.pub.get("style") == cue.style
                                   and cue.pub.get("motion") == cue.motion
                                   and cue.pub.get("structure_hash") == structure
+                                  and bool(cue.pub.get("suppressed"))
+                                  == (int(cue.uid) in suppressed_cues)
                                   for cue in group))
         style_same = all((cue.pub or {}).get("style_hash") == digest for cue in group)
         effects_same = all((cue.pub or {}).get("effects_hash") == effects for cue in group)
@@ -2047,7 +2048,8 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
                     })
                     session.report.updated += 1
                 cue.block = index
-                session.mark(cue, style, clip_spec)
+                session.mark(cue, style, clip_spec,
+                             suppressed=int(cue.uid) in suppressed_cues)
             continue
 
         if pending:
@@ -2109,12 +2111,13 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
 
         for cue in group:
             # 一句 = 基础层的副本 + 文本 + 显隐关键帧
+            suppressed = int(cue.uid) in suppressed_cues
             layer_id = session.add_cue_layer(clip_id, cue, start, block_start, duration,
-                                             style, text, clip_spec)
+                                             style, text, clip_spec, suppressed=suppressed)
             cue.clip = clip_id
             cue.layer = layer_id
             cue.block = index
-            session.mark(cue, style, clip_spec)
+            session.mark(cue, style, clip_spec, suppressed=suppressed)
 
         # 副本会把底板顶到最上层；把底板压回最底（并重打底板的出入场）
         if plate_id:
@@ -2971,6 +2974,21 @@ def publish_cards(session: _Session) -> None:
     document = session.doc
     document.ensure_cue_uids()
     cards = [card for card in document.timed_cards() if session.card_selected(card)]
+    suppressed_cards = rundown.suppression_map(document)["cards"]
+    if suppressed_cards:
+        kept = []
+        for card in cards:
+            if int(card.id) not in suppressed_cards:
+                kept.append(card)
+                continue
+            for clip_id in card.clip_ids:
+                session.delete_clip(int(clip_id))
+                document.card_clips = [value for value in document.card_clips
+                                       if int(value) != int(clip_id)]
+            card.clip_ids = []
+            card.sig = ""
+            session.report.skipped += 1
+        cards = kept
     # 车道决定叠放顺序：aux < overlay < fullscreen；同车道低优先级在下、
     # 高优先级在上。重叠时 _lanes 会依次给它们不同轨道，于是“车道/优先级”
     # 真正影响宿主轨道，而不只是冲突提示。
@@ -2988,7 +3006,8 @@ def publish_cards(session: _Session) -> None:
         document.card_clips = []
         return
     try:
-        lanes = max(1, min(int(document.card_lanes or 1), len(cards)))
+        slots = rundown.lane_slots(document)
+        total = max(1, sum(slots.values()))
         # 先认领旧卡片所在轨：人名条/固定文本后来在上面加轨时，卡片不能被顶走。
         own = {int(value) for card in cards for value in card.clip_ids}
         holders = []
@@ -2997,11 +3016,21 @@ def publish_cards(session: _Session) -> None:
                 if any(int(clip.get("id") or 0) in own
                        for clip in session.kino.clip_list(name)):
                     holders.append(name)
-        auto_tracks = holders[-lanes:] if len(holders) >= lanes \
-            else session.card_tracks(lanes, own)
-        lane_index = _card_lane_index(cards, lanes)
+        auto_tracks = holders[-total:] if len(holders) >= total \
+            else session.card_tracks(total, own)
+        track_plan, track_notes = rundown.lane_track_plan(cards, auto_tracks, slots)
+        by_card = {int(item["card"].id): item for item in track_plan}
+        for note in track_notes:
+            if note["reason"] == "fallback":
+                session.report.notes.append(
+                    T("图文卡 %d：车道 %s 没有配置轨道，暂用 %s")
+                    % (note["card"], note["lane"], note["track"]))
+            else:
+                session.report.notes.append(
+                    T("图文卡 %d：车道 %s 池已满，暂用 %s（请先在节目单处理重叠）")
+                    % (note["card"], note["lane"], note["track"]))
         plans = []
-        for card, lane in zip(cards, lane_index):
+        for card in cards:
             template = docmod.load_card_template(card.template)
             if not template:
                 session.report.notes.append(
@@ -3025,7 +3054,8 @@ def publish_cards(session: _Session) -> None:
             if card.track:
                 track = session.require_track(card.track, T("图文卡"))
             else:
-                track = auto_tracks[lane]
+                planned = by_card.get(int(card.id))
+                track = planned["track"] if planned is not None else auto_tracks[0]
             start = max(0, int(document.anchor) + int(card.start))
             duration = int(card.end - card.start)
             if duration <= 0:

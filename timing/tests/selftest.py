@@ -2154,7 +2154,11 @@ def test_rundown_dock():
     application.processEvents()
     window._refresh_all()
     application.processEvents()
-    check("节目单常驻主界面", window.rundown_dock.isVisible()
+    check("节目单默认收起", not window.rundown_dock.isVisible(),
+          window.rundown_dock.isVisible())
+    window.rundown_dock.show()
+    application.processEvents()
+    check("节目单可按需展开", window.rundown_dock.isVisible()
           and window.rundown_dock.widget() is window.rundown_panel,
           window.rundown_dock.isVisible())
     titles = [window.rundown_panel.tree.topLevelItem(index).text(0)
@@ -4928,6 +4932,90 @@ def test_card_lanes():
           int(tracks["高"][1:]) > int(tracks["低"][1:]), tracks)
 
 
+def test_lane_pools():
+    print("车道到轨道池")
+    document = docmod.Document(fps=25.0)
+    check("默认车道槽位",
+          rundown.lane_slots(document) == {"aux": 0, "overlay": 1, "fullscreen": 1},
+          rundown.lane_slots(document))
+    document.card_lanes = 3
+    check("旧 card_lanes 推导全屏槽位",
+          rundown.lane_slots(document)["fullscreen"] == 2,
+          rundown.lane_slots(document))
+    document.lane_slots = {"aux": 1, "overlay": 2, "fullscreen": 1}
+    slots = rundown.lane_slots(document)
+    check("显式车道槽位优先",
+          slots == {"aux": 1, "overlay": 2, "fullscreen": 1}, slots)
+    pools = rundown.lane_pool_tracks(["V2", "V3", "V4", "V5"], slots)
+    check("连续轨切成车道池",
+          pools == {"aux": ["V2"], "overlay": ["V3", "V4"], "fullscreen": ["V5"]},
+          pools)
+    low = docmod.Card(id=1, kind="static", start=0, end=40, template="lower_third",
+                      lane_class="overlay", priority=10)
+    high = docmod.Card(id=2, kind="static", start=0, end=40, template="lower_third",
+                       lane_class="overlay", priority=90)
+    full = docmod.Card(id=3, kind="static", start=0, end=40, template="lower_third",
+                       lane_class="fullscreen")
+    plan, notes = rundown.lane_track_plan([full, high, low],
+                                          ["V2", "V3", "V4", "V5"], slots)
+    tracks = {int(item["card"].id): item["track"] for item in plan}
+    check("同车道高优先级在更高轨",
+          int(tracks[2][1:]) > int(tracks[1][1:]) and tracks[3] == "V5",
+          (tracks, notes))
+
+    path = tempfile.mktemp(suffix=".json")
+    try:
+        document.path = path
+        document.save()
+        loaded = docmod.Document.load(path)
+        check("车道槽位随文档保存", loaded.lane_slots == slots, loaded.lane_slots)
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def test_suppress_v1():
+    print("suppress 覆盖策略")
+    document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+    document.cues = [docmod.Cue(uid=1, start=0, end=20, text="被盖"),
+                     docmod.Cue(uid=2, start=25, end=45, text="保留")]
+    document.cards = [docmod.Card(id=1, kind="static", start=0, end=20,
+                                  template="lower_third", fields={"name": "公告"},
+                                  lane_class="fullscreen", conflict="suppress")]
+    kino = FakeKino(tracks=("V1", "V2"))
+    publish.publish(kino, document, "block", scope="all")
+    cue = document.cues[0]
+    keys = [item for item in kino.named("keyframe.set")
+            if int(item.get("clip") or 0) == cue.clip
+            and int(item.get("layer") or 0) == cue.layer
+            and item.get("param") == "layerOpacity"]
+    check("被覆盖字幕全程透明",
+          cue.clip > 0 and keys
+          and not any(int(item.get("value") or 0) == 100 for item in keys),
+          keys)
+    check("被覆盖字幕记下状态", (cue.pub or {}).get("suppressed") is True, cue.pub)
+    check("未覆盖字幕仍显示",
+          any(int(item.get("value") or 0) == 100
+              for item in kino.named("keyframe.set")
+              if int(item.get("clip") or 0) == document.cues[1].clip
+              and int(item.get("layer") or 0) == document.cues[1].layer
+              and item.get("param") == "layerOpacity"))
+
+    document = docmod.Document(fps=25.0, mode="block", style="broadcast")
+    document.cards = [
+        docmod.Card(id=1, kind="static", start=0, end=40, template="lower_third",
+                    fields={"name": "低"}, lane_class="overlay"),
+        docmod.Card(id=2, kind="static", start=0, end=40, template="lower_third",
+                    fields={"name": "高"}, lane_class="fullscreen", conflict="suppress"),
+    ]
+    kino = FakeKino(tracks=("V1", "V2"))
+    publish.publish(kino, document, "block", scope="card")
+    texts = [item.get("text") for item in kino.named("title.add")]
+    check("整卡覆盖时跳过低车道卡", "低" not in texts and "高" in texts, texts)
+    check("被覆盖卡不保留剪辑", not document.card_by_id(1).clip_ids,
+          document.card_by_id(1).clip_ids)
+
+
 def test_coexist():
     print("字幕/人名条/图文卡同显")
     document = make_doc("block", 2)
@@ -5649,6 +5737,8 @@ def main():
     test_rundown_dialog()
     test_cards()
     test_card_lanes()
+    test_lane_pools()
+    test_suppress_v1()
     test_slots_and_drivers()
     test_publish_scope()
     test_coexist()

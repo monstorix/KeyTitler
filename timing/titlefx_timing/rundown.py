@@ -16,6 +16,9 @@ LANES = ("subtitle", "overlay", "fullscreen", "aux")
 LANE_PRIORITY = {"subtitle": 50, "overlay": 60, "fullscreen": 80, "aux": 30}
 CONFLICT_VALUES = ("", "stack", "replace", "suppress", "error")
 MAX_RUN = 20
+# 图文车道从低到高；aux 是预留辅助层，默认不占轨。
+LANE_ORDER = ("aux", "overlay", "fullscreen")
+DEFAULT_LANE_SLOTS = {"aux": 0, "overlay": 1, "fullscreen": 1}
 
 
 @dataclass
@@ -125,6 +128,128 @@ def priority_of(card) -> int:
 def conflict_of(card) -> str:
     value = (getattr(card, "conflict", "") or "").strip()
     return value if value in CONFLICT_VALUES else ""
+
+
+# ---------------------------------------------------------------------------
+# 车道 → 宿主轨道池
+# ---------------------------------------------------------------------------
+
+def lane_slots(document) -> dict:
+    """图文车道槽位：显式 lane_slots 优先，否则按旧 card_lanes 推导。
+
+    只持久化车道顺序与槽位数，不持久化具体轨名，换工程仍可重新分配。
+    """
+    explicit = dict(getattr(document, "lane_slots", None) or {})
+    if explicit:
+        return {lane: max(0, int(explicit.get(lane) or 0)) for lane in LANE_ORDER}
+    total = max(1, int(getattr(document, "card_lanes", 1) or 1))
+    return {"aux": 0, "overlay": 1, "fullscreen": max(0, total - 1)}
+
+
+def lane_pool_tracks(tracks, slots) -> dict:
+    """把连续的图文轨按 aux → overlay → fullscreen 切成车道池。"""
+    ordered = list(tracks)
+    pools = {}
+    cursor = 0
+    for lane in LANE_ORDER:
+        count = max(0, int((slots or {}).get(lane) or 0))
+        pools[lane] = ordered[cursor:cursor + count]
+        cursor += count
+    return pools
+
+
+def lane_track_plan(cards, tracks, slots) -> tuple:
+    """给图文卡分配车道池内的轨道；返回 (计划, 提示)。
+
+    同车道重叠本来应被预检拦住；发布仍要能进行，所以池满时先借其他车道的
+    空轨，仍不够再复用最早结束的轨并记录 overflow。
+    """
+    ordered_tracks = list(tracks)
+    if not ordered_tracks:
+        return [], []
+    pools = lane_pool_tracks(ordered_tracks, slots)
+    rank = {lane: index for index, lane in enumerate(LANE_ORDER)}
+    ordered = sorted(cards, key=lambda card: (int(card.start),
+                                             rank.get(lane_of(card), 1),
+                                             priority_of(card), int(card.id)))
+    ends = {track: -1 for track in ordered_tracks}
+    plan, notes = [], []
+
+    for card in ordered:
+        lane = lane_of(card)
+        start = int(card.start)
+        candidates = list(pools.get(lane) or [])
+        chosen = None
+        fallback = False
+        if not candidates:
+            # 该车道没有配置轨道：先借叠加，再借全屏。
+            for backup in ("overlay", "fullscreen"):
+                borrowed = pools.get(backup) or []
+                chosen = next((track for track in borrowed if ends[track] <= start), None)
+                if chosen is not None:
+                    fallback = True
+                    break
+        if chosen is None and candidates:
+            chosen = next((track for track in candidates if ends[track] <= start), None)
+        if chosen is None:
+            # 本车道池满：借其他车道的空轨，优先最上面。
+            spare = [track for track in reversed(ordered_tracks)
+                     if track not in candidates and ends[track] <= start]
+            if spare:
+                chosen = spare[0]
+                fallback = True
+        if chosen is None:
+            pool = candidates or list(ordered_tracks)
+            chosen = min(pool, key=lambda track: ends[track])
+            notes.append({"card": int(card.id), "lane": lane, "track": chosen,
+                          "reason": "overflow"})
+        elif fallback:
+            notes.append({"card": int(card.id), "lane": lane, "track": chosen,
+                          "reason": "fallback"})
+        ends[chosen] = int(card.end)
+        plan.append({"card": card, "lane": lane, "track": chosen,
+                     "fallback": fallback})
+    return plan, notes
+
+
+def suppression_map(document) -> dict:
+    """被更高车道 suppress 卡**完整覆盖**的对象。
+
+    v1 只处理完整覆盖；部分重叠仍交给预检提示，避免发布时拆剪辑。
+    返回 {"cues": set(uid), "cards": set(id)}。
+    """
+    cues, cards = set(), set()
+    suppressors = [card for card in document.timed_cards()
+                   if conflict_of(card) == "suppress"]
+    if not suppressors:
+        return {"cues": cues, "cards": cards}
+
+    def covered(card, pool) -> bool:
+        for suppressor in pool:
+            if suppressor is card:
+                continue
+            if (priority_of(suppressor) > priority_of(card)
+                    and int(suppressor.start) <= int(card.start)
+                    and int(card.end) <= int(suppressor.end)):
+                return True
+        return False
+
+    for card in document.timed_cards():
+        if covered(card, suppressors):
+            cards.add(int(card.id))
+    # 被更高层盖住的 suppress 卡不应继续盖别人。
+    effective = [card for card in suppressors if int(card.id) not in cards]
+    cues.clear()
+    for cue in document.cues:
+        if cue.duration() <= 0:
+            continue
+        for card in effective:
+            if (priority_of(card) > LANE_PRIORITY["subtitle"]
+                    and int(card.start) <= int(cue.start)
+                    and int(cue.end) <= int(card.end)):
+                cues.add(int(cue.uid))
+                break
+    return {"cues": cues, "cards": cards}
 
 
 def _effective_style(document, cue) -> str:

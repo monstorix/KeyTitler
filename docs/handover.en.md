@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **915** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **927** items, all green).
 
 ## 1. What the project is
 
@@ -54,7 +54,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   915 headless self-tests (FakeKino)
+  tests/selftest.py                   927 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -199,7 +199,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 915 items, all green before committing
+python3 -B tests/selftest.py           # 927 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -347,7 +347,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 915 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 927 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -356,7 +356,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-09 · rundown P1 completion)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2 and the rundown dock Phase 3 are complete; `cd timing && python3 -B tests/selftest.py` passes 915 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, and Phase 3.5 (dock relief + lane pools/suppress foundation) are complete; `cd timing && python3 -B tests/selftest.py` passes 927 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -368,19 +368,21 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Same-day P2-A1 (operable rundown): added row-level "change time" (whole cue runs shift together, cards get start/end), per-segment cue/card/conflict/unpublished stats, and toolbar/context-menu entries; `set_entry_time` centralizes mutation and snapshot timing, self-tests 879→884.
 - Same-day P2-A2 (segment publishing): `publish(..., segment=id)` handles only the segment's subtitles and graphic cards; `preflight` gained `segment_id`; the rundown toolbar/context menu gained "Publish segment"; mode/anchor/track changes are refused with a full-publish hint. Verified on a real 1.16.1 blank project that two segments do not affect each other and were rolled back, self-tests 884→894.
 - Same-day P2-A3 (drag/ripple): `RundownTree` handles internal drops, `move_entry_with_ripple` shifts the rest of the segment, and the toolbar has "Ripple after move"; self-tests 894→897.
-- Same-day P2-A4 (lane-aware tracks): `_card_lane_index` assigns card tracks by lane class and priority instead of pure interval coloring; self-tests 897→899.
+- Same-day P2-A4 (lane-aware tracks): the earlier `_card_lane_index` assigned card tracks by lane class and priority instead of pure interval coloring (now replaced by `lane_track_plan`); self-tests 897→899.
 - Same-day P2-A5 (rundown CSV): `rundown_csv_rows` exports segments/items and `segments_from_csv` imports segment definitions with dedupe and overlap checks; self-tests 899→902.
 - New architecture Phase 1 (2026-12-09): `data/insert_types.json` + `MainWindow.insert_type` + "+ New" toolbar menu. Cue types create a 0-frame placeholder cue; card types open `CardDialog` immediately with template/lane/default duration; items inserted outside segments stay unassigned. Rundown shows empty/zero-length cues as "To be cued". Self-tests 902→907.
 - New architecture Phase 2 (2026-12-09): main window shows the current segment (follows playhead), a segment jump combo, "Publish segment", and a segment column in the unified table. Self-tests 907→910.
 - New architecture Phase 3 (2026-12-09): `RundownPanel` and `RundownDialog` are split; the rundown lives in a bottom `QDockWidget` of the main window, toggled from the View menu, while the standalone window remains. The unified table sorts by segment (unassigned last) and merges the segment column across consecutive rows. Self-tests 910→915.
+- Phase 3.5 (2026-12-09): the rundown dock now starts collapsed and is opened on demand from the View menu. `Document.lane_slots` plus `rundown.lane_slots / lane_pool_tracks / lane_track_plan` allocate cards into fixed aux→overlay→fullscreen track pools; `rundown.suppression_map` and the publisher implement suppress v1 (fully covered cues become transparent, fully covered cards are skipped). Self-tests 915→927.
+- UI direction: switch the shell to "Cueing / Arrangement" workspaces; the graphics entry becomes an Arrangement filter. The Phase 4 lane timeline remains a design only.
 - Key entry points:
   - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`, `RundownDialog` (standalone window shell), `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownPanel._apply_filter / _expanded_changed`;
   - `timing/titlefx_timing/publish.py`: `publish(..., segment=)`, `_resolve_segment`, `_Session.cue_selected / card_selected`;
-  - `timing/titlefx_timing/rundown.py`: `preflight(..., segment_id=)`;
+  - `timing/titlefx_timing/rundown.py`: `preflight(..., segment_id=)`, `lane_slots / lane_pool_tracks / lane_track_plan`, and `suppression_map`;
   - `timing/titlefx_timing/ui.py`: `MainWindow.rundown_dock / _rundown_dock_visibility`, `_update_segment_spans`, and the `rundown.segment_issues` gate in `do_publish`;
   - `timing/tests/selftest.py::test_rundown_dialog`.
 - Suggested next steps:
   1. Manual UI re-check: click fix time / change lane / confirm cover in the rundown conflict panel, then publish and check host clips, track occupancy, and undo step count; this round already covered the main path with equivalent document actions plus real publishes;
   2. Optional: add ID/lane columns to the conflict panel and warn about segment overlaps on save (currently only publishing is blocked);
-  3. Phase 3 is complete (rundown dock + segment grouping); next is `suppress` coverage and a fixed lane→track pool, or a manual UI pass over the dock interactions.
+  3. Phase 3.5 is complete (dock relief + lane pools + suppress v1); next is the Phase 4 arrangement workspace skeleton and the horizontal lane timeline, starting with the workspace switch and insert palette.
 - Note: do not trust this file for commit status; check `git status` and `git log` first.

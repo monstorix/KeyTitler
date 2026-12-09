@@ -1098,6 +1098,7 @@ class MainWindow(QMainWindow):
         self.rundown_dock.setAllowedAreas(Qt.BottomDockWidgetArea | Qt.TopDockWidgetArea)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.rundown_dock)
         self.resizeDocks([self.rundown_dock], [220], Qt.Vertical)
+        self.rundown_dock.hide()   # 打轴优先：节目单按需展开，不再常驻挤占表格与波形
         self.rundown_dock.visibilityChanged.connect(self._rundown_dock_visibility)
         toggle = self.rundown_dock.toggleViewAction()
         toggle.setText(T("节目单（主界面）"))
