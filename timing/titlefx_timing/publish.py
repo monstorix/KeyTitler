@@ -700,12 +700,19 @@ class _Session:
         self.force = False       # True = 换了模式：把上一次的剪辑整批删掉重 来
         self._media_pool = None  # media.list 缓存（节点合成底板用）
         self.replanned = False    # 记录的字幕轨被删/改号，重新选过轨
+        self.segment = None      # docmod.Segment；None = 整份文档
         if document.sanitize_tracks():
             self.replanned = True
             self.report.notes.append(
                 T("旧文档把画面轨记成了字幕轨，已改为自动选轨（不会动画面轨上的剪辑）"))
 
     # ---- 基础设施 ----
+    def cue_selected(self, cue) -> bool:
+        return self.segment is None or self.segment.contains(int(cue.start))
+
+    def card_selected(self, card) -> bool:
+        return self.segment is None or self.segment.contains(int(card.start))
+
     def call(self, command: str, **arguments) -> dict:
         self.report.steps += 1
         return self.kino.call(command, **arguments)
@@ -1235,7 +1242,8 @@ class _Session:
     def plate_spans(self) -> list:
         """字幕底板要盖住的区间：块模式按块，逐条模式按句。"""
         document = self.doc
-        timed = sorted([cue for cue in document.cues if cue.duration() > 0],
+        timed = sorted([cue for cue in document.cues
+                        if cue.duration() > 0 and self.cue_selected(cue)],
                        key=lambda cue: cue.start)
         if not timed:
             return []
@@ -1363,14 +1371,17 @@ class _Session:
                 existing.add(int(item.get("id") or 0))
         lost = 0
         for cue in self.doc.cues:
+            if not self.cue_selected(cue):
+                continue
             if cue.clip and int(cue.clip) not in existing:
                 cue.clip = 0
                 cue.layer = 0
                 cue.block = 0
                 cue.pub = None
                 lost += 1
-        self.doc.nameplate_clips = [value for value in self.doc.nameplate_clips
-                                    if int(value) in existing]
+        if self.segment is None:
+            self.doc.nameplate_clips = [value for value in self.doc.nameplate_clips
+                                        if int(value) in existing]
         return lost
 
     def block_layer_state(self, clip_id: int, plate: dict | None) -> tuple:
@@ -1644,6 +1655,8 @@ class _Session:
 
     def clear_retired(self) -> None:
         """整理/重断时合并掉的旧剪辑：发布时先删，别在时间线上留孤儿。"""
+        if self.segment is not None:
+            return
         for clip_id in sorted(set(self.doc.retired)):
             self.delete_clip(clip_id)
         self.doc.retired = []
@@ -1658,8 +1671,12 @@ class _Session:
         except KinoError:
             return
         for item in markers:
+            frame = int(item.get("frame") or 0)
+            local = frame - int(self.doc.anchor)
+            if self.segment is not None and not self.segment.contains(local):
+                continue
             if (item.get("name") or "").startswith(T("字幕块")):
-                self.call("marker.delete", at=int(item.get("frame") or 0))
+                self.call("marker.delete", at=frame)
 
     def marker(self, at: int, name: str) -> None:
         """块首标记：让句边界在时间线上也看得见（可在工具栏关掉）。"""
@@ -1807,8 +1824,9 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
     tracks = session.tracks()
     base = session.resolve_clip_track(clip, lambda: tracks[0], T("字幕"))
     tracks = session.lane_tracks(base, len(tracks))
-    todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
-    session.report.skipped = len(document.cues) - len(todo)
+    chosen = [cue for cue in document.cues if session.cue_selected(cue)]
+    todo = [cue for cue in chosen if cue.duration() > 0 and cue.text.strip()]
+    session.report.skipped = len(chosen) - len(todo)
     lanes = _lanes(todo, len(tracks))
 
     ranges = {}
@@ -1903,10 +1921,18 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
     track = session.resolve_clip_track(clip_spec, lambda: tracks[0], T("字幕"))
-    todo = [cue for cue in document.cues if cue.duration() > 0 and cue.text.strip()]
-    session.report.skipped = len(document.cues) - len(todo)
+    chosen = [cue for cue in document.cues if session.cue_selected(cue)]
+    todo = [cue for cue in chosen if cue.duration() > 0 and cue.text.strip()]
+    session.report.skipped = len(chosen) - len(todo)
     if not todo:
         return
+    if session.segment is not None:
+        clip_ids = {int(cue.clip) for cue in chosen if cue.clip}
+        mixed = [cue for cue in document.cues
+                 if cue.clip and int(cue.clip) in clip_ids and not session.cue_selected(cue)]
+        if mixed:
+            raise KinoError("segment_publish_mixed",
+                            T("段落发布遇到跨段共享剪辑，请改用整体发布"))
 
     start = document.anchor
     groups = rundown.block_groups(document, todo)
@@ -2916,8 +2942,12 @@ def publish_cards(session: _Session) -> None:
     """定时图文卡：人名条/标题条/滚动字幕/翻页公告。"""
     document = session.doc
     document.ensure_cue_uids()
-    cards = document.timed_cards()
+    cards = [card for card in document.timed_cards() if session.card_selected(card)]
     if not cards:
+        if session.segment is not None:
+            session.report.notes.append(
+                T("按段落发布：本段没有图文卡，未清理其他段落的卡片"))
+            return
         for clip_id in document.card_clips:
             session.delete_clip(int(clip_id))
         document.card_clips = []
@@ -2971,12 +3001,16 @@ def publish_cards(session: _Session) -> None:
         ranges = {}
         for _card, _template, _mode, track, start, duration in plans:
             ranges.setdefault(track, []).append((start, start + duration))
-        session.check_occupancy(ranges, document.card_clips)
+        # 段落发布时只把本段旧卡当作 own；其他段落的卡片必须被当作占用，避免覆盖。
+        session.check_occupancy(
+            ranges, own if session.segment is not None else document.card_clips)
         # 已不在任何卡里的旧剪辑先清掉；仍在用的按指纹决定是否重建。
-        active = {int(value) for card in cards for value in card.clip_ids}
-        for clip_id in document.card_clips:
-            if int(clip_id) not in active:
-                session.delete_clip(int(clip_id))
+        # 段落发布时无法把“已删除的卡片”映射回段落，因此只做本段内的清理。
+        if session.segment is None:
+            active = {int(value) for card in cards for value in card.clip_ids}
+            for clip_id in document.card_clips:
+                if int(clip_id) not in active:
+                    session.delete_clip(int(clip_id))
         published = []
         for card, template, mode, track, start, duration in plans:
             cue = None
@@ -3019,7 +3053,18 @@ def publish_cards(session: _Session) -> None:
             published.extend(built)
             if built:
                 session.report.cards += 1
-        document.card_clips = published
+        if session.segment is None:
+            document.card_clips = published
+        else:
+            # 保留其他段落的剪辑，以及本段里因模板缺失而未进入 plans 的旧剪辑。
+            planned = {int(plan[0].id) for plan in plans}
+            merged = [int(value) for value in document.card_clips
+                      if int(value) not in own]
+            for card in cards:
+                if int(card.id) not in planned:
+                    merged.extend(int(value) for value in card.clip_ids)
+            merged.extend(int(value) for value in published)
+            document.card_clips = list(dict.fromkeys(merged))
     except KinoError as error:
         session.report.errors.append(T("图文卡：%s") % error.message)
         session.report.notes.append(T("图文卡发布中止，字幕不受影响"))
@@ -3036,24 +3081,43 @@ def _undo_index(kino) -> int:
         return -1
 
 
+def _resolve_segment(document, segment):
+    """把段落 id 解析成 Segment；None 表示整份文档。"""
+    if segment is None:
+        return None
+    value = int(segment)
+    for item in rundown.effective_segments(document):
+        if int(item.id) == value:
+            return item
+    raise KinoError("unknown_segment", T("段落不存在：%s") % value)
+
+
 def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
             progress=None, rebuild: bool = False, force: bool = False,
-            scope: str | None = None) -> Report:
+            scope: str | None = None, segment=None) -> Report:
     scope = scope if scope in ("all", "subtitle", "nameplate", "card") else "all"
+    selected = _resolve_segment(document, segment)
+    segment_id = int(selected.id) if selected is not None else None
     docmod.apply_language(document.language or "zh-Hans")
     document.mode = mode or document.mode or "block"
     session = _Session(kino, document)
+    session.segment = selected
     session.report.undo_before = _undo_index(kino)
-    session.report.conflicts = rundown.preflight(document, scope=scope)
-    wants_subtitle = scope in ("all", "subtitle")
-    wants_nameplate = scope in ("all", "subtitle", "nameplate")
-    if wants_subtitle or wants_nameplate:
-        session.replan_tracks_if_stale()
+    session.report.conflicts = rundown.preflight(document, scope=scope,
+                                                 segment_id=segment_id)
+    chosen_cues = [cue for cue in document.cues if session.cue_selected(cue)]
+    has_cues = any(cue.duration() > 0 and cue.text.strip() for cue in chosen_cues)
+    wants_subtitle = scope in ("all", "subtitle") and (selected is None or has_cues)
+    wants_nameplate = scope in ("all", "subtitle", "nameplate") and selected is None
+    if selected is not None:
+        session.report.notes.append(
+            T("按段落发布：只更新本段字幕与图文卡；人名条、固定文本、辅助逐条、"
+              "动画底板与已删除孤儿剪辑未处理"))
     session.progress = progress
     session.rebuild = rebuild
     wants_card = scope in ("all", "card")
     # 轨道引用先校验（含会发布的 cue 样式与人名条）：缺轨时一条命令都不发，别删完旧剪辑才发现。
-    style_ids = ({cue.style or document.style for cue in document.cues
+    style_ids = ({cue.style or document.style for cue in chosen_cues
                   if cue.duration() > 0 and cue.text.strip()} or {document.style})
     if wants_subtitle:
         for style_id in style_ids:
@@ -3064,7 +3128,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
                     T("样式 %s 不支持连续字幕（driver=%s），仍按旧路径发布")
                     % (style_id, "/".join(tplmod.infer_driver(style))))
     has_speaker = any(cue.kind in ("sync", "live") and cue.speaker.strip()
-                      and cue.duration() > 0 for cue in document.cues)
+                      and cue.duration() > 0 for cue in chosen_cues)
     if wants_nameplate and document.nameplate and has_speaker:
         spec = docmod.nameplate_spec_for(document)
         session.validate_track_refs(spec)
@@ -3074,18 +3138,28 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
                 % "/".join(tplmod.infer_driver(spec)))
     # copies 是唯一真源，必须先于 force 判断：否则“块 → 逐条”切换时会沿用
     # 旧 mode 算出 force=False，旧块剪辑不删，新逐条剪辑叠上去变重影。
-    first_style = (session.style(document.cues[0].style or document.style)
-                   if document.cues else {})
+    first_cue = min(chosen_cues, key=lambda cue: (cue.start, cue.end, cue.uid)) \
+        if chosen_cues else None
+    first_style = (session.style(first_cue.style or document.style)
+                   if first_cue is not None else {})
     clip_spec = tplmod.clip_by_role(tplmod.normalize(first_style), "subtitle")
     copies = (clip_spec or {}).get("copies")
     if wants_subtitle and copies in ("per_block", "per_cue"):
         document.mode = "clips" if copies == "per_cue" else "block"
     session.report.mode = document.mode
+    moved = (document.anchor_published >= 0
+             and int(document.anchor_published) != int(document.anchor))
+    if selected is not None and (force or session.replanned or moved
+                                 or session.track_plan_stale()
+                                 or _representation_mismatch(document)):
+        raise KinoError(
+            "segment_publish_requires_full",
+            T("按段落发布需要整体发布：模式、锚点或轨道已经变化"))
+    if wants_subtitle or wants_nameplate:
+        session.replan_tracks_if_stale()
     if wants_subtitle:
         # 轨道被删/改号后，旧剪辑可能还挂在改名后的轨上：整批删掉重建，
         # 否则会继续 title.set 那些“换了轨”的剪辑，新记录的轨道名与实际不符。
-        moved = (document.anchor_published >= 0
-                 and int(document.anchor_published) != int(document.anchor))
         session.force = (force or session.replanned or moved
                          or _representation_mismatch(document))
         if moved:
@@ -3118,7 +3192,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
                 publish_clips(session, clip_spec)
         if wants_nameplate:
             publish_nameplates(session)
-        if wants_subtitle:
+        if wants_subtitle and selected is None:
             publish_statics(session, first_style)
             publish_aux_per_cue(session, first_style)
             publish_plate_media(session, first_style)

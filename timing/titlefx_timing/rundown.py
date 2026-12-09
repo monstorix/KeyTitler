@@ -232,12 +232,18 @@ def _in_scope(item, scope: str) -> bool:
     return True
 
 
-def preflight(document, entries=None, scope=None) -> list:
+def _in_segment(item, segment_id) -> bool:
+    """条目是否属于指定段落；segment_id=None 表示不限段落。"""
+    return segment_id is None or int(item.segment_id) == int(segment_id)
+
+
+def preflight(document, entries=None, scope=None, segment_id=None) -> list:
     """发布前冲突检查；只读文档，返回 error/warning 列表。
 
     scope 与发布范围一致：同车道 error 要求双方都在范围内，避免只发字幕时被
     卡片冲突挡住；跨层 warning 只要一方在范围内就保留，用于提示新发布内容会
     覆盖已有内容。explicit_error 视为显式约束，只要涉及本次发布对象就阻断。
+    segment_id 进一步把范围收窄到一个段落；跨段警告仍保留另一侧作为参照。
     """
     scope = (scope or "all").strip().lower()
     ordered = entries if entries is not None else items(document)
@@ -248,8 +254,8 @@ def preflight(document, entries=None, scope=None) -> list:
                 break
             if not (first.start < second.end and second.start < first.end):
                 continue
-            first_in = _in_scope(first, scope)
-            second_in = _in_scope(second, scope)
+            first_in = _in_scope(first, scope) and _in_segment(first, segment_id)
+            second_in = _in_scope(second, scope) and _in_segment(second, segment_id)
             if not (first_in or second_in):
                 continue
             start = max(first.start, second.start)

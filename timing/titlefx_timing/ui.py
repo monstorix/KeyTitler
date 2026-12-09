@@ -1634,10 +1634,10 @@ class MainWindow(QMainWindow):
         if target is None and self.current_external >= 0:
             target = self._external[self.current_external]
         # 只有字幕句跟随选中定位；卡片/外部标题只选中，不挪播放头。
-        if kind != "cue" or isinstance(target, dict):
+        if isinstance(target, dict):
             start, length = int(target.get("start") or 0), int(target.get("duration") or 0)
         elif target is not None:
-            start, length = target.start, target.duration()
+            start, length = int(target.start), int(target.duration())
         else:
             start, length = 0, 0
         if (kind == "cue" and target is not None and length > 0
@@ -3407,7 +3407,8 @@ class MainWindow(QMainWindow):
             lines.append(T("还有 %d 条…") % (len(problems) - 8))
         return "\n".join(lines)
 
-    def do_publish(self, rebuild: bool = False, scope: str | None = None) -> None:
+    def do_publish(self, rebuild: bool = False, scope: str | None = None,
+                   segment: int | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
         if scope is None:
             scope = "card" if self.workspace_mode == "graphics" else "subtitle"
@@ -3425,13 +3426,18 @@ class MainWindow(QMainWindow):
             return
         if scope in ("all", "subtitle"):
             segment_problems = rundown.segment_issues(self.document)
+            if segment is not None:
+                segment_problems = [
+                    problem for problem in segment_problems
+                    if (problem.first is not None and int(problem.first.id) == int(segment))
+                    or (problem.second is not None and int(problem.second.id) == int(segment))]
             if segment_problems:
                 self.open_rundown()
                 QMessageBox.critical(self, T("段落重叠"),
                                      T("段落范围重叠，已停止发布：") + "\n"
                                      + self._segment_text(segment_problems))
                 return
-        issues = rundown.preflight(self.document, scope=scope)
+        issues = rundown.preflight(self.document, scope=scope, segment_id=segment)
         errors = [issue for issue in issues if issue.level == "error"]
         warnings = [issue for issue in issues if issue.level == "warning"]
         if errors:
@@ -3466,7 +3472,8 @@ class MainWindow(QMainWindow):
 
         try:
             report = publish.publish(self.kino, self.document, self.mode_box.currentData(),
-                                     progress=progress, rebuild=rebuild, scope=scope)
+                                     progress=progress, rebuild=rebuild, scope=scope,
+                                     segment=segment)
         except KinoError as error:
             partial = getattr(error, "report", None)
             detail = partial.summary() if partial is not None else ""

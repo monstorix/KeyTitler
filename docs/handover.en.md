@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **884** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **894** items, all green).
 
 ## 1. What the project is
 
@@ -53,7 +53,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   884 headless self-tests (FakeKino)
+  tests/selftest.py                   894 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -198,7 +198,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 884 items, all green before committing
+python3 -B tests/selftest.py           # 894 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -286,8 +286,9 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Segmentation for English abbreviations (Mr.), word-level line-start prohibitions.
 - Portable OFX/DCTL paths (absolute path → project-relative).
 - One composition per block duplicates node graphs; consider a sharing scheme.
-- Rundown P0/P1 (2026-12-09): Segment / Card lane fields / conflict preflight / block grouping are in place (884 green); the P1 rundown window, in-panel fix time / change lane / confirm cover, filters and collapse persistence, and publish blocking on segment overlap are implemented. See `docs/rundown-p0-p1-design.md`.
-- Rundown P2-A1 (2026-12-09): row-level retime (whole cue runs shift together, cards get start/end), per-segment cue/card/conflict/unpublished stats, and toolbar/context-menu entries are in place; `set_entry_time` centralizes mutation and snapshot timing. Remaining P2: publish by segment, drag/ripple, host track mapping, rundown import/export.
+- Rundown P0/P1 (2026-12-09): Segment / Card lane fields / conflict preflight / block grouping are in place (894 green); the P1 rundown window, in-panel fix time / change lane / confirm cover, filters and collapse persistence, and publish blocking on segment overlap are implemented. See `docs/rundown-p0-p1-design.md`.
+- Rundown P2-A1 (2026-12-09): row-level retime (whole cue runs shift together, cards get start/end), per-segment cue/card/conflict/unpublished stats, and toolbar/context-menu entries are in place; `set_entry_time` centralizes mutation and snapshot timing.
+- Rundown P2-A2 (2026-12-09): segment publishing is in place (`publish(..., segment=id)` and the rundown's "Publish segment"); it updates only that segment's subtitles and graphic cards, refuses when the mode/anchor/tracks require a full publish, and does not handle nameplates, fixed text, per-cue auxiliary clips, animated plates or orphan clips of deleted cards. Verified on a real machine that two segments do not affect each other. Remaining P2: drag/ripple, host track mapping, rundown import/export.
 - Timed graphic cards: M1 (model + static/scroll), M2 (pages paging + transitions), M3 (the "Graphic cards" tab,
   edit dialog, four template sets), M4 (card bound to cue, save template as, `title_scroll` preset, card-level
   position override) are done; remaining: timeline dragging, real A/B paging. Template convergence and workflow assessment: see
@@ -342,7 +343,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 884 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 894 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -351,7 +352,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-09 · rundown P1 completion)
 
-- Status: rundown P1 interactions and P2-A operability are complete; `cd timing && python3 -B tests/selftest.py` passes 884 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1 interactions, P2-A operability and segment publishing are complete; `cd timing && python3 -B tests/selftest.py` passes 894 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -361,12 +362,15 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Same-day follow-up (this round): fixed overlapping cues being merged and thus missed by `preflight`; added `scope` filtering to `preflight` (same-lane errors require both items in the publish scope, cross-layer warnings require one), and `do_publish` plus the publish report now check by scope; added `test_rundown_scope`, self-tests 867→878.
 - Same-day real-machine verification (Kinoklip 1.16.1 dev `b0edba9`, blank project): subtitle block publish, per-cue text batch (`batch.run`, one undo step), card publish, publish after confirming a fullscreen cover, and `inspect_host` reconciliation all passed; `title.layer_list --params` read text/size back with 0 diffs. Found and fixed `clip.set` requiring an integer `clip` (a list was rejected, so `titlefx:` markers were missing); FakeKino now rejects lists, self-tests 878→879. All test clips were rolled back with `undo.undo`; the test project was not saved.
 - Same-day P2-A1 (operable rundown): added row-level "change time" (whole cue runs shift together, cards get start/end), per-segment cue/card/conflict/unpublished stats, and toolbar/context-menu entries; `set_entry_time` centralizes mutation and snapshot timing, self-tests 879→884.
+- Same-day P2-A2 (segment publishing): `publish(..., segment=id)` handles only the segment's subtitles and graphic cards; `preflight` gained `segment_id`; the rundown toolbar/context menu gained "Publish segment"; mode/anchor/track changes are refused with a full-publish hint. Verified on a real 1.16.1 blank project that two segments do not affect each other and were rolled back, self-tests 884→894.
 - Key entry points:
-  - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownDialog.apply_time / edit_time / _context_menu`, `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownDialog._apply_filter / _expanded_changed`;
+  - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownDialog.apply_time / edit_time / publish_segment / _context_menu`, `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownDialog._apply_filter / _expanded_changed`;
+  - `timing/titlefx_timing/publish.py`: `publish(..., segment=)`, `_resolve_segment`, `_Session.cue_selected / card_selected`;
+  - `timing/titlefx_timing/rundown.py`: `preflight(..., segment_id=)`;
   - `timing/titlefx_timing/ui.py`: `MainWindow._segment_text` and the `rundown.segment_issues` gate in `do_publish`;
   - `timing/tests/selftest.py::test_rundown_dialog`.
 - Suggested next steps:
   1. Manual UI re-check: click fix time / change lane / confirm cover in the rundown conflict panel, then publish and check host clips, track occupancy, and undo step count; this round already covered the main path with equivalent document actions plus real publishes;
   2. Optional: add ID/lane columns to the conflict panel and warn about segment overlaps on save (currently only publishing is blocked);
-  3. P2 remains out of scope: publish by segment, drag reorder, automatic ripple, host track remapping, rundown export/import.
+  3. P2 remains out of scope: drag reorder, automatic ripple, host track remapping, rundown export/import.
 - Note: do not trust this file for commit status; check `git status` and `git log` first.

@@ -441,6 +441,12 @@ class RundownDialog(QDialog):
         self.time_button.setEnabled(False)
         self.time_button.clicked.connect(self.edit_time)
         bar.addWidget(self.time_button)
+        self.publish_button = QPushButton(T("发布本段"), self)
+        self.publish_button.setToolTip(
+            T("只发布当前段落的字幕与图文卡，不移动其他内容。"))
+        self.publish_button.setEnabled(False)
+        self.publish_button.clicked.connect(self.publish_segment)
+        bar.addWidget(self.publish_button)
         self.check_button = QPushButton(T("冲突检查"), self)
         self.check_button.clicked.connect(self.check_conflicts)
         bar.addWidget(self.check_button)
@@ -607,6 +613,7 @@ class RundownDialog(QDialog):
         if current is not None:
             self._select_by_key(*current)
         self.time_button.setEnabled(self._selected_key() is not None)
+        self.publish_button.setEnabled(self._selected_segment_id() is not None)
         self._update_summary()
 
     def _filter_changed(self, _index: int) -> None:
@@ -729,6 +736,7 @@ class RundownDialog(QDialog):
     def _selection_changed(self) -> None:
         if self._syncing:
             return
+        self.publish_button.setEnabled(self._selected_segment_id() is not None)
         item = self.tree.currentItem()
         if item is None:
             self.delete_segment_button.setEnabled(False)
@@ -784,7 +792,9 @@ class RundownDialog(QDialog):
         menu = QMenu(self)
         if data[0] == "item":
             menu.addAction(T("改时间"), self.edit_time)
+            menu.addAction(T("发布本段"), self.publish_segment)
         elif data[0] == "segment":
+            menu.addAction(T("发布本段"), self.publish_segment)
             menu.addAction(T("编辑段落"), self.edit_segment)
             if self.document.segments:
                 menu.addAction(T("删除段落"), self.delete_segment)
@@ -821,6 +831,27 @@ class RundownDialog(QDialog):
                 return
 
     # ------------------------------------------------------------------ 操作
+    def _selected_segment_id(self):
+        item = self.tree.currentItem()
+        if item is None:
+            return None
+        data = item.data(0, Qt.UserRole)
+        if not data:
+            return None
+        if data[0] == "segment":
+            return int(data[1])
+        if data[0] == "item":
+            entry = self._entries.get((data[1], tuple(int(value) for value in data[2])))
+            return int(entry.segment_id) if entry is not None else None
+        return None
+
+    def publish_segment(self) -> None:
+        segment_id = self._selected_segment_id()
+        if segment_id is None:
+            return
+        self.main.do_publish(scope="all", segment=segment_id)
+        self.reload()
+
     def _current_entry(self):
         item = self.tree.currentItem()
         if item is None:

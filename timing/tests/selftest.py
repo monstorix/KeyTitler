@@ -85,6 +85,9 @@ class FakeKino:
     def project_info(self):
         return dict(self.info)
 
+    def session_info(self):
+        return {"mode": "file", "fps": 25.0, "name": self.info.get("name") or ""}
+
     def track_list(self):
         return [dict(item) for item in self.track_items]
 
@@ -4312,6 +4315,63 @@ def test_rundown_scope():
                                       ("cue_run", "cue_run"))
           and not has(nameplates, "error", "same_lane", ("card", "card")), nameplates)
 
+    segmented = docmod.Document(fps=25.0)
+    segmented.segments = [docmod.Segment(id=1, start=0, end=100),
+                          docmod.Segment(id=2, start=100, end=200)]
+    segmented.cues = [docmod.Cue(uid=1, start=10, end=50, text="一"),
+                      docmod.Cue(uid=2, start=40, end=80, text="二"),
+                      docmod.Cue(uid=3, start=110, end=150, text="三"),
+                      docmod.Cue(uid=4, start=140, end=180, text="四")]
+    pairs = {(tuple(issue.first.refs), tuple(issue.second.refs))
+             for issue in rundown.preflight(segmented, segment_id=1)
+             if issue.level == "error"}
+    check("段落预检只报本段错误", pairs == {((1,), (2,))}, pairs)
+
+
+def test_publish_segment():
+    print("按段落发布")
+    document = make_doc("block", 3)
+    document.segments = [docmod.Segment(id=1, name="A", start=0, end=100),
+                         docmod.Segment(id=2, name="B", start=100, end=200)]
+    first, second, third = document.cues
+    first_card = docmod.Card(id=1, kind="static", start=0, end=40,
+                             template="lower_third", fields={"name": "甲"})
+    second_card = docmod.Card(id=2, kind="static", start=120, end=160,
+                              template="lower_third", fields={"name": "乙"})
+    document.cards = [first_card, second_card]
+    kino = FakeKino(tracks=("V1", "V2"))
+    report = publish.publish(kino, document, "block", scope="all", segment=1)
+    check("段落发布只发本段字幕",
+          first.clip > 0 and second.clip > 0 and third.clip == 0,
+          (first.clip, second.clip, third.clip))
+    check("段落发布只发本段卡片",
+          bool(first_card.clip_ids) and not second_card.clip_ids,
+          (first_card.clip_ids, second_card.clip_ids))
+    check("段落发布报告", report.blocks == 1 and report.cards == 1 and not report.errors,
+          report.summary())
+    check("段落发布提示全局项", any("按段落发布" in note for note in report.notes),
+          report.notes)
+    first_state = (first.clip, second.clip, list(first_card.clip_ids))
+    report = publish.publish(kino, document, "block", scope="all", segment=2)
+    check("第二段发布不影响第一段",
+          (first.clip, second.clip, list(first_card.clip_ids)) == first_state
+          and third.clip > 0 and bool(second_card.clip_ids),
+          (first.clip, second.clip, first_card.clip_ids,
+           third.clip, second_card.clip_ids))
+    document.cues[0].block = 0
+    try:
+        publish.publish(kino, document, "block", scope="all", segment=2)
+        check("段落发布拒绝形态不一致", False, "没有抛")
+    except KinoError as error:
+        check("段落发布拒绝形态不一致",
+              error.code == "segment_publish_requires_full", error.code)
+    try:
+        publish.publish(kino, document, "block", scope="all", segment=2, force=True)
+        check("段落发布拒绝整体重建", False, "没有抛")
+    except KinoError as error:
+        check("段落发布拒绝整体重建", error.code == "segment_publish_requires_full",
+              error.code)
+
 
 def test_rundown_dialog():
     print("节目单窗口")
@@ -4363,6 +4423,9 @@ def test_rundown_dialog():
 
         def edit_card_from_rundown(self, index):
             self.edited = index
+
+        def do_publish(self, rebuild=False, scope=None, segment=None):
+            self.published = (rebuild, scope, segment)
 
     main = FakeMain()
     dialog = RundownDialog(main)
@@ -4460,6 +4523,11 @@ def test_rundown_dialog():
     dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
     check("选中段落禁用改时间", not dialog.time_button.isEnabled(),
           dialog.time_button.isEnabled())
+    check("选中段落启用发布本段", dialog.publish_button.isEnabled(),
+          dialog.publish_button.isEnabled())
+    dialog.publish_segment()
+    check("发布本段传入段落 id", getattr(main, "published", None) == (False, "all", 1),
+          getattr(main, "published", None))
 
     snaps.clear()
     card_entry = dialog._entries[("card", (2,))]
@@ -5369,6 +5437,7 @@ def main():
     test_rundown_blocks()
     test_rundown_conflicts()
     test_rundown_scope()
+    test_publish_segment()
     test_rundown_dialog()
     test_cards()
     test_slots_and_drivers()
