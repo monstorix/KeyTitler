@@ -793,7 +793,7 @@
   "确认接管": "Confirm takeover",
   "确认覆盖": "Confirm cover",
   "改为抑制": "Set to suppress",
-  "让高车道卡片在重叠区间隐藏低车道内容；不删除字幕。": "Let the higher-lane card hide lower-lane content during the overlap; subtitles are not deleted.",
+  "只在完整覆盖时可用；让高车道卡片隐藏低车道内容，不删除字幕。": "Available only for full coverage; let the higher-lane card hide lower-lane content without deleting subtitles.",
   "示例": "Sample",
   "示例：张三 · 记者": "Example: John Doe · Reporter",
   "程序化底板关键帧：%s": "Procedural plate keyframes: %s",

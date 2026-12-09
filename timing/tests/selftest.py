@@ -4778,7 +4778,7 @@ def test_rundown_dialog():
     panel.deleteLater()
 
     sup_doc = docmod.Document(fps=25)
-    sup_doc.cues = [docmod.Cue(uid=1, start=0, end=40, text="字幕")]
+    sup_doc.cues = [docmod.Cue(uid=1, start=12, end=28, text="字幕")]
     sup_doc.cards = [docmod.Card(id=9, kind="static", start=10, end=30,
                                  template="lower_third", lane_class="fullscreen")]
     panel = rundowndlg.ConflictDialog(sup_doc, rundown.preflight(sup_doc),
@@ -4790,6 +4790,20 @@ def test_rundown_dialog():
           sup_doc.card_by_id(9).conflict)
     check("抑制后不再提示覆盖", not rundown.preflight(sup_doc),
           rundown.preflight(sup_doc))
+    panel.deleteLater()
+
+    partial_doc = docmod.Document(fps=25)
+    partial_doc.cues = [docmod.Cue(uid=1, start=0, end=40, text="字幕")]
+    partial_doc.cards = [docmod.Card(id=9, kind="static", start=10, end=30,
+                                     template="lower_third", lane_class="fullscreen",
+                                     conflict="suppress")]
+    partial_issues = rundown.preflight(partial_doc)
+    check("部分覆盖仍提示不能隐藏",
+          any(issue.reason == "covers" for issue in partial_issues), partial_issues)
+    panel = rundowndlg.ConflictDialog(partial_doc, partial_issues, partial_doc.fps,
+                                      dialog, before_change=main._snapshot)
+    warning = next(issue for issue in panel.issues if issue.reason == "covers")
+    check("部分覆盖不能改为抑制", panel._suppress_target(warning) is None)
     panel.deleteLater()
 
     panel = rundowndlg.ConflictDialog(document, rundown.preflight(document),

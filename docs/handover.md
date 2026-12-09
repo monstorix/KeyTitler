@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **949** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **951** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   949 项无界面自检（FakeKino）
+  tests/selftest.py                   951 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -197,7 +197,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 949 项，全绿才提交
+python3 -B tests/selftest.py           # 951 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -356,7 +356,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 949 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 951 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -365,7 +365,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-09 · 节目单 P1 补齐）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界完成；`cd timing && python3 -B tests/selftest.py` 949 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界完成；`cd timing && python3 -B tests/selftest.py` 951 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -418,6 +418,8 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   字幕类建 0 帧锚点、图文类按落点打开卡片对话框；自检 940→946。
 - 同日 Phase 4e（吸附与边界）：拖拽吸附到句子/卡片边界、段落边界、播放头与语音起点，
   显示吸附虚线；单句字幕可拖边缘改时长，多句 run 仍整体平移；自检 946→949。
+- 同日 suppress 边界修正：`preflight` 只跳过**完整覆盖**的覆盖提示；部分重叠即使
+  标了 suppress 仍提示，冲突面板也不允许「改为抑制」，避免“提示消失但没隐藏”；自检 949→951。
 - 同日 UI 研判结论：主界面转向「打轴 / 编排」工作台切换；图文入口并入编排筛选；
   `lane_slots` 设置界面与真机手动复验留待后续。
 - 关键入口：

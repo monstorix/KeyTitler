@@ -367,6 +367,25 @@ def _in_segment(item, segment_id) -> bool:
     return segment_id is None or int(item.segment_id) == int(segment_id)
 
 
+def _cover_confirmed(document, first, second) -> bool:
+    """跨层覆盖是否已被显式确认，或可被 suppress 完整隐藏。"""
+    for entry in (first, second):
+        if entry.kind != "card":
+            continue
+        card = document.card_by_id(int(entry.refs[0]))
+        if card is None:
+            continue
+        if card.conflict == "replace":
+            return True
+        if card.conflict == "suppress":
+            other = second if entry is first else first
+            if (entry.priority > other.priority
+                    and int(entry.start) <= int(other.start)
+                    and int(other.end) <= int(entry.end)):
+                return True
+    return False
+
+
 def preflight(document, entries=None, scope=None, segment_id=None) -> list:
     """发布前冲突检查；只读文档，返回 error/warning 列表。
 
@@ -406,12 +425,8 @@ def preflight(document, entries=None, scope=None, segment_id=None) -> list:
             if policy == "stack":
                 continue
             lanes = {first.lane_class, second.lane_class}
-            if "fullscreen" in lanes:
-                cards = [document.card_by_id(int(item.refs[0]))
-                         for item in (first, second) if item.kind == "card"]
-                if any(card is not None and card.conflict in ("replace", "suppress")
-                       for card in cards):
-                    continue
+            if "fullscreen" in lanes and _cover_confirmed(document, first, second):
+                continue
             if "aux" in lanes:
                 issues.append(RundownIssue("warning", "aux", first.lane_class,
                                            first, second, start, end))

@@ -424,7 +424,7 @@ class ConflictDialog(QDialog):
         actions.addWidget(self.override_button)
         self.suppress_button = QPushButton(T("改为抑制"), self)
         self.suppress_button.setToolTip(
-            T("让高车道卡片在重叠区间隐藏低车道内容；不删除字幕。"))
+            T("只在完整覆盖时可用；让高车道卡片隐藏低车道内容，不删除字幕。"))
         self.suppress_button.clicked.connect(self._action_suppress)
         actions.addWidget(self.suppress_button)
         layout.addLayout(actions)
@@ -520,7 +520,12 @@ class ConflictDialog(QDialog):
             return None
         choice = max(cards, key=lambda entry: entry.priority)
         other = issue.second if choice is issue.first else issue.first
-        return choice if choice.priority > other.priority else None
+        if choice.priority <= other.priority:
+            return None
+        # v1 只支持完整覆盖；部分重叠请先改时间或换车道。
+        if int(choice.start) > int(other.start) or int(other.end) > int(choice.end):
+            return None
+        return choice
 
     def suppress_override(self, issue=None) -> None:
         choice = self._suppress_target(issue)
