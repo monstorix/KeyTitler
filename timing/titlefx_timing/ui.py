@@ -42,7 +42,8 @@ from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
                           ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
 from .timeline_sync import TimelineSyncDialog
-from .rundowndlg import (RundownDialog, RundownPanel, move_entry_with_ripple)
+from .rundowndlg import (RundownDialog, RundownPanel, move_entry_with_ripple,
+                         trim_cue_time)
 from .lanetimeline import InsertPalette, LaneTimeline
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
@@ -1294,6 +1295,8 @@ class MainWindow(QMainWindow):
         message = T("解码失败：检查 ffmpeg") if len(samples) == 0 else ""
         self.wave.set_media(samples, media.RATE, duration or (len(samples) / media.RATE), message)
         self.wave.set_starts(checkup.speech_starts(samples, media.RATE) if len(samples) else [])
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_snap_points(self.wave.starts)
         self.wave.set_document(self.document)
         self.frame_count = 0
         self.preview.set_message(T("预览取自时间线：先在 Kinoklip 打开粗剪并「获取时间轴声音」"))
@@ -1385,6 +1388,8 @@ class MainWindow(QMainWindow):
         duration = cut.frames / max(cut.fps, 1e-6)
         self.wave.set_media(samples, timeline.MIX_RATE, duration, "")
         self.wave.set_starts(checkup.speech_starts(samples, timeline.MIX_RATE))
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_snap_points(self.wave.starts)
         self.wave.set_document(self.document)
         self.dirty = True
         self._update_title()
@@ -1908,8 +1913,13 @@ class MainWindow(QMainWindow):
             if card is not None:
                 card.lane_class = lane
         if time_changed:
-            if move_entry_with_ripple(self.document, item, start, end,
-                                      ripple=ripple, before_change=before):
+            trim = (item.kind == "cue_run" and len(item.refs) == 1
+                    and (int(end) - int(start)) != (int(item.end) - int(item.start)))
+            if trim:
+                if trim_cue_time(self.document, item, start, end, before_change=before):
+                    changed = True
+            elif move_entry_with_ripple(self.document, item, start, end,
+                                        ripple=ripple, before_change=before):
                 changed = True
         if not changed:
             return

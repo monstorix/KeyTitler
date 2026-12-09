@@ -3122,7 +3122,7 @@ def test_timeline_edit():
     timeline = window.lane_timeline
     cue_item = next(item for item in timeline.items
                     if item.kind == "cue_run" and 11 in item.refs)
-    window._timeline_edited(cue_item, 5, 10, "", True)
+    window._timeline_edited(cue_item, 5, 15, "", True)
     card = document.card_by_id(7)
     check("时间线顺延移动字幕",
           (document.cues[0].start, document.cues[0].end,
@@ -3161,6 +3161,21 @@ def test_timeline_edit():
     window.insert_type("card_nameplate", frame=70, lane="fullscreen")
     check("图文落点新建用落点与车道",
           bool(calls) and calls[0][1] == "fullscreen" and calls[0][3] == 70, calls)
+    timeline.resize(600, 220)
+    check("时间线吸附句子与段落边界",
+          timeline._snap_frame(34) == 35 and timeline._snap_frame(101) == 100
+          and timeline._snap_frame(29) == 29,
+          (timeline._snap_frame(34), timeline._snap_frame(101),
+           timeline._snap_frame(29)))
+    timeline.set_snap_points([2.4])
+    check("时间线吸附语音起点", timeline._snap_frame(58) == 60,
+          timeline._snap_frame(58))
+    cue_item = next(item for item in timeline.items
+                    if item.kind == "cue_run" and 11 in item.refs)
+    window._timeline_edited(cue_item, 2, 8, "", False)
+    check("时间线拖边缘改单句时长",
+          (document.cues[0].start, document.cues[0].end) == (2, 8),
+          (document.cues[0].start, document.cues[0].end))
     window.dirty = False
     window.close()
     application.processEvents()

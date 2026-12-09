@@ -109,6 +109,8 @@ class LaneTimeline(QWidget):
         self._hover = None
         self._drag = None
         self._preview = None
+        self._snap_line = None
+        self.snap_points: list = []
         self.ripple = False
         self.setMinimumHeight(180)
         self.setMouseTracking(True)
@@ -172,6 +174,48 @@ class LaneTimeline(QWidget):
 
     def set_ripple(self, enabled: bool) -> None:
         self.ripple = bool(enabled)
+
+    def set_snap_points(self, times) -> None:
+        """语音段起点（秒），由主界面从波形同步过来。"""
+        self.snap_points = [max(0.0, float(value)) for value in times or []]
+
+    def _snap_candidates(self, exclude=None) -> set:
+        exclude = set(exclude or ())
+        frames = {0, int(self.playhead)}
+        if self.document is not None:
+            for cue in self.document.cues:
+                key = ("cue", int(cue.uid))
+                if key in exclude:
+                    continue
+                frames.add(int(cue.start))
+                frames.add(int(cue.end))
+            for card in self.document.cards:
+                key = ("card", int(card.id))
+                if key in exclude:
+                    continue
+                frames.add(int(card.start))
+                frames.add(int(card.end))
+        for segment in self.segments:
+            frames.add(int(segment.start))
+            frames.add(int(segment.end))
+        for seconds in self.snap_points:
+            frames.add(int(round(seconds * self.fps)))
+        return frames
+
+    def _snap_frame(self, frame: int, exclude=None) -> int:
+        frame = int(frame)
+        threshold = max(0.0, 8.0 / self._width() * self._span())
+        best, distance = frame, threshold
+        for value in self._snap_candidates(exclude):
+            gap = abs(int(value) - frame)
+            if gap <= distance:
+                best, distance = int(value), gap
+        return best
+
+    def _exclude_for(self, item) -> set:
+        if item.kind == "card":
+            return {("card", int(item.refs[0]))}
+        return {("cue", int(uid)) for uid in item.refs}
 
     def _key_for(self, kind: str, index: int):
         if self.document is None:
@@ -280,6 +324,11 @@ class LaneTimeline(QWidget):
         if self.HEADER_W <= px <= self.width():
             painter.setPen(QPen(WARNING, 1))
             painter.drawLine(QPointF(px, self.SEG_H), QPointF(px, self.height() - 2))
+        if self._snap_line is not None:
+            sx = self._x(self._snap_line, left, span)
+            if self.HEADER_W <= sx <= self.width():
+                painter.setPen(QPen(BRAND, 1, Qt.DashLine))
+                painter.drawLine(QPointF(sx, self.SEG_H), QPointF(sx, self.height() - 2))
         painter.end()
 
     def _paint_segments(self, painter: QPainter, left: float, span: float) -> None:
@@ -422,7 +471,7 @@ class LaneTimeline(QWidget):
         return ""
 
     def _drag_mode(self, item, position) -> str:
-        if item.kind != "card":
+        if item.kind != "card" and not (item.kind == "cue_run" and len(item.refs) == 1):
             return "move"
         rect = self._item_rect(item)
         if abs(position.x() - rect.left()) <= 5:
@@ -449,6 +498,7 @@ class LaneTimeline(QWidget):
             if kind and index >= 0:
                 self.set_selected(kind, index)
                 self.selected.emit(kind, index)
+                self._snap_line = None
                 self._drag = {"item": item, "mode": self._drag_mode(item, position),
                               "origin_x": position.x(), "moved": False}
             return
@@ -474,6 +524,8 @@ class LaneTimeline(QWidget):
         start, end = int(item.start), int(item.end)
         lane = item.lane_class
         mode = drag["mode"]
+        exclude = self._exclude_for(item)
+        snap_line = None
         if mode == "move":
             new_start = max(0, start + delta)
             new_end = new_start + max(0, end - start)
@@ -481,14 +533,38 @@ class LaneTimeline(QWidget):
                 target = self._lane_at(position.y())
                 if target in ("overlay", "fullscreen", "aux"):
                     lane = target
+            start_snap = self._snap_frame(new_start, exclude)
+            end_snap = self._snap_frame(new_end, exclude)
+            start_shift = start_snap - new_start
+            end_shift = end_snap - new_end
+            if abs(start_shift) <= abs(end_shift):
+                shift = start_shift
+                snap_line = start_snap if start_shift else None
+            else:
+                shift = end_shift
+                snap_line = end_snap if end_shift else None
+            if shift:
+                new_start += shift
+                new_end += shift
         elif mode == "trim_start":
             new_start = max(0, min(start + delta, end - 1))
             new_end = end
+            candidate = self._snap_frame(new_start, exclude)
+            if candidate < new_end:
+                if candidate != new_start:
+                    snap_line = candidate
+                new_start = candidate
         else:
             new_start = start
             new_end = max(start + 1, end + delta)
+            candidate = self._snap_frame(new_end, exclude)
+            if candidate > new_start:
+                if candidate != new_end:
+                    snap_line = candidate
+                new_end = candidate
         if abs(position.x() - drag["origin_x"]) > 2:
             drag["moved"] = True
+        self._snap_line = snap_line
         self._preview = (item, new_start, new_end, lane)
         self.setCursor(Qt.SizeHorCursor if mode != "move" else Qt.ClosedHandCursor)
         self.update()
@@ -522,6 +598,7 @@ class LaneTimeline(QWidget):
             return
         drag, preview = self._drag, self._preview
         self._drag, self._preview, self._hover = None, None, None
+        self._snap_line = None
         self.setCursor(Qt.ArrowCursor)
         if drag.get("moved") and preview is not None:
             item, start, end, lane = preview

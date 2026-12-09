@@ -96,6 +96,25 @@ def set_entry_time(document, entry, start: int, end: int, before_change=None) ->
     return True
 
 
+def trim_cue_time(document, entry, start: int, end: int, before_change=None) -> bool:
+    """只调整单句字幕的起止；多句 run 只能整体平移。"""
+    if entry is None or entry.kind != "cue_run" or len(entry.refs) != 1:
+        return False
+    wanted = int(entry.refs[0])
+    cue = next((item for item in document.cues if int(item.uid) == wanted), None)
+    if cue is None:
+        return False
+    start = max(0, int(start))
+    end = int(end)
+    if end <= start or (int(cue.start), int(cue.end)) == (start, end):
+        return False
+    if before_change is not None:
+        before_change()
+    cue.start, cue.end = start, end
+    document.sort_by_time()
+    return True
+
+
 def move_entry_with_ripple(document, entry, start: int, end: int,
                            ripple: bool = False, before_change=None) -> bool:
     """改时间；ripple=True 时把本段后续条目一起平移。
