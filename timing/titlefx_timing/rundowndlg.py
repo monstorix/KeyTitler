@@ -181,7 +181,8 @@ def rundown_csv_rows(document, items=None) -> list:
                      int(segment.start) if segment is not None else 0,
                      int(segment.end) if segment is not None else 0,
                      item.kind, ";".join(str(value) for value in item.refs),
-                     int(item.start), int(item.end), item.lane_class, item.title])
+                     int(item.start), int(item.end), item.lane_class,
+                     item.title or (T("待打轴") if item.placeholder else "")])
     for segment_id, segment in segments.items():
         if segment_id in seen:
             continue
@@ -735,6 +736,8 @@ class RundownDialog(QDialog):
                 if not published:
                     bucket["unpublished"] += 1
             states = []
+            if item.placeholder:
+                states.append(T("待打轴"))
             if key in error_keys:
                 states.append(T("冲突"))
             elif key in warning_keys:
@@ -867,7 +870,7 @@ class RundownDialog(QDialog):
     def _content(self, item) -> str:
         if item.kind == "card":
             return item.title
-        text = item.title
+        text = item.title or (T("待打轴") if item.placeholder else "")
         if len(item.refs) > 1:
             text = "%s（%d 句）" % (text, len(item.refs))
         return text

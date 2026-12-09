@@ -1,0 +1,31 @@
+{
+  "types": [
+    {"id": "cue_dialogue", "family": "cue", "label": "对白",
+     "kind": "", "content": "", "duration": 0, "editor": "cueing"},
+    {"id": "cue_vo", "family": "cue", "label": "旁白",
+     "kind": "vo", "content": "vo", "duration": 0, "editor": "cueing"},
+    {"id": "cue_sync", "family": "cue", "label": "同期声",
+     "kind": "sync", "content": "sync", "duration": 0, "editor": "cueing"},
+    {"id": "cue_live", "family": "cue", "label": "现场声",
+     "kind": "live", "content": "live", "duration": 0, "editor": "cueing"},
+
+    {"id": "card_nameplate", "family": "card", "label": "人名条",
+     "template": "lower_third", "lane_class": "overlay", "duration": 3,
+     "editor": "card"},
+    {"id": "card_lower_third", "family": "card", "label": "下三分之一",
+     "template": "lower_third", "lane_class": "overlay", "duration": 4,
+     "editor": "card"},
+    {"id": "card_bug", "family": "card", "label": "角标",
+     "template": "news_bar", "lane_class": "overlay", "duration": 4,
+     "editor": "card"},
+    {"id": "card_announcement", "family": "card", "label": "全屏公告",
+     "template": "announcement", "lane_class": "fullscreen", "duration": 3,
+     "editor": "card"},
+    {"id": "card_credits", "family": "card", "label": "滚动",
+     "template": "credits", "lane_class": "fullscreen", "duration": 5,
+     "editor": "card"},
+    {"id": "card_pages", "family": "card", "label": "翻页",
+     "template": "announcement", "lane_class": "fullscreen", "duration": 6,
+     "editor": "card"}
+  ]
+}

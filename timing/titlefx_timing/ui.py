@@ -633,6 +633,16 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_workspace_graphics)
         bar.addSeparator()
 
+        self.insert_type_button = QToolButton(self)
+        self.insert_type_button.setText(T("+ 新建"))
+        self.insert_type_button.setIcon(themed_icon("list-add", "document-new"))
+        self.insert_type_button.setToolTip(T("在当前位置新建字幕或图文"))
+        self.insert_type_button.setPopupMode(QToolButton.InstantPopup)
+        self.insert_type_menu = QMenu(self.insert_type_button)
+        self._rebuild_insert_type_menu()
+        self.insert_type_button.setMenu(self.insert_type_menu)
+        bar.addWidget(self.insert_type_button)
+
         self.template_button = QToolButton(self)
         self.template_button.setText(T("字幕模板"))
         self.template_button.setIcon(themed_icon("document-properties", "text-x-generic"))
@@ -3329,6 +3339,61 @@ class MainWindow(QMainWindow):
                 lambda _checked=False, value=entry["id"]: self._new_card(value))
         menu.addSeparator()
         menu.addAction(T("模板库 / 标题设计器…"), self.open_library)
+
+    def _rebuild_insert_type_menu(self) -> None:
+        menu = self.insert_type_menu
+        menu.clear()
+        last_family = None
+        for entry in docmod.insert_types():
+            family = str(entry.get("family") or "")
+            if last_family is not None and family != last_family:
+                menu.addSeparator()
+            last_family = family
+            label = T(str(entry.get("label") or entry.get("id") or ""))
+            action = menu.addAction(label)
+            action.setToolTip(T("在当前位置新建：%s") % label)
+            action.triggered.connect(
+                lambda _checked=False, type_id=entry.get("id"):
+                self.insert_type(str(type_id or "")))
+
+    def insert_type(self, type_id: str) -> None:
+        """按类型在当前位置新建字幕/图文；字幕是 0 帧待打轴锚点。"""
+        entry = next((item for item in docmod.insert_types()
+                      if str(item.get("id") or "") == type_id), None)
+        if entry is None:
+            return
+        self.player.pause()
+        frame = self._now_frames()
+        family = str(entry.get("family") or "")
+        label = T(str(entry.get("label") or type_id))
+        if family == "cue":
+            self._snapshot()
+            index = next((position for position, cue in enumerate(self.document.cues)
+                          if cue.start > frame), len(self.document.cues))
+            cue = docmod.Cue(uid=max([item.uid for item in self.document.cues] + [0]) + 1,
+                             start=frame, end=frame, text="", style="", motion="fade",
+                             kind=str(entry.get("kind") or ""),
+                             content=str(entry.get("content") or ""))
+            self.document.cues.insert(index, cue)
+            self.dirty = True
+            self._refresh_all()
+            self.set_workspace_mode("timing")
+            self.select_cue(index)
+            self.table.setFocus()
+            self.statusBar().showMessage(
+                T("已在当前位置新建%s（%s）")
+                % (label, docmod.format_tc(frame, self.document.fps)))
+        elif family == "card":
+            template = str(entry.get("template") or "")
+            lane = str(entry.get("lane_class") or "")
+            seconds = float(entry.get("duration") or 3)
+            duration = max(1, int(round(self.document.fps * seconds)))
+            self.card_panel.kino = self.kino
+            self.card_panel.current_frame = self._now_frames
+            if self.card_panel.add_card(template, lane, duration,
+                                        before_add=self._snapshot) is not None:
+                self.set_workspace_mode("graphics")
+                self.statusBar().showMessage(T("已在当前位置新建%s") % label)
 
     def _new_card(self, template_id: str) -> None:
         index = self.card_preset_box.findData(template_id)

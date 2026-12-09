@@ -2091,6 +2091,46 @@ def test_main_menu():
     application.processEvents()
 
 
+def test_insert_types():
+    print("按类型新建")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    types = docmod.insert_types()
+    check("类型目录含字幕与图文",
+          any(item.get("family") == "cue" for item in types)
+          and any(item.get("family") == "card" for item in types),
+          [item.get("id") for item in types])
+    check("图文类型模板都存在",
+          all(docmod.load_card_template(str(item.get("template") or ""))
+              for item in types if item.get("family") == "card"),
+          [item.get("template") for item in types if item.get("family") == "card"])
+    window.insert_type("cue_vo")
+    cue = next((item for item in window.document.cues if item.kind == "vo"), None)
+    check("字幕类型新建为 0 帧待打轴",
+          cue is not None and cue.content == "vo" and cue.start == cue.end
+          and not cue.text,
+          None if cue is None else (cue.start, cue.end, cue.kind, cue.content))
+    calls = []
+    window.card_panel.add_card = (
+        lambda template, lane, duration, before_add=None:
+        (calls.append((template, lane, duration)) or 1))
+    window.insert_type("card_nameplate")
+    check("卡片类型用默认模板/车道/时长",
+          bool(calls) and calls[0][0] == "lower_third" and calls[0][1] == "overlay"
+          and calls[0][2] == int(round(window.document.fps * 3)), calls)
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_template_library():
     print("模板库")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -4195,6 +4235,12 @@ def test_rundown_model():
         issue.level == "error" and issue.reason == "same_lane"
         and {tuple(issue.first.refs), tuple(issue.second.refs)} == {(1,), (2,)}
         for issue in overlap_issues), overlap_issues)
+    pending = docmod.Document(fps=25.0)
+    pending.cues = [docmod.Cue(uid=1, start=10, end=10, text="")]
+    pending_items = rundown.items(pending)
+    check("0 帧空句进入节目单",
+          len(pending_items) == 1 and pending_items[0].placeholder
+          and not rundown.preflight(pending), pending_items)
     card = docmod.Card(id=2, kind="scroll", start=30, end=40)
     document.cards.append(card)
     check("滚动卡推导全屏", rundown.lane_of(card) == "fullscreen"
@@ -5504,6 +5550,7 @@ def main():
     test_mode_switch()
     test_p0_regressions()
     test_dialog()
+    test_insert_types()
     test_publish_options()
     test_rundown_model()
     test_rundown_blocks()

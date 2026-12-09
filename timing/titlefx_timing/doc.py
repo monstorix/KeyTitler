@@ -619,6 +619,18 @@ def card_dirs() -> list:
     return _template_dirs("card")
 
 
+def insert_types() -> list:
+    """主界面“在当前位置新建”的类型目录；只描述默认值，不持有内容。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "data", "insert_types.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    return [dict(item) for item in data.get("types") or [] if isinstance(item, dict)]
+
+
 def card_template_ids() -> list:
     found = []
     for folder in card_dirs():

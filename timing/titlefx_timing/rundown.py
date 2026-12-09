@@ -30,6 +30,7 @@ class RundownItem:
     title: str = ""
     status: str = "ok"
     conflict: str = ""        # 卡片的显式覆盖策略；cue_run 为空
+    placeholder: bool = False  # 空文本或 0 时长的“待打轴”条目
 
     def contains(self, frame: int) -> bool:
         return self.start <= int(frame) < self.end
@@ -159,16 +160,20 @@ def _cue_items(document, cues) -> list:
     gap = max(1, int(round(float(document.fps or 25))))
     runs = []
     for cue in sorted(cues, key=lambda item: (item.start, item.end, item.uid)):
-        if cue.duration() <= 0 or not cue.text.strip():
-            continue
         key = (segment_id_at(document, cue.start),
                cue.content or cue.kind,
                _effective_style(document, cue))
+        placeholder = cue.duration() <= 0 or not cue.text.strip()
+        if placeholder:
+            runs.append({"key": key, "refs": [cue.uid], "start": cue.start,
+                         "end": cue.end, "text": cue.text, "placeholder": True})
+            continue
         if runs:
             run = runs[-1]
             card_between = any(run["end"] <= card.start < cue.start for card in cards)
             # 重叠的 cue 不合并：否则 preflight 看不到同车道重叠，发布会出现双显/叠字。
-            if (run["key"] == key and len(run["refs"]) < MAX_RUN
+            if (not run.get("placeholder") and run["key"] == key
+                    and len(run["refs"]) < MAX_RUN
                     and cue.start >= run["end"]
                     and cue.start - run["end"] <= gap and not card_between):
                 run["refs"].append(cue.uid)
@@ -183,7 +188,7 @@ def _cue_items(document, cues) -> list:
             title = "%s …" % title
         items.append(RundownItem("cue_run", list(run["refs"]), run["start"], run["end"],
                                  run["key"][0], "subtitle", LANE_PRIORITY["subtitle"],
-                                 title=title))
+                                 title=title, placeholder=bool(run.get("placeholder"))))
     return items
 
 
@@ -252,6 +257,8 @@ def preflight(document, entries=None, scope=None, segment_id=None) -> list:
         for second in ordered[index + 1:]:
             if second.start >= first.end:
                 break
+            if first.end <= first.start or second.end <= second.start:
+                continue
             if not (first.start < second.end and second.start < first.end):
                 continue
             first_in = _in_scope(first, scope) and _in_segment(first, segment_id)

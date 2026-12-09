@@ -645,15 +645,16 @@ class CardPanel(QWidget):
     def selected_id(self):
         return self._selected_id
 
-    def add_card(self, template_id: str = "") -> None:
+    def add_card(self, template_id: str = "", lane_class: str = "",
+                 duration_frames: int = 0, before_add=None):
         if self.document is None:
-            return
+            return None
         template = template_id or (
             "lower_third" if "lower_third" in docmod.card_template_ids() else (
                 docmod.card_template_ids()[0] if docmod.card_template_ids() else ""))
         if not template:
             QMessageBox.warning(self, T("没有模板"), T("templates/cards 下没有可用的卡片模板。"))
-            return
+            return None
         start_frame = None
         if callable(self.current_frame):
             try:
@@ -663,14 +664,22 @@ class CardPanel(QWidget):
         dialog = CardDialog(self.document, template_id=template, parent=self,
                             start_frame=start_frame, kino=self.kino,
                             compositions=self._composition_list())
+        if int(duration_frames or 0) > 0:
+            dialog.end_spin.setValue(int(dialog.start_spin.value())
+                                     + int(duration_frames))
         if dialog.exec() != QDialog.Accepted:
-            return
+            return None
         values = dialog.result_values()
+        if lane_class:
+            values["lane_class"] = lane_class
+        if before_add is not None:
+            before_add()
         card = docmod.Card(id=self.document.next_card_id(), **values)
         self.document.cards.append(card)
         self.document.cards.sort(key=lambda item: (item.start, item.end, item.id))
         self._selected_id = card.id
         self._changed()
+        return card.id
 
     def edit_card(self) -> None:
         card = self._selected_card()
