@@ -692,6 +692,32 @@ class _Session:
         self.report.steps += 1
         return self.kino.call(command, **arguments)
 
+    def batch(self, steps: list, label: str = "") -> None:
+        """把已知 id 的更新合并成 batch.run；失败时退回逐条，保持旧宿主可用。
+
+        batch.run 整批一个撤销步，但一旦失败会整批回滚；退回逐条只为兼容旧宿主，
+        此时撤销栈不再合并。
+        """
+        if not steps:
+            return
+        used = True
+        for start in range(0, len(steps), 200):
+            chunk = steps[start:start + 200]
+            try:
+                self.kino.call("batch.run", steps=chunk)
+                self.report.steps += len(chunk)
+            except KinoError as error:
+                used = False
+                self.report.notes.append(
+                    T("批量更新不可用，已逐条执行：%s") % error.message)
+                for step in chunk:
+                    self.call(str(step.get("command") or ""),
+                              **(step.get("arguments") or {}))
+        if used and label:
+            self.report.notes.append(
+                T("%s：%d 条命令合并为批量更新（每批一个撤销步）")
+                % (label, len(steps)))
+
     # ---- 上屏文本 ----
     def shown(self, cue, clip: dict | None = None, element: dict | None = None) -> str:
         """真正发到 Kinoklip 的文本：元素槽位 > 元素级 `bind` > 剪辑级 `bind` > cue.text。
@@ -1776,6 +1802,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
     if session.rebuild:
         session.report.notes.append(T("逐条模式：每句一个剪辑，样式直接改剪辑就行，重建发布不需要"))
 
+    pending = []
     for cue, lane in zip(todo, lanes):
         style = session.style(cue.style)
         local_clip = clip or tplmod.clip_by_role(tplmod.normalize(style))
@@ -1796,9 +1823,15 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
                          and not session.style_changed(cue))
             same_shown = old.get("shown") == shown
             if same_look and same_time and not same_shown:
-                # 只改字（或改了去标点开关）：一条 title.set，手改的特效/关键帧都留着
-                session.call("title.set", clip=cue.clip, text=shown)
-                session.mark_clip(cue.clip, MARK_SUBTITLE)
+                # 只改字（或改了去标点开关）：title.set + 标记，稍后合并成 batch
+                pending.append({
+                    "command": "title.set",
+                    "arguments": {"clip": int(cue.clip), "text": shown},
+                })
+                pending.append({
+                    "command": "clip.set",
+                    "arguments": {"clip": [int(cue.clip)], "name": MARK_SUBTITLE},
+                })
                 session.report.updated += 1
                 session.mark(cue, style, local_clip)
                 continue
@@ -1813,6 +1846,9 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
                 # 只动了标点（去标点后上屏内容没变）：不必改剪辑
                 session.mark(cue, style, local_clip)
                 continue
+        if pending:
+            session.batch(pending, T("逐条改字"))
+            pending = []
         if cue.clip:
             session.delete_clip(cue.clip)
             session.report.updated += 1
@@ -1835,6 +1871,9 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
         cue.layer = 0
         cue.block = 0
         session.mark(cue, style, local_clip)
+
+    if pending:
+        session.batch(pending, T("逐条改字"))
 
 
 # ---------------------------------------------------------------------------
@@ -1928,6 +1967,7 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
             cue.block = 0
             cue.pub = None
 
+    pending = []
     for index, group, clip, patchable, refresh, text, extras, plate in plan:
         if session.progress is not None:
             session.progress(index, len(plan))
@@ -1936,11 +1976,19 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
             for cue in group:
                 shown = session.shown(cue, clip_spec)
                 if (cue.pub or {}).get("shown") != shown:
-                    session.call("title.layer_set", clip=clip, layer=cue.layer, text=shown)
+                    pending.append({
+                        "command": "title.layer_set",
+                        "arguments": {"clip": int(clip), "layer": int(cue.layer),
+                                      "text": shown},
+                    })
                     session.report.updated += 1
                 cue.block = index
                 session.mark(cue, style, clip_spec)
             continue
+
+        if pending:
+            session.batch(pending, T("块内改字"))
+            pending = []
 
         if refresh:
             # 原地刷新：剪辑与基础层保留；以台子/文件为准时先把样式写到基础层
@@ -2009,6 +2057,9 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
             session.ensure_plate_bottom(clip_id, plate_id)
             session.apply_plate_keys(clip_id, plate_id, plate or {}, style.get("animation"),
                                      start, block_start, duration)
+
+    if pending:
+        session.batch(pending, T("块内改字"))
 
 
 # ---------------------------------------------------------------------------

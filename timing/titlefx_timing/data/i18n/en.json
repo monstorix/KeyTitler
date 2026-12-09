@@ -874,5 +874,9 @@
   "样式差异不自动套用，可用“按文档修宿主样式”写回。": "Style differences are not applied automatically; use “Fix host style from document” to write them back.",
   "样式 · %s": "Style · %s",
   "在宿主当前帧新建字幕句": "New subtitle cue at host playhead",
-  "定位宿主选中的标题": "Locate host-selected title"
+  "定位宿主选中的标题": "Locate host-selected title",
+  "批量更新不可用，已逐条执行：%s": "Batch update unavailable; ran each step separately: %s",
+  "%s：%d 条命令合并为批量更新（每批一个撤销步）": "%s: %d commands merged into batch updates (one undo step per batch)",
+  "块内改字": "Block text updates",
+  "逐条改字": "Per-cue text updates"
 }

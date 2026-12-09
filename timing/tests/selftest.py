@@ -76,6 +76,7 @@ class FakeKino:
         self.keyframes = {}   # (clip id, layer id) -> [(at, value)]
         self.transition_error = ""
         self.lookups = 0
+        self.batch_error = False
 
     def video_tracks(self):
         self.lookups += 1
@@ -98,6 +99,14 @@ class FakeKino:
 
     def call(self, command, **arguments):
         self.calls.append((command, arguments))
+        if command == "batch.run":
+            if self.batch_error:
+                raise KinoError("unknown_command", "batch.run not supported")
+            steps = list(arguments.get("steps") or [])
+            for step in steps:
+                self.call(str(step.get("command") or ""),
+                          **(step.get("arguments") or {}))
+            return {"steps": len(steps)}
         if command == "track.add":
             self.tracks.append("V%d" % (len(self.tracks) + 1))
             return {}
@@ -320,6 +329,14 @@ def test_publish_clips():
           len(kino.named("title.set")) == 1 and not kino.named("title.add"), kino.calls)
     check("改文本不删剪辑", not kino.deleted, kino.deleted)
     check("clip id 不变", document.cues[0].clip == old, document.cues[0].clip)
+    check("逐条改字走批量", len(kino.named("batch.run")) == 1, kino.named("batch.run"))
+
+    document.cues[1].text = "第二句也改"
+    kino.calls.clear()
+    publish.publish(kino, document, "clips")
+    multi = kino.named("batch.run")
+    check("逐条改字合并成一批",
+          len(multi) == 1 and len(multi[0].get("steps") or []) == 2, multi)
 
     document.cues[0].end += 50
     kino.calls.clear()
@@ -364,10 +381,31 @@ def test_publish_blocks():
     kino.deleted.clear()
     document.cues[1].text = "改了第二句"
     publish.publish(kino, document, "block")
-    patches = kino.named("title.layer_set")
-    check("改文本就地改图层", [a["layer"] for a in patches] == [layer], patches)
+    batches = kino.named("batch.run")
+    check("块内改字走批量", len(batches) == 1, batches)
+    patches = [step.get("arguments", {}).get("layer")
+               for step in (batches[0].get("steps") if batches else [])]
+    check("改文本就地改图层", patches == [layer], patches)
     check("不重建块", not kino.named("title.add") and not kino.deleted, kino.calls)
     check("clip id 不变", document.cues[0].clip == old, document.cues[0].clip)
+
+    document.cues[0].text = "第一句也改"
+    document.cues[2].text = "第三句也改"
+    kino.calls.clear()
+    publish.publish(kino, document, "block")
+    multi = kino.named("batch.run")
+    check("多句改字合并成一批", len(multi) == 1 and len(multi[0].get("steps") or []) == 2,
+          multi)
+
+    document.cues[0].text = "回退测试"
+    kino.batch_error = True
+    kino.calls.clear()
+    report = publish.publish(kino, document, "block")
+    kino.batch_error = False
+    check("旧宿主不支持 batch 时逐条回退",
+          bool(kino.named("title.layer_set"))
+          and any("逐条执行" in note for note in report.notes),
+          (kino.named("title.layer_set"), report.notes))
 
     kino.calls.clear()
     kino.deleted.clear()
