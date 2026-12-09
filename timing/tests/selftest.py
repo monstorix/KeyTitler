@@ -142,14 +142,18 @@ class FakeKino:
                 items.insert(target, items.pop(source))
             return {}
         if command == "clip.set":
+            raw = arguments.get("clip")
+            if isinstance(raw, (list, tuple)) or raw is None:
+                raise KinoError("bad_arguments",
+                                'parameter "clip": a value of type integer is expected')
+            clip_id = int(raw)
             name = str(arguments.get("name") or "")
             if name:
-                for clip_id in arguments.get("clip") or []:
-                    self.names[int(clip_id)] = name
-                    for items in self.clips.values():
-                        for item in items:
-                            if int(item.get("id") or 0) == int(clip_id):
-                                item["name"] = name
+                self.names[clip_id] = name
+                for items in self.clips.values():
+                    for item in items:
+                        if int(item.get("id") or 0) == clip_id:
+                            item["name"] = name
             return {}
         if command == "keyframe.list":
             clip = int(arguments.get("clip") or 0)
@@ -2749,7 +2753,7 @@ def test_m53_external():
     fields = publish.title_card_fields(kino, found[0], template)
     check("文本层按模板填字段", fields.get("name") == "第一句"
           and fields.get("title") == "第二句")
-    kino.call("clip.set", clip=[900], name="titlefx:card:3")
+    kino.call("clip.set", clip=900, name="titlefx:card:3")
     check("clip.set 写标记", kino.names.get(900) == "titlefx:card:3")
 
     zero = FakeKino(tracks=("V1", "V2"))
@@ -3142,6 +3146,10 @@ def test_m54_reconcile():
     document = make_doc("clips", 2)
     document.style_override = {"clips": {"subtitle": {"copies": "per_cue"}}}
     publish.publish(kino, document, "clips")
+    check("剪辑标记参数是整数",
+          all(isinstance(arguments.get("clip"), int)
+              for command, arguments in kino.calls if command == "clip.set"),
+          [arguments for command, arguments in kino.calls if command == "clip.set"])
     clip_id = document.cues[0].clip
     host = next(item for items in kino.clips.values() for item in items
                 if int(item.get("id") or 0) == clip_id)

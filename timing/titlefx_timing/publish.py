@@ -630,12 +630,12 @@ def remark_titles(kino, document) -> int:
     for cue in document.cues:
         if cue.clip:
             steps.append({"command": "clip.set",
-                          "arguments": {"clip": [int(cue.clip)],
+                          "arguments": {"clip": int(cue.clip),
                                         "name": MARK_SUBTITLE}})
     for card in document.cards:
         for clip_id in card.clip_ids:
             steps.append({"command": "clip.set",
-                          "arguments": {"clip": [int(clip_id)],
+                          "arguments": {"clip": int(clip_id),
                                         "name": MARK_PREFIX + "card:%d" % card.id}})
     return _run_batch(kino, steps)
 
@@ -1576,7 +1576,7 @@ class _Session:
         if int(clip_id or 0) <= 0:
             return
         try:
-            self.call("clip.set", clip=[int(clip_id)], name=label)
+            self.call("clip.set", clip=int(clip_id), name=label)
         except KinoError as error:
             self.report.notes.append(T("剪辑 %d 的标记没写上：%s") % (clip_id, error.message))
 
@@ -1848,7 +1848,7 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
                 })
                 pending.append({
                     "command": "clip.set",
-                    "arguments": {"clip": [int(cue.clip)], "name": MARK_SUBTITLE},
+                    "arguments": {"clip": int(cue.clip), "name": MARK_SUBTITLE},
                 })
                 session.report.updated += 1
                 session.mark(cue, style, local_clip)

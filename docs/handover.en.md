@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **878** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **879** items, all green).
 
 ## 1. What the project is
 
@@ -53,7 +53,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   878 headless self-tests (FakeKino)
+  tests/selftest.py                   879 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -66,6 +66,8 @@ docs/ and README.md                   repository-root docs
 - **Parameter-name traps**
   - `title.layer_move` takes **`by`** (positive moves up; at the very top it reports `out_of_range`, so `layer_list` first, then move);
   - `clip.trim` takes **`delta`**;
+  - `clip.set`'s `clip` is a **single integer** (`clip.delete` takes a string list); a list is rejected with
+    `parameter "clip": a value of type integer is expected`, and the `titlefx:` marker cannot be written;
   - `keyframe.set`'s `at` is a **timeline frame** (converted internally to a clip-local frame); range `[start, start+duration-1]`,
     and setting a key at the `end` frame reports `the time must be inside clip N`;
   - `generator.add generator=<id>` (not `type`); `effect.add` returns `{"effect": {...}}`,
@@ -196,7 +198,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 878 items, all green before committing
+python3 -B tests/selftest.py           # 879 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -264,6 +266,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 | The canvas plate covers the text | The canvas draws in array order, while publishing pushes the plate to the bottom | Draw and hit-test `role=plate` first; reverse the hit order |
 | Publishing reports `The time must be inside clip` | Setting a keyframe at the `end` frame | Change all to `end-1` and add a guard test |
 | `title.layer_move` reports unknown parameter delta | The parameter name is `by`, and being at the very top gives `out_of_range` | Use `by`, and check with `layer_list` first |
+| Published clips lack the `titlefx:` marker | `clip.set` received a list for `clip`; 1.16.1 accepts only an integer | `mark_clip`/`remark_titles`/per-cue text updates pass `int`; FakeKino rejects lists |
 | Re-publishing after deleting a host clip gives no clip | No reconcile/self-heal | `validate_published` checks; if the base layer was deleted, rebuild the whole block; if the copy was deleted, refresh in place |
 | Changing the style has no effect | The style is hard-coded when the cue is created | `Document.insert` does not write it back; import/paste pass `""`; switching style clears old cues back to `""` |
 | Mode switching has no effect | No whole-batch rebuild | `_representation_mismatch` + `reset_representation(force)` |
@@ -283,7 +286,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Segmentation for English abbreviations (Mr.), word-level line-start prohibitions.
 - Portable OFX/DCTL paths (absolute path → project-relative).
 - One composition per block duplicates node graphs; consider a sharing scheme.
-- Rundown P0/P1 (2026-12-09): Segment / Card lane fields / conflict preflight / block grouping are in place (878 green); the P1 rundown window, in-panel fix time / change lane / confirm cover, filters and collapse persistence, and publish blocking on segment overlap are implemented. See `docs/rundown-p0-p1-design.md`.
+- Rundown P0/P1 (2026-12-09): Segment / Card lane fields / conflict preflight / block grouping are in place (879 green); the P1 rundown window, in-panel fix time / change lane / confirm cover, filters and collapse persistence, and publish blocking on segment overlap are implemented. See `docs/rundown-p0-p1-design.md`.
 - Timed graphic cards: M1 (model + static/scroll), M2 (pages paging + transitions), M3 (the "Graphic cards" tab,
   edit dialog, four template sets), M4 (card bound to cue, save template as, `title_scroll` preset, card-level
   position override) are done; remaining: timeline dragging, real A/B paging. Template convergence and workflow assessment: see
@@ -338,7 +341,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 878 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 879 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -347,7 +350,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-09 · rundown P1 completion)
 
-- Status: rundown P1 interactions are complete; `cd timing && python3 -B tests/selftest.py` passes 878 checks; no real Kinoklip verification yet.
+- Status: rundown P1 interactions are complete; `cd timing && python3 -B tests/selftest.py` passes 879 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -355,12 +358,13 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
   - Inserting a card immediately shows the related conflict summary;
   - New strings added to `en.json`; 10 checks added, documented count 857→867.
 - Same-day follow-up (this round): fixed overlapping cues being merged and thus missed by `preflight`; added `scope` filtering to `preflight` (same-lane errors require both items in the publish scope, cross-layer warnings require one), and `do_publish` plus the publish report now check by scope; added `test_rundown_scope`, self-tests 867→878.
+- Same-day real-machine verification (Kinoklip 1.16.1 dev `b0edba9`, blank project): subtitle block publish, per-cue text batch (`batch.run`, one undo step), card publish, publish after confirming a fullscreen cover, and `inspect_host` reconciliation all passed; `title.layer_list --params` read text/size back with 0 diffs. Found and fixed `clip.set` requiring an integer `clip` (a list was rejected, so `titlefx:` markers were missing); FakeKino now rejects lists, self-tests 878→879. All test clips were rolled back with `undo.undo`; the test project was not saved.
 - Key entry points:
   - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownDialog._apply_filter / _expanded_changed`;
   - `timing/titlefx_timing/ui.py`: `MainWindow._segment_text` and the `rundown.segment_issues` gate in `do_publish`;
   - `timing/tests/selftest.py::test_rundown_dialog`.
 - Suggested next steps:
-  1. Verify on a real Kinoklip: fix time / change lane / confirm cover in the panel, then publish and check host clips, track occupancy, and undo step count;
+  1. Manual UI re-check: click fix time / change lane / confirm cover in the rundown conflict panel, then publish and check host clips, track occupancy, and undo step count; this round already covered the main path with equivalent document actions plus real publishes;
   2. Optional: add ID/lane columns to the conflict panel and warn about segment overlaps on save (currently only publishing is blocked);
   3. P2 remains out of scope: drag reorder, automatic ripple, host track remapping, rundown export/import.
 - Note: do not trust this file for commit status; check `git status` and `git log` first.

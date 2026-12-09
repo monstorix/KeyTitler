@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **878** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **879** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -53,7 +53,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   878 项无界面自检（FakeKino）
+  tests/selftest.py                   879 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -66,6 +66,8 @@ docs/ 与 README.md                    仓库根文档
 - **参数名陷阱**
   - `title.layer_move` 用 **`by`**（正数上移；已在最顶会报 `out_of_range`，先 `layer_list` 再移）；
   - `clip.trim` 用 **`delta`**；
+  - `clip.set` 的 `clip` 是**整数单值**（`clip.delete` 才是字符串列表）；传列表会报
+    `parameter "clip": a value of type integer is expected`，`titlefx:` 标记写不上；
   - `keyframe.set` 的 `at` 是**时间线帧**（内部换算成剪辑内帧）；范围 `[start, start+duration-1]`，
     在 `end` 帧打键会报 `the time must be inside clip N`；
   - `generator.add generator=<id>`（不是 `type`）；`effect.add` 返回 `{"effect": {...}}`，
@@ -193,7 +195,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 878 项，全绿才提交
+python3 -B tests/selftest.py           # 879 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -261,6 +263,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 | 画布底板盖住文字 | 画布按数组顺序画，发布却把底板压底 | 绘制与命中都按 `role=plate` 先画；反转命中顺序 |
 | 发布报 `The time must be inside clip` | 在 `end` 帧打关键帧 | 全部改 `end-1`，并加守护测试 |
 | `title.layer_move` 报未知参数 delta | 参数名是 `by`，且已到底会 `out_of_range` | 改 `by`，先 `layer_list` 判断 |
+| 发布后剪辑没有 `titlefx:` 标记 | `clip.set` 的 `clip` 传了列表；1.16.1 只接受整数 | `mark_clip`/`remark_titles`/逐条改字统一传 `int`；FakeKino 拒绝列表 |
 | 删除宿主剪辑后重发 no clip | 没有对账/自愈 | `validate_published` 校对；基础层删了整块重建、副本删了就地刷新 |
 | 改样式不生效 | cue 创建时写死 style | `Document.insert` 不回填；导入/粘贴传 `""`；切样式把旧 cue 清回 `""` |
 | 模式切换不生效 | 没有整批重建 | `_representation_mismatch` + `reset_representation(force)` |
@@ -280,7 +283,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 英文缩写（Mr.）断句、词级行首禁则。
 - OFX/DCTL 路径可移植（绝对路径 → 工程相对）。
 - 每个块一份 composition 会重复建节点图，考虑共享方案。
-- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（878 项全绿）；P1 节目单窗口、冲突面板就地「改时间/换车道/确认覆盖」、过滤与折叠保持、段落重叠发布阻断已落地。见 `docs/rundown-p0-p1-design.md`。
+- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（879 项全绿）；P1 节目单窗口、冲突面板就地「改时间/换车道/确认覆盖」、过滤与折叠保持、段落重叠发布阻断已落地。见 `docs/rundown-p0-p1-design.md`。
 - 定时图文卡：M1（模型 + static/scroll）、M2（pages 翻页 + 转场）、M3（“图文卡”页签、
   编辑对话框、四套模板）、M4（卡片绑定 cue、模板另存、`title_scroll` 预设、卡片级
   位置覆盖）已完成；剩时间线拖拽、A/B 真翻页。模板融合与工作流研判见
@@ -335,7 +338,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 878 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 879 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -344,7 +347,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-09 · 节目单 P1 补齐）
 
-- 状态：节目单 P1 交互补齐完成；`cd timing && python3 -B tests/selftest.py` 878 项全绿；未做 Kinoklip 真机验证。
+- 状态：节目单 P1 交互补齐完成；`cd timing && python3 -B tests/selftest.py` 879 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -354,12 +357,19 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 同日后续（本轮）：修复重叠 cue 被合并导致 `preflight` 漏检；`preflight` 增加 `scope` 过滤
   （同车道 error 要求双方都在发布范围，跨层 warning 一方在范围即可），`do_publish` 与发布报告
   按范围检查；新增 `test_rundown_scope`，自检 867→878。
+- 同日真机验证（Kinoklip 1.16.1 dev `b0edba9`，空白工程）：
+  - 字幕块发布、逐句改字批量（`batch.run`，1 个撤销步）、图文卡发布、全屏覆盖确认后发布、
+    `inspect_host` 轻对账均通过；`title.layer_list --params` 能读回文本/字号等参数，对账 0 差异；
+  - 发现并修复 `clip.set` 的 `clip` 必须为整数（原传列表，1.16.1 拒绝，导致 `titlefx:` 标记写不上）；
+    FakeKino 同步拒绝列表，自检 878→879；
+  - 所有测试剪辑已用 `undo.undo` 回滚，轨道与剪辑数恢复；测试工程未保存。
 - 关键入口：
   - `timing/titlefx_timing/rundowndlg.py`：`FramesDialog`、`ConflictDialog.move_entry / change_lane / confirm_override / _reload`、`RundownDialog._apply_filter / _expanded_changed`；
   - `timing/titlefx_timing/ui.py`：`MainWindow._segment_text`、`do_publish` 中的 `rundown.segment_issues` 门禁；
   - `timing/tests/selftest.py::test_rundown_dialog`。
 - 接手下一步建议：
-  1. 真机 Kinoklip 验证：面板改时间/换车道/确认覆盖后发布，确认宿主剪辑、轨道占用与撤销步数；
+  1. UI 手动复验：在节目单冲突面板实际点「改时间/换车道/确认覆盖」后发布，确认宿主剪辑、
+     轨道占用与撤销步数；本轮已用等价文档动作 + 真机发布覆盖主链路；
   2. 可选：冲突面板补 ID/车道列、保存前提示段落重叠（当前只阻断发布）；
   3. P2 仍未做：拖拽重排、自动 ripple、宿主轨道重映射、节目单导出/导入。
 - 注意：不要凭本文件认定提交状态，接续前先看 `git status` 与 `git log`。
