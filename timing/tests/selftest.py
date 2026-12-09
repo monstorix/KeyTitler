@@ -4452,6 +4452,31 @@ def test_rundown_dialog():
     dialog._selection_changed()
     check("节目单同步选中", getattr(main, "selected", None) == ("card", 1, False),
           getattr(main, "selected", None))
+    root_text = dialog.tree.topLevelItem(0).text(0)
+    check("段落行显示句/卡统计", "2 句" in root_text and "2 卡" in root_text, root_text)
+    dialog.tree.setCurrentItem(dialog._items[("card", (1,))])
+    check("选中条目启用改时间", dialog.time_button.isEnabled(),
+          dialog.time_button.isEnabled())
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+    check("选中段落禁用改时间", not dialog.time_button.isEnabled(),
+          dialog.time_button.isEnabled())
+
+    snaps.clear()
+    card_entry = dialog._entries[("card", (2,))]
+    check("节目单改卡片时间", dialog.apply_time(card_entry, 30, 40)
+          and (document.card_by_id(2).start, document.card_by_id(2).end) == (30, 40)
+          and len(snaps) == 1,
+          (document.card_by_id(2).start, document.card_by_id(2).end, snaps))
+    cue_entry = dialog._entries[("cue_run", (1, 2))]
+    check("节目单整体平移字幕段", dialog.apply_time(cue_entry, 5, 29)
+          and (document.cues[0].start, document.cues[0].end,
+               document.cues[1].start, document.cues[1].end) == (5, 25, 25, 29)
+          and len(snaps) == 2,
+          ([(cue.start, cue.end) for cue in document.cues], snaps))
+    document.cues[0].start, document.cues[0].end = 0, 20
+    document.cues[1].start, document.cues[1].end = 20, 24
+    document.cards[1].start, document.cards[1].end = 12, 18
+    dialog.reload()
 
     class FakeCardDialog:
         def __init__(self, *args, **kwargs):

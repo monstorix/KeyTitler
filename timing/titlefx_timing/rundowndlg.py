@@ -58,6 +58,42 @@ def _key(item) -> tuple:
     return item.kind, tuple(int(value) for value in item.refs)
 
 
+def set_entry_time(document, entry, start: int, end: int, before_change=None) -> bool:
+    """改一个节目单条目的时间：字幕段整体平移，图文卡改起止。
+
+    返回是否真的改动；没有变化时不调用 before_change，避免留下空撤销步。
+    """
+    if entry is None:
+        return False
+    start = max(0, int(start))
+    end = int(end)
+    if end <= start:
+        return False
+    if entry.kind == "card":
+        card = document.card_by_id(int(entry.refs[0]))
+        if card is None or (int(card.start), int(card.end)) == (start, end):
+            return False
+        if before_change is not None:
+            before_change()
+        card.start, card.end = start, end
+        return True
+    wanted = {int(uid) for uid in entry.refs}
+    cues = [cue for cue in document.cues if int(cue.uid) in wanted]
+    if not cues:
+        return False
+    delta = int(start) - int(entry.start)
+    delta = max(delta, -min(int(cue.start) for cue in cues))
+    if delta == 0:
+        return False
+    if before_change is not None:
+        before_change()
+    for cue in cues:
+        cue.start = int(cue.start) + delta
+        cue.end = int(cue.end) + delta
+    document.sort_by_time()
+    return True
+
+
 class SegmentDialog(QDialog):
     """新建/编辑一个段落；只改时间范围，不移动 cue/card。"""
 
@@ -277,32 +313,8 @@ class ConflictDialog(QDialog):
 
     # ------------------------------------------------------------- 操作
     def move_entry(self, entry, start: int, end: int) -> None:
-        if entry is None:
+        if not set_entry_time(self.document, entry, start, end, self.before_change):
             return
-        start = max(0, int(start))
-        end = int(end)
-        if end <= start:
-            return
-        if entry.kind == "card":
-            card = self.document.card_by_id(int(entry.refs[0]))
-            if card is None:
-                return
-            if self.before_change is not None:
-                self.before_change()
-            card.start = start
-            card.end = end
-        else:
-            cues = [cue for cue in self.document.cues
-                    if int(cue.uid) in {int(uid) for uid in entry.refs}]
-            if not cues:
-                return
-            if self.before_change is not None:
-                self.before_change()
-            delta = int(start) - int(entry.start)
-            delta = max(delta, -min(int(cue.start) for cue in cues))
-            for cue in cues:
-                cue.start = int(cue.start) + delta
-                cue.end = int(cue.end) + delta
         self.modified = True
         self._reload()
 
@@ -380,6 +392,7 @@ class RundownDialog(QDialog):
         self.document = main.document
         self._syncing = False
         self._items = {}
+        self._entries = {}
         self._issues = []
         self._segment_issues = []
         self._row_flags = {}
@@ -423,6 +436,11 @@ class RundownDialog(QDialog):
         self.delete_segment_button.setEnabled(False)
         self.delete_segment_button.clicked.connect(self.delete_segment)
         bar.addWidget(self.delete_segment_button)
+        self.time_button = QPushButton(T("改时间"), self)
+        self.time_button.setToolTip(T("只改这个条目的时间，不移动其他内容。"))
+        self.time_button.setEnabled(False)
+        self.time_button.clicked.connect(self.edit_time)
+        bar.addWidget(self.time_button)
         self.check_button = QPushButton(T("冲突检查"), self)
         self.check_button.clicked.connect(self.check_conflicts)
         bar.addWidget(self.check_button)
@@ -455,6 +473,8 @@ class RundownDialog(QDialog):
         self.tree.itemDoubleClicked.connect(self._double_clicked)
         self.tree.itemExpanded.connect(lambda item: self._expanded_changed(item, True))
         self.tree.itemCollapsed.connect(lambda item: self._expanded_changed(item, False))
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._context_menu)
         layout.addWidget(self.tree, 1)
 
         self.detail = QLabel("", self)
@@ -473,6 +493,7 @@ class RundownDialog(QDialog):
         self._syncing = True
         self.tree.clear()
         self._items = {}
+        self._entries = {}
         entries = rundown.items(self.document)
         self._issues = rundown.preflight(self.document, entries)
         self._segment_issues = rundown.segment_issues(self.document)
@@ -490,6 +511,9 @@ class RundownDialog(QDialog):
         cue_by_uid = {int(cue.uid): cue for cue in self.document.cues}
         roots = {}
         segments = rundown.effective_segments(self.document)
+        stats = {int(segment.id): {"cues": 0, "cards": 0, "errors": 0,
+                                   "warnings": 0, "unpublished": 0}
+                 for segment in segments}
         explicit = bool(self.document.segments)
         for segment in segments:
             title = T("段落 %02d  %s") % (segment.id, segment.name or T("未命名"))
@@ -521,6 +545,18 @@ class RundownDialog(QDialog):
                 root = unknown
             key = _key(item)
             published, published_note = self._published(item, cue_by_uid)
+            bucket = stats.get(int(item.segment_id))
+            if bucket is not None:
+                if item.kind == "cue_run":
+                    bucket["cues"] += len(item.refs)
+                else:
+                    bucket["cards"] += 1
+                if key in error_keys:
+                    bucket["errors"] += 1
+                elif key in warning_keys:
+                    bucket["warnings"] += 1
+                if not published:
+                    bucket["unpublished"] += 1
             states = []
             if key in error_keys:
                 states.append(T("冲突"))
@@ -545,8 +581,24 @@ class RundownDialog(QDialog):
                 row.setForeground(4, QBrush(STATUS_COLORS["muted"]))
             root.addChild(row)
             self._items[key] = row
+            self._entries[key] = item
             self._row_flags[key] = (key in error_keys or key in warning_keys, published)
         for segment_id, root in roots.items():
+            bucket = stats.get(int(segment_id))
+            if bucket:
+                parts = []
+                if bucket["cues"]:
+                    parts.append(T("%d 句") % bucket["cues"])
+                if bucket["cards"]:
+                    parts.append(T("%d 卡") % bucket["cards"])
+                if bucket["errors"]:
+                    parts.append(T("%d 冲突") % bucket["errors"])
+                if bucket["warnings"]:
+                    parts.append(T("%d 警告") % bucket["warnings"])
+                if bucket["unpublished"]:
+                    parts.append(T("%d 未发布") % bucket["unpublished"])
+                if parts:
+                    root.setText(0, "%s · %s" % (root.text(0), " · ".join(parts)))
             root.setExpanded(int(segment_id) not in self._collapsed)
         if unknown is not None:
             unknown.setExpanded(True)
@@ -554,6 +606,7 @@ class RundownDialog(QDialog):
         self._apply_filter()
         if current is not None:
             self._select_by_key(*current)
+        self.time_button.setEnabled(self._selected_key() is not None)
         self._update_summary()
 
     def _filter_changed(self, _index: int) -> None:
@@ -678,15 +731,20 @@ class RundownDialog(QDialog):
             return
         item = self.tree.currentItem()
         if item is None:
+            self.delete_segment_button.setEnabled(False)
+            self.time_button.setEnabled(False)
             return
         data = item.data(0, Qt.UserRole)
         if not data:
             self.delete_segment_button.setEnabled(False)
+            self.time_button.setEnabled(False)
             return
         if data[0] == "segment":
             self.delete_segment_button.setEnabled(bool(self.document.segments))
+            self.time_button.setEnabled(False)
             return
         self.delete_segment_button.setEnabled(False)
+        self.time_button.setEnabled(data[0] == "item")
         if data[0] == "item":
             kind, first = self._first_ref(data[1], data[2])
             if first is not None:
@@ -714,6 +772,24 @@ class RundownDialog(QDialog):
             kind, first = self._first_ref(data[1], data[2])
             if first is not None:
                 self.main.select_rundown_object(kind, first, follow=True)
+
+    def _context_menu(self, position) -> None:
+        item = self.tree.itemAt(position)
+        if item is None:
+            return
+        self.tree.setCurrentItem(item)
+        data = item.data(0, Qt.UserRole)
+        if not data:
+            return
+        menu = QMenu(self)
+        if data[0] == "item":
+            menu.addAction(T("改时间"), self.edit_time)
+        elif data[0] == "segment":
+            menu.addAction(T("编辑段落"), self.edit_segment)
+            if self.document.segments:
+                menu.addAction(T("删除段落"), self.delete_segment)
+        if menu.actions():
+            menu.exec(self.tree.viewport().mapToGlobal(position))
 
     def _select_by_key(self, kind: str, refs) -> None:
         item = self._items.get((kind, tuple(int(value) for value in refs)))
@@ -745,6 +821,35 @@ class RundownDialog(QDialog):
                 return
 
     # ------------------------------------------------------------------ 操作
+    def _current_entry(self):
+        item = self.tree.currentItem()
+        if item is None:
+            return None
+        data = item.data(0, Qt.UserRole)
+        if not data or data[0] != "item":
+            return None
+        return self._entries.get((data[1], tuple(int(value) for value in data[2])))
+
+    def apply_time(self, entry, start: int, end: int) -> bool:
+        """改时间并刷新节目单；返回是否真的改动。"""
+        if not set_entry_time(self.document, entry, start, end, self.main._snapshot):
+            return False
+        self.main.dirty = True
+        self.main._refresh_all()
+        self.reload()
+        return True
+
+    def edit_time(self) -> None:
+        entry = self._current_entry()
+        if entry is None:
+            return
+        dialog = FramesDialog(T("改时间"), self.document.fps, entry.start, entry.end, self,
+                              shift_only=entry.kind != "card")
+        if dialog.exec() != QDialog.Accepted:
+            return
+        start, end = dialog.values()
+        self.apply_time(entry, start, end)
+
     def add_segment(self) -> None:
         dialog = SegmentDialog(self.document, self, start_frame=self.main._now_frames())
         if dialog.exec() != QDialog.Accepted:
