@@ -38,7 +38,8 @@ from .preview import PreviewLabel, Previewer
 from .cardui import CardDialog, CardPanel, TRANSITIONS
 from .styledlg import StyleDialog
 from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
-                          COL_CHARS, COL_CPS, COL_TEXT, NEWLINE, ObjectTableModel)
+                          COL_CHARS, COL_CPS, COL_TEXT, COL_SEGMENT, NEWLINE,
+                          ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
 from .timeline_sync import TimelineSyncDialog
 from .rundowndlg import RundownDialog
@@ -434,6 +435,7 @@ class MainWindow(QMainWindow):
         self._host_failures = 0
         self._suppress_follow_seek = False
         self._rundown_dialog = None
+        self._current_segment_id = None
 
         self._build_ui()
         self._cleanup_stale_cuts()
@@ -921,6 +923,8 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(COL_TEXT, QHeaderView.Stretch)
         for column in range(COL_TEXT):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(
+            COL_SEGMENT, QHeaderView.ResizeToContents)
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(self._table_double_clicked)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -965,6 +969,22 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.card_delete)
         bar.addStretch(1)
         area_box.addLayout(bar)
+
+        segment_bar = QHBoxLayout()
+        self.segment_label = QLabel(T("当前段落：—"), area)
+        self.segment_label.setStyleSheet("color:#c7cedb;")
+        segment_bar.addWidget(self.segment_label)
+        self.segment_box = QComboBox(area)
+        self.segment_box.setToolTip(T("跳到段落起点"))
+        self.segment_box.currentIndexChanged.connect(self._segment_box_changed)
+        segment_bar.addWidget(self.segment_box)
+        self.segment_publish = QPushButton(T("发布本段"), area)
+        self.segment_publish.setToolTip(T("只发布当前段落的字幕与图文卡"))
+        self.segment_publish.setEnabled(False)
+        self.segment_publish.clicked.connect(self.publish_current_segment)
+        segment_bar.addWidget(self.segment_publish)
+        segment_bar.addStretch(1)
+        area_box.addLayout(segment_bar)
         area_box.addWidget(self.table, 1)
         split.addWidget(area)
 
@@ -1389,6 +1409,62 @@ class MainWindow(QMainWindow):
             self.preview.set_message(T("预览不可用：%s") % message.splitlines()[0][:60])
 
     # ------------------------------------------------------------------ 表格
+    def _segment_name(self, segment, fallback: str = "") -> str:
+        if segment is None:
+            return fallback
+        return segment.name or (T("全片") if not self.document.segments else T("未命名"))
+
+    def _rebuild_segment_bar(self) -> None:
+        current = self._current_segment_id
+        self.segment_box.blockSignals(True)
+        self.segment_box.clear()
+        for segment in rundown.effective_segments(self.document):
+            self.segment_box.addItem(
+                T("段落 %02d  %s") % (segment.id, self._segment_name(segment)),
+                int(segment.id))
+        self.segment_box.blockSignals(False)
+        if current is not None:
+            index = self.segment_box.findData(int(current))
+            if index >= 0:
+                self.segment_box.blockSignals(True)
+                self.segment_box.setCurrentIndex(index)
+                self.segment_box.blockSignals(False)
+
+    def _update_segment_bar(self) -> None:
+        frame = self._now_frames()
+        segment = rundown.segment_at(self.document, frame)
+        self._current_segment_id = int(segment.id) if segment is not None else None
+        if segment is None:
+            self.segment_label.setText(T("当前段落：未归属"))
+        else:
+            self.segment_label.setText(
+                T("当前段落：%s（%s–%s）")
+                % (self._segment_name(segment),
+                   docmod.format_tc(segment.start, self.document.fps),
+                   docmod.format_tc(segment.end, self.document.fps)))
+        self.segment_publish.setEnabled(segment is not None)
+        if segment is not None:
+            index = self.segment_box.findData(int(segment.id))
+            if index >= 0 and self.segment_box.currentIndex() != index:
+                self.segment_box.blockSignals(True)
+                self.segment_box.setCurrentIndex(index)
+                self.segment_box.blockSignals(False)
+
+    def _segment_box_changed(self, index: int) -> None:
+        segment_id = self.segment_box.itemData(index)
+        if segment_id is None:
+            return
+        segment = next((item for item in rundown.effective_segments(self.document)
+                        if int(item.id) == int(segment_id)), None)
+        if segment is not None:
+            self._seek_frame(int(segment.start))
+            self._update_segment_bar()
+
+    def publish_current_segment(self) -> None:
+        if self._current_segment_id is None:
+            return
+        self.do_publish(scope="all", segment=self._current_segment_id)
+
     def _refresh_all(self) -> None:
         self._loading = True
         try:
@@ -1415,6 +1491,8 @@ class MainWindow(QMainWindow):
         finally:
             self._loading = False
         self.wave.set_document(self.document)
+        self._rebuild_segment_bar()
+        self._update_segment_bar()
         self._update_cue_label()
         self._update_meta()
         timed = [cue for cue in self.document.cues if cue.duration() > 0]
@@ -2618,6 +2696,7 @@ class MainWindow(QMainWindow):
         stamp = docmod.format_tc(max(0, frames), fps)
         if self.time_label.text() != stamp:
             self.time_label.setText(stamp)
+        self._update_segment_bar()
         label = T("暂停 (空格)") if self.player.playing else T("播放 (空格)")
         if self.play_button.text() != label:
             self.play_button.setText(label)

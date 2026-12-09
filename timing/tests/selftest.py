@@ -2091,6 +2091,45 @@ def test_main_menu():
     application.processEvents()
 
 
+def test_segment_bar():
+    print("主界面当前段落")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.objecttable import COL_SEGMENT
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document.fps = 25.0
+    window.document.segments = [
+        docmod.Segment(id=1, name="导语", start=0, end=100),
+        docmod.Segment(id=2, name="正文", start=100, end=200)]
+    window.document.cues = [
+        docmod.Cue(uid=1, start=10, end=20, text="第一句"),
+        docmod.Cue(uid=2, start=120, end=140, text="第二句")]
+    window.player.position = lambda: 5.0  # 25fps → 第 125 帧，属于“正文”
+    window._refresh_all()
+    check("当前段落跟随播放头",
+          "正文" in window.segment_label.text() and window._current_segment_id == 2,
+          (window.segment_label.text(), window._current_segment_id))
+    check("对象表有段落列",
+          window.model.data(window.model.index(0, COL_SEGMENT)) == "导语"
+          and window.model.data(window.model.index(1, COL_SEGMENT)) == "正文",
+          [window.model.data(window.model.index(row, COL_SEGMENT))
+           for row in range(window.model.rowCount())])
+    calls = []
+    window.do_publish = lambda **kwargs: calls.append(kwargs)
+    window.publish_current_segment()
+    check("主界面发布本段", calls == [{"scope": "all", "segment": 2}], calls)
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_insert_types():
     print("按类型新建")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -5550,6 +5589,7 @@ def main():
     test_mode_switch()
     test_p0_regressions()
     test_dialog()
+    test_segment_bar()
     test_insert_types()
     test_publish_options()
     test_rundown_model()

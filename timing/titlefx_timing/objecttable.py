@@ -16,9 +16,11 @@ from PySide6.QtGui import QBrush, QColor, QFont
 
 from . import doc as docmod
 from . import manuscript
+from . import rundown
 
-COLUMNS = ["#", "类型", "入", "出", "时长", "字数", "CPS", "文本"]
+COLUMNS = ["#", "类型", "入", "出", "时长", "字数", "CPS", "文本", "段落"]
 COL_KIND, COL_IN, COL_OUT, COL_DUR, COL_CHARS, COL_CPS, COL_TEXT = 1, 2, 3, 4, 5, 6, 7
+COL_SEGMENT = 8
 NEWLINE = " ⏎ "
 
 CARD_BG = QColor(34, 40, 51)
@@ -218,6 +220,12 @@ class ObjectTableModel(QAbstractTableModel):
             self.before_edit()
 
     # ------------------------------------------------------------------ 单元格
+    def _segment_label(self, frame: int) -> str:
+        segment = rundown.segment_at(self.document, int(frame))
+        if segment is None:
+            return T("未归属")
+        return segment.name or (T("全片") if not self.document.segments else T("未命名"))
+
     def _cue_data(self, cue, cue_index: int, column: int, role: int):
         if role in (Qt.DisplayRole, Qt.EditRole):
             values = [str(cue_index + 1), self.content_label_fn(cue),
@@ -225,7 +233,8 @@ class ObjectTableModel(QAbstractTableModel):
                       docmod.format_tc(cue.end, self.document.fps),
                       str(cue.duration()), str(cue.chars()),
                       "%.1f" % cue.cps(self.document.fps),
-                      cue.text.replace("\n", NEWLINE)]
+                      cue.text.replace("\n", NEWLINE),
+                      self._segment_label(cue.start)]
             return values[column]
         if role == Qt.ToolTipRole:
             if column == COL_KIND:
@@ -290,7 +299,8 @@ class ObjectTableModel(QAbstractTableModel):
                       docmod.format_tc(card.start, self.document.fps),
                       docmod.format_tc(card.end, self.document.fps),
                       str(card.duration()), "", "",
-                      summary.replace("\n", NEWLINE)]
+                      summary.replace("\n", NEWLINE),
+                      self._segment_label(card.start)]
             return values[column]
         if role == Qt.ToolTipRole and column == COL_TEXT:
             return (T("模板 %s · 模式 %s · 轨道 %s")
@@ -309,7 +319,8 @@ class ObjectTableModel(QAbstractTableModel):
             values = [T("外%d") % (clip_index + 1), T("外部标题"),
                       docmod.format_tc(int(clip.get("start") or 0), fps),
                       docmod.format_tc(end, fps), str(int(clip.get("duration") or 0)),
-                      "", "", str(clip.get("name") or "")]
+                      "", "", str(clip.get("name") or ""),
+                      self._segment_label(int(clip.get("start") or 0))]
             return values[column]
         if role == Qt.ToolTipRole:
             if column == 0:

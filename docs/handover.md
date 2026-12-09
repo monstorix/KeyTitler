@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **907** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **910** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -54,7 +54,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   907 项无界面自检（FakeKino）
+  tests/selftest.py                   910 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -196,7 +196,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 907 项，全绿才提交
+python3 -B tests/selftest.py           # 910 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -284,7 +284,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 英文缩写（Mr.）断句、词级行首禁则。
 - OFX/DCTL 路径可移植（绝对路径 → 工程相对）。
 - 每个块一份 composition 会重复建节点图，考虑共享方案。
-- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（907 项全绿）；P1 节目单窗口、冲突面板就地「改时间/换车道/确认覆盖」、过滤与折叠保持、段落重叠发布阻断已落地。见 `docs/rundown-p0-p1-design.md`。
+- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（910 项全绿）；P1 节目单窗口、冲突面板就地「改时间/换车道/确认覆盖」、过滤与折叠保持、段落重叠发布阻断已落地。见 `docs/rundown-p0-p1-design.md`。
 - 节目单 P2-A1（2026-12-09）：行级改时间（字幕段整体平移、卡片改起止）、段落行句/卡/冲突/未发布统计、
   工具栏与右键入口已落地；`set_entry_time` 统一时间修改与快照时机。
 - 节目单 P2-A2（2026-12-09）：按段落发布已落地（`publish(..., segment=id)`、节目单「发布本段」）；
@@ -298,8 +298,9 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   可从 CSV 导入段落定义；导入只替换段落，不移动字幕或图文卡。
 - 新架构 Phase 1（2026-12-09）：`data/insert_types.json` + 主界面「+ 新建」类型菜单。
   字幕类型建 0 帧待打轴锚点；图文类型立即打开 `CardDialog`，按模板/车道/默认时长；
-  段落外插入归“未归属”。节目单把空/0 时长句显示为“待打轴”。剩余：当前段落栏、
-  按段落分组的对象表、节目单转 dock/页签。
+  段落外插入归“未归属”。节目单把空/0 时长句显示为“待打轴”。
+- 新架构 Phase 2（2026-12-09）：主界面显示当前段落（随播放头更新）、段落跳转下拉、
+  「发布本段」按钮；统一对象表增加「段落」列。剩余：真正的段落分组表与节目单 dock/页签。
 - 定时图文卡：M1（模型 + static/scroll）、M2（pages 翻页 + 转场）、M3（“图文卡”页签、
   编辑对话框、四套模板）、M4（卡片绑定 cue、模板另存、`title_scroll` 预设、卡片级
   位置覆盖）已完成；剩时间线拖拽、A/B 真翻页。模板融合与工作流研判见
@@ -354,7 +355,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 907 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 910 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -363,7 +364,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-09 · 节目单 P1 补齐）
 
-- 状态：节目单 P1/P2 与“按类型新建”Phase 1 完成；`cd timing && python3 -B tests/selftest.py` 907 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2 完成；`cd timing && python3 -B tests/selftest.py` 910 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -394,6 +395,8 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 同日新架构 Phase 1（按类型新建）：`docmod.insert_types()` 读 `insert_types.json`；
   `MainWindow.insert_type` 建 0 帧空 Cue 或打开 CardDialog；`CardPanel.add_card`
   支持车道/默认时长/插入前快照；节目单显示“待打轴”；自检 902→907。
+- 同日新架构 Phase 2（当前段落）：`MainWindow._update_segment_bar / publish_current_segment`；
+  对象表增加 `COL_SEGMENT`；段落栏随播放头更新并可跳转；自检 907→910。
 - 关键入口：
   - `timing/titlefx_timing/rundowndlg.py`：`FramesDialog`、`set_entry_time`、
     `RundownDialog.apply_time / edit_time / publish_segment / _context_menu`、
@@ -408,5 +411,5 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   1. UI 手动复验：在节目单冲突面板实际点「改时间/换车道/确认覆盖」后发布，确认宿主剪辑、
      轨道占用与撤销步数；本轮已用等价文档动作 + 真机发布覆盖主链路；
   2. 可选：冲突面板补 ID/车道列、保存前提示段落重叠（当前只阻断发布）；
-  3. 新架构 Phase 1 已完成；下一步：当前段落栏、按段落分组的对象表、节目单转 dock/页签。
+  3. 新架构 Phase 2 已完成；下一步：真正的段落分组表与节目单转 dock/页签。
 - 注意：不要凭本文件认定提交状态，接续前先看 `git status` 与 `git log`。
