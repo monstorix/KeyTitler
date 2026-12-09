@@ -154,6 +154,29 @@ class Cue:
 
 
 @dataclass
+class Segment:
+    """节目单的一段：只描述时间范围，不移动/拥有 cue 与 card。"""
+
+    id: int = 0
+    name: str = ""
+    start: int = 0
+    end: int = 0
+
+    def contains(self, frame: int) -> bool:
+        return self.start <= int(frame) < self.end
+
+    def to_json(self) -> dict:
+        return {"id": self.id, "name": self.name, "start": self.start, "end": self.end}
+
+    @staticmethod
+    def from_json(data: dict) -> "Segment":
+        return Segment(id=int(data.get("id") or 0),
+                       name=str(data.get("name") or ""),
+                       start=int(data.get("start") or 0),
+                       end=int(data.get("end") or 0))
+
+
+@dataclass
 class Card:
     """一张定时图文卡：人名条、标题条、滚动字幕、翻页公告。
 
@@ -175,6 +198,9 @@ class Card:
     positions: dict = field(default_factory=dict)   # 元素 id → {x, y, w, h} 覆盖
     clip_ids: list = field(default_factory=list)   # 上次发布生成的剪辑（发布时先删）
     sig: str = ""               # 上次发布的结构指纹（一致就跳过重建）
+    lane_class: str = ""        # ""=按 kind 推导；subtitle/overlay/fullscreen/aux
+    priority: int = 0           # 0=按车道默认；1..100 显式覆盖
+    conflict: str = ""          # ""=按矩阵；stack/replace/suppress/error
 
     def duration(self) -> int:
         return max(0, self.end - self.start)
@@ -186,7 +212,9 @@ class Card:
                 "track": self.track, "transition": copy.deepcopy(self.transition),
                 "cue": self.cue, "cue_uid": self.cue_uid,
                 "positions": copy.deepcopy(self.positions),
-                "clip_ids": list(self.clip_ids), "sig": self.sig}
+                "clip_ids": list(self.clip_ids), "sig": self.sig,
+                "lane_class": self.lane_class, "priority": self.priority,
+                "conflict": self.conflict}
 
     @staticmethod
     def from_json(data: dict) -> "Card":
@@ -206,6 +234,9 @@ class Card:
         card.positions = copy.deepcopy(data.get("positions") or {})
         card.clip_ids = [int(value) for value in data.get("clip_ids") or []]
         card.sig = str(data.get("sig") or "")
+        card.lane_class = str(data.get("lane_class") or "")
+        card.priority = int(data.get("priority") or 0)
+        card.conflict = str(data.get("conflict") or "")
         return card
 
 
@@ -250,6 +281,7 @@ class Document:
     plate_owners: dict = field(default_factory=dict)  # 底板剪辑 id → 属主（subtitle/nameplate/static/aux）
     nameplate_override: dict = field(default_factory=dict)  # 人名条的文档级覆盖（对话框改的项）
     cards: list = field(default_factory=list)      # 定时图文卡（人名条/标题条/滚动字幕/公告）
+    segments: list = field(default_factory=list)   # 节目单段落；空 = 隐式“全片”
     card_lanes: int = 2         # 并排的图文轨数量（不够会自动加轨）
     card_clips: list = field(default_factory=list)  # 上次发布生成的卡片剪辑（用于清理）
     hidden_columns: list = field(default_factory=lambda: ["类型", "时长", "字数", "CPS"])
@@ -274,7 +306,7 @@ class Document:
 
     # ---- 文件 ----
     def to_json(self) -> dict:
-        return {"format": FORMAT, "fps": self.fps, "anchor": self.anchor,
+        data = {"format": FORMAT, "fps": self.fps, "anchor": self.anchor,
                 "anchor_published": self.anchor_published,
                 "source": self.source, "media": self.media,
                 "preset": self.preset, "style": self.style, "language": self.language,
@@ -305,6 +337,9 @@ class Document:
                 "hidden_columns": list(self.hidden_columns),
                 "retired": list(self.retired),
                 "cues": [cue.to_json() for cue in self.cues]}
+        if self.segments:
+            data["segments"] = [segment.to_json() for segment in self.segments]
+        return data
 
     def save(self, path: str | None = None) -> str:
         target = path or self.path
@@ -364,6 +399,7 @@ class Document:
                             for key, value in (data.get("plate_owners") or {}).items()}
         doc.nameplate_override = copy.deepcopy(data.get("nameplate_override") or {})
         doc.cards = [Card.from_json(item) for item in data.get("cards") or []]
+        doc.segments = [Segment.from_json(item) for item in data.get("segments") or []]
         doc.card_lanes = max(1, int(data.get("card_lanes") or 2))
         doc.card_clips = [int(value) for value in data.get("card_clips") or []]
         doc.hidden_columns = list(data.get("hidden_columns") or ["类型", "时长", "字数", "CPS"])

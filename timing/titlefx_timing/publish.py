@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from . import doc as docmod
 from . import template as tplmod
 from . import segmentation
+from . import rundown
 from .kino import Kino, KinoError
 
 
@@ -656,6 +657,7 @@ class Report:
     undo_before: int = -1
     undo_after: int = -1
     errors: list = field(default_factory=list)
+    conflicts: list = field(default_factory=list)
     notes: list = field(default_factory=list)
 
     def summary(self) -> str:
@@ -680,6 +682,8 @@ class Report:
             parts.append(T("%d 张图文卡") % self.cards)
         if self.skipped:
             parts.append(T("跳过 %d") % self.skipped)
+        if self.conflicts:
+            parts.append(T("%d 条冲突") % len(self.conflicts))
         return "，".join(parts)
 
 
@@ -1240,7 +1244,7 @@ class _Session:
                     for cue in timed if cue.text.strip()]
         spans = []
         spoken = [cue for cue in timed if cue.text.strip()]
-        for group in _blocks(spoken, document.block_max):
+        for group in rundown.block_groups(document, spoken):
             first = min(cue.start for cue in group)
             last = max(cue.end for cue in group)
             spans.append((int(document.anchor + first), int(last - first)))
@@ -1895,12 +1899,6 @@ def publish_clips(session: _Session, clip: dict | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _blocks(cues: list, size: int) -> list:
-    ordered = sorted(cues, key=lambda cue: (cue.start, cue.end))
-    size = max(1, min(int(size or 20), 20))
-    return [ordered[index:index + size] for index in range(0, len(ordered), size)]
-
-
 def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
     document = session.doc
     tracks = session.tracks()
@@ -1911,16 +1909,14 @@ def publish_blocks(session: _Session, clip_spec: dict | None = None) -> None:
         return
 
     start = document.anchor
-    groups = _blocks(todo, document.block_max)
+    groups = rundown.block_groups(document, todo)
     session.clear_retired()
     session.check_occupancy({track: [(start + group[0].start,
                                       start + max(cue.end for cue in group))
                                     for group in groups]})
-    ids = {session.style(group[0].style).get("id") for group in groups}
-    if len(ids) > 1:
-        session.report.notes.append(T("块内样式栈以每块第一句为准（特效是剪辑级的）"))
     if len(groups) > 1:
-        session.report.notes.append(T("分 %d 块（每块最多 %d 句）") % (len(groups), len(groups[0])))
+        session.report.notes.append(T("分 %d 块（按段落/内容/样式，每块最多 %d 句）")
+                                    % (len(groups), max(len(group) for group in groups)))
     session.clear_markers()
 
     # 一个块能不能就地改文本：结构没变、且这个剪辑只被这几句用。
@@ -3048,6 +3044,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     document.mode = mode or document.mode or "block"
     session = _Session(kino, document)
     session.report.undo_before = _undo_index(kino)
+    session.report.conflicts = rundown.preflight(document)
     wants_subtitle = scope in ("all", "subtitle")
     wants_nameplate = scope in ("all", "subtitle", "nameplate")
     if wants_subtitle or wants_nameplate:

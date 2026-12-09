@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from titlefx_timing import doc as docmod
 from titlefx_timing import i18n
 import re
-from titlefx_timing import audio, build_label, cardui, checkup, hostctx, manuscript, media, publish, segmentation, template, timeline
+from titlefx_timing import audio, build_label, cardui, checkup, hostctx, manuscript, media, publish, rundown, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
 
 try:
@@ -4133,6 +4133,230 @@ def test_protocol():
         os.unlink(path)
 
 
+def test_rundown_model():
+    print("节目单：段落与派生条目")
+    document = docmod.Document(fps=25.0)
+    document.cues = [docmod.Cue(uid=1, start=0, end=50, text="甲"),
+                     docmod.Cue(uid=2, start=50, end=100, text="乙")]
+    segments = rundown.effective_segments(document)
+    check("无段落时隐式全片", len(segments) == 1 and segments[0].start == 0
+          and segments[0].end == 100, segments)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "doc.json")
+        document.save(path)
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        check("无段落不写 segments", "segments" not in data, data)
+        document.segments = [docmod.Segment(id=1, name="A", start=0, end=50),
+                             docmod.Segment(id=2, name="B", start=50, end=100)]
+        document.save(path)
+        loaded = docmod.Document.load(path)
+        check("段落往返", len(loaded.segments) == 2 and loaded.segments[1].name == "B",
+              [segment.name for segment in loaded.segments])
+        check("跨段按起点归段", rundown.segment_id_at(loaded, 49) == 1
+              and rundown.segment_id_at(loaded, 50) == 2,
+              (rundown.segment_id_at(loaded, 49), rundown.segment_id_at(loaded, 50)))
+        check("下一段 id", rundown.next_segment_id(loaded) == 3, rundown.next_segment_id(loaded))
+        loaded.segments.append(docmod.Segment(id=3, name="C", start=80, end=120))
+        check("段重叠可检出", len(rundown.overlapping_segments(loaded)) == 1,
+              rundown.overlapping_segments(loaded))
+        loaded.segments.append(docmod.Segment(id=4, name="D", start=10, end=20))
+        check("嵌套重叠可检出", len(rundown.overlapping_segments(loaded)) == 2,
+              rundown.overlapping_segments(loaded))
+        check("空段可检出", any(issue.reason == "empty" for issue in rundown.segment_issues(
+            docmod.Document(segments=[docmod.Segment(id=1, start=10, end=10)]))))
+    document.segments = []
+    document.cards = [docmod.Card(id=1, kind="static", start=80, end=120, template="lower_third")]
+    check("隐式段覆盖卡片", rundown.effective_segments(document)[0].end == 120,
+          rundown.effective_segments(document)[0])
+    merged = rundown.items(document)
+    check("连续同段同内容对白合并", len([item for item in merged if item.kind == "cue_run"]) == 1
+          and len(merged[0].refs) == 2, merged)
+    card = docmod.Card(id=2, kind="scroll", start=30, end=40)
+    document.cards.append(card)
+    check("滚动卡推导全屏", rundown.lane_of(card) == "fullscreen"
+          and rundown.priority_of(card) == 80, (rundown.lane_of(card), rundown.priority_of(card)))
+    card.lane_class = "overlay"
+    card.priority = 12
+    check("卡片车道可覆盖", rundown.lane_of(card) == "overlay"
+          and rundown.priority_of(card) == 12, (rundown.lane_of(card), rundown.priority_of(card)))
+
+
+def test_rundown_blocks():
+    print("节目单：块切分")
+    document = make_doc("block", 25)
+    groups = rundown.block_groups(document, document.cues)
+    check("25 句切成 20+5", [len(group) for group in groups] == [20, 5],
+          [len(group) for group in groups])
+    document.segments = [docmod.Segment(id=1, name="A", start=0, end=50),
+                         docmod.Segment(id=2, name="B", start=50, end=2000)]
+    groups = rundown.block_groups(document, document.cues)
+    check("段落边界切块", len(groups) >= 2 and groups[0][-1].start < 50,
+          [[cue.start for cue in group] for group in groups])
+    document.segments = []
+    for cue in document.cues:
+        cue.style = "variety"
+    document.cues[5].style = "other"
+    groups = rundown.block_groups(document, document.cues)
+    check("样式变化切块", len(groups) == 3 and len(groups[0]) == 5,
+          [len(group) for group in groups])
+    for cue in document.cues:
+        cue.style = "variety"
+    document.cues[3].content = "vo"
+    groups = rundown.block_groups(document, document.cues)
+    check("内容类型变化切块", len(groups) == 4 and len(groups[0]) == 3,
+          [len(group) for group in groups])
+    check("块数不超过句数", sum(len(group) for group in groups) == len(document.cues), groups)
+
+
+def test_rundown_conflicts():
+    print("节目单：冲突预检")
+    document = docmod.Document(fps=25.0, style="variety")
+    document.cues = [docmod.Cue(uid=1, start=0, end=100, text="字幕")]
+    overlay = docmod.Card(id=1, kind="static", start=20, end=40, template="lower_third")
+    second = docmod.Card(id=2, kind="static", start=30, end=50, template="lower_third")
+    full = docmod.Card(id=3, kind="scroll", start=10, end=30, template="credits")
+    aux = docmod.Card(id=4, kind="static", start=60, end=70, template="lower_third",
+                      lane_class="aux")
+    document.cards = [overlay, second, full, aux]
+    check("字幕+人名条不冲突", not [issue for issue in rundown.preflight(document)
+                                   if {issue.first.lane_class, issue.second.lane_class}
+                                   == {"subtitle", "overlay"}])
+    issues = rundown.preflight(document)
+    check("同车道重叠报 error", any(issue.level == "error" and issue.reason == "same_lane"
+                                     and {tuple(issue.first.refs), tuple(issue.second.refs)}
+                                     == {(1,), (2,)} for issue in issues), issues)
+    check("全屏盖字幕报 warning", any(issue.level == "warning" and issue.reason == "covers"
+                                      and {issue.first.lane_class, issue.second.lane_class}
+                                      == {"subtitle", "fullscreen"} for issue in issues), issues)
+    check("辅助层报 warning", any(issue.level == "warning" and issue.reason == "aux"
+                                  for issue in issues), issues)
+    full.conflict = "stack"
+    check("显式 stack 放行跨层", not any(issue.reason == "covers" for issue in rundown.preflight(document)),
+          rundown.preflight(document))
+    full.conflict = "error"
+    check("显式 error 阻止", any(issue.level == "error" and issue.reason == "explicit_error"
+                                 for issue in rundown.preflight(document)), rundown.preflight(document))
+    full.conflict = "replace"
+    check("显式 replace 不再重复提示覆盖", not any(issue.reason == "covers"
+                                                   for issue in rundown.preflight(document)),
+          rundown.preflight(document))
+    full.conflict = "stack"
+    aux.start, aux.end, aux.conflict = 10, 30, "error"
+    check("显式 error 优先于 stack", any(issue.level == "error" and issue.reason == "explicit_error"
+                                         for issue in rundown.preflight(document)),
+          rundown.preflight(document))
+    full.conflict = ""
+    overlay.lane_class = "fullscreen"
+    overlay.conflict = "stack"
+    check("同车道即使 stack 也报错", any(issue.level == "error" and issue.reason == "same_lane"
+                                           for issue in rundown.preflight(document)),
+          rundown.preflight(document))
+
+
+def test_rundown_dialog():
+    print("节目单窗口")
+    try:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QDialog, QWidget
+    except Exception as error:
+        check("节目单 Qt 可用", False, error)
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing import rundowndlg
+    from titlefx_timing.rundowndlg import RundownDialog
+
+    document = docmod.Document(fps=25)
+    document.segments = [docmod.Segment(id=1, name="导语", start=0, end=25),
+                         docmod.Segment(id=2, name="正文", start=25, end=100)]
+    document.cues = [docmod.Cue(uid=1, start=0, end=20, text="第一句"),
+                     docmod.Cue(uid=2, start=20, end=24, text="第二句")]
+    document.cards = [
+        docmod.Card(id=1, kind="static", start=10, end=20, template="lower_third",
+                    fields={"name": "张三"}, lane_class="overlay"),
+        docmod.Card(id=2, kind="static", start=12, end=18, template="announcement",
+                    fields={"title": "公告"}, lane_class="fullscreen"),
+    ]
+
+    class FakeMain(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.document = document
+            self.kino = None
+
+        def _now_frames(self):
+            return 0
+
+        def _compositions(self):
+            return []
+
+        def _snapshot(self):
+            pass
+
+        def _refresh_all(self):
+            pass
+
+        def _select_card(self, index):
+            pass
+
+        def select_rundown_object(self, kind, index, follow=False):
+            self.selected = (kind, index, follow)
+
+        def edit_card_from_rundown(self, index):
+            self.edited = index
+
+    main = FakeMain()
+    dialog = RundownDialog(main)
+    check("节目单按段落分组", dialog.tree.topLevelItemCount() == 2,
+          dialog.tree.topLevelItemCount())
+    check("节目单派生条目", sum(dialog.tree.topLevelItem(i).childCount()
+                               for i in range(dialog.tree.topLevelItemCount())) == 3,
+          [dialog.tree.topLevelItem(i).childCount()
+           for i in range(dialog.tree.topLevelItemCount())])
+    check("节目单识别跨层覆盖", any(issue.level == "warning" for issue in dialog._issues),
+          dialog._issues)
+    panel = rundowndlg.ConflictDialog(dialog._issues, document.fps, dialog)
+    check("冲突面板列出全部", panel.table.rowCount() == len(dialog._issues),
+          panel.table.rowCount())
+    panel.deleteLater()
+    dialog.highlight("card", 1)
+    dialog._selection_changed()
+    check("节目单同步选中", getattr(main, "selected", None) == ("card", 1, False),
+          getattr(main, "selected", None))
+
+    class FakeCardDialog:
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            class Spin:
+                def setValue(self, value):
+                    self.value = value
+            self.end_spin = Spin()
+
+        def exec(self):
+            return QDialog.Accepted
+
+        def result_values(self):
+            return self.values()
+
+        def values(self):
+            return {"kind": "static", "start": 30, "end": 50,
+                    "template": "lower_third", "fields": {"name": "李四"},
+                    "track": "", "transition": {}, "cue": -1, "cue_uid": 0,
+                    "positions": {}}
+
+    original = __import__("titlefx_timing.rundowndlg", fromlist=["CardDialog"]).CardDialog
+    __import__("titlefx_timing.rundowndlg", fromlist=["CardDialog"]).CardDialog = FakeCardDialog
+    try:
+        before = len(document.cards)
+        dialog.insert_card("lower_third", "overlay", 4)
+        check("节目单插入卡片", len(document.cards) == before + 1, len(document.cards))
+        check("插入卡片写 overlay 车道", document.cards[-1].lane_class == "overlay",
+              document.cards[-1].lane_class)
+    finally:
+        __import__("titlefx_timing.rundowndlg", fromlist=["CardDialog"]).CardDialog = original
+    dialog.close()
+
+
 def test_cards():
     print("定时图文卡")
     first = docmod.Card.from_json({"cue": 0, "cue_uid": 5})
@@ -4987,6 +5211,10 @@ def main():
     test_p0_regressions()
     test_dialog()
     test_publish_options()
+    test_rundown_model()
+    test_rundown_blocks()
+    test_rundown_conflicts()
+    test_rundown_dialog()
     test_cards()
     test_slots_and_drivers()
     test_publish_scope()

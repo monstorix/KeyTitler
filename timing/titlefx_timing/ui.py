@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
 
 from . import build_label, checkup, doc as docmod
 from . import hostctx, i18n, settings
-from . import manuscript, media, publish, segmentation, timeline
+from . import manuscript, media, publish, rundown, segmentation, timeline
 from . import template as tplmod
 from .audio import Player
 from .kino import Kino, KinoError
@@ -41,6 +41,7 @@ from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
                           COL_CHARS, COL_CPS, COL_TEXT, NEWLINE, ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
 from .timeline_sync import TimelineSyncDialog
+from .rundowndlg import RundownDialog
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 SPEECH_KINDS = ("sync", "live")
@@ -431,6 +432,8 @@ class MainWindow(QMainWindow):
         self.host_ctx = {}
         self.host_fps = 0.0
         self._host_failures = 0
+        self._suppress_follow_seek = False
+        self._rundown_dialog = None
 
         self._build_ui()
         self._cleanup_stale_cuts()
@@ -720,6 +723,7 @@ class MainWindow(QMainWindow):
         view_menu = menus.addMenu(T("视图"))
         view_menu.addAction(self.preview_check)
         view_menu.addAction(self.marker_check)
+        view_menu.addAction(T("节目单…"), self.open_rundown)
         view_menu.addAction(T("显示全部列"), self._show_all_columns)
         view_menu.addSeparator()
         view_menu.addAction(self.act_reconnect)
@@ -1336,6 +1340,11 @@ class MainWindow(QMainWindow):
         for cue in self.document.cues:
             cue.start = docmod.round_half_up(cue.start * scale)
             cue.end = docmod.round_half_up(cue.end * scale)
+        for card in self.document.cards:
+            card.start = docmod.round_half_up(card.start * scale)
+            card.end = docmod.round_half_up(card.end * scale)
+        if self.frame_count:
+            self.frame_count = docmod.round_half_up(self.frame_count * scale)
         self.document.fps = new_fps
         self.dirty = True
         self._refresh_all()
@@ -1409,6 +1418,8 @@ class MainWindow(QMainWindow):
         self._update_timeline_actions()
         self._update_publish_action()
         self._update_title()
+        if self._rundown_dialog is not None and self._rundown_dialog.isVisible():
+            self._rundown_dialog.reload()
 
     def _fill_kind_box(self) -> None:
         """类型下拉 = 当前语言的内容类型（导语/正文/同期声/现场声…）。"""
@@ -1510,6 +1521,50 @@ class MainWindow(QMainWindow):
         if row is not None:
             self.table.selectRow(row)
 
+    def open_rundown(self) -> None:
+        """节目单是非模态窗口：拖动主窗口时可继续看对象表。"""
+        if self._rundown_dialog is None:
+            self._rundown_dialog = RundownDialog(self)
+        self._rundown_dialog.reload()
+        self._rundown_dialog.show()
+        self._rundown_dialog.raise_()
+        self._rundown_dialog.activateWindow()
+
+    def select_rundown_object(self, kind: str, index: int, follow: bool = False) -> None:
+        """节目单选中对象：单击只同步选中，双击才 seek/打开编辑。"""
+        self._suppress_follow_seek = True
+        try:
+            if kind == "card":
+                self._select_card(index)
+            else:
+                self.select_cue(index)
+        finally:
+            self._suppress_follow_seek = False
+        if not follow:
+            return
+        if kind == "card" and 0 <= index < len(self.document.cards):
+            card = self.document.cards[index]
+            self._seek_frame(card.start)
+            self.edit_card_from_rundown(index)
+        elif kind == "cue" and 0 <= index < len(self.document.cues):
+            self._seek_frame(self.document.cues[index].start)
+            self.table.setFocus()
+
+    def edit_card_from_rundown(self, index: int) -> None:
+        if not 0 <= index < len(self.document.cards):
+            return
+        self._select_card(index)
+        self._edit_card_fields()
+
+    def _seek_frame(self, frame: int) -> None:
+        fps = max(self.document.fps, 1e-6)
+        seconds = max(0, int(frame)) / fps
+        self.player.pause()
+        self.player.seek(seconds)
+        self.wave.set_cursor(seconds)
+        self.wave.set_playhead(seconds)
+        self._schedule_preview()
+
     def _scan_external(self, candidates=None, force=False) -> None:
         """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。
 
@@ -1586,11 +1641,13 @@ class MainWindow(QMainWindow):
         else:
             start, length = 0, 0
         if (kind == "cue" and target is not None and length > 0
-                and not self.player.playing):
+                and not self.player.playing and not self._suppress_follow_seek):
             seconds = start / max(self.document.fps, 1e-6)
             self.player.seek(seconds)
             self.wave.set_cursor(seconds)
             self.wave.set_playhead(seconds)
+        if self._rundown_dialog is not None and kind in ("cue", "card"):
+            self._rundown_dialog.highlight(kind, index)
         self._schedule_preview()
 
     def _clear_card_fields(self) -> None:
@@ -1909,6 +1966,8 @@ class MainWindow(QMainWindow):
         self._undo.append({
             "cues": self._copy_cues(self.document.cues),
             "cards": self._copy_cards(self.document.cards),
+            "segments": [docmod.Segment.from_json(segment.to_json())
+                         for segment in self.document.segments],
         })
         if len(self._undo) > 50:
             self._undo.pop(0)
@@ -1917,6 +1976,7 @@ class MainWindow(QMainWindow):
     def _restore_state(self, state: dict) -> None:
         self.document.cues = state["cues"]
         self.document.cards = state["cards"]
+        self.document.segments = list(state.get("segments") or [])
 
     def undo(self) -> None:
         self._gap_hold = False
@@ -1926,6 +1986,8 @@ class MainWindow(QMainWindow):
         self._redo.append({
             "cues": self._copy_cues(self.document.cues),
             "cards": self._copy_cards(self.document.cards),
+            "segments": [docmod.Segment.from_json(segment.to_json())
+                         for segment in self.document.segments],
         })
         self._restore_state(self._undo.pop())
         self.dirty = True
@@ -1944,6 +2006,8 @@ class MainWindow(QMainWindow):
         self._undo.append({
             "cues": self._copy_cues(self.document.cues),
             "cards": self._copy_cards(self.document.cards),
+            "segments": [docmod.Segment.from_json(segment.to_json())
+                         for segment in self.document.segments],
         })
         self._restore_state(self._redo.pop())
         self.dirty = True
@@ -3320,6 +3384,17 @@ class MainWindow(QMainWindow):
             self.act_publish.setText(T("发布字幕（%d）") % count)
             self.act_publish.setToolTip(T("仅发布字幕"))
 
+    def _conflict_text(self, issues, title: str = "") -> str:
+        lines = [title] if title else []
+        for issue in issues[:8]:
+            lines.append(T("%s 与 %s：%s–%s") % (
+                issue.first.title, issue.second.title,
+                docmod.format_tc(issue.start, self.document.fps),
+                docmod.format_tc(issue.end, self.document.fps)))
+        if len(issues) > 8:
+            lines.append(T("还有 %d 条…") % (len(issues) - 8))
+        return "\n".join(lines)
+
     def do_publish(self, rebuild: bool = False, scope: str | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
         if scope is None:
@@ -3336,6 +3411,33 @@ class MainWindow(QMainWindow):
                 return
         if not self.check_host(auto=True):
             return
+        issues = rundown.preflight(self.document)
+        errors = [issue for issue in issues if issue.level == "error"]
+        warnings = [issue for issue in issues if issue.level == "warning"]
+        if errors:
+            self.open_rundown()
+            QMessageBox.critical(self, T("节目单冲突"),
+                                 self._conflict_text(errors, T("发布已停止：")))
+            return
+        if warnings:
+            answer = QMessageBox.question(
+                self, T("节目单覆盖提示"),
+                self._conflict_text(warnings, T("继续发布会覆盖以下内容：")) + "\n\n"
+                + T("这是视觉覆盖，不会删除字幕。继续发布？"),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+            self._snapshot()
+            for issue in warnings:
+                if issue.reason != "covers":
+                    continue
+                for entry in (issue.first, issue.second):
+                    if entry.kind != "card":
+                        continue
+                    card = self.document.card_by_id(int(entry.refs[0]))
+                    if card is not None:
+                        card.conflict = "replace"
+            self.dirty = True
         QApplication.setOverrideCursor(Qt.WaitCursor)
 
         def progress(index: int, total: int) -> None:
