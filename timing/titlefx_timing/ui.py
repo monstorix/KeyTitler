@@ -43,6 +43,7 @@ from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
 from .takeoverdlg import TakeoverDialog
 from .timeline_sync import TimelineSyncDialog
 from .rundowndlg import RundownDialog, RundownPanel
+from .lanetimeline import LaneTimeline
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 SPEECH_KINDS = ("sync", "live")
@@ -1137,25 +1138,15 @@ class MainWindow(QMainWindow):
         self.arrange_tabs = QTabWidget(page)
         timeline = QWidget(self.arrange_tabs)
         tl = QVBoxLayout(timeline)
-        tl.setContentsMargins(6, 6, 6, 6)
-        ruler = QLabel("00:00        00:05        00:10        00:15", timeline)
-        ruler.setStyleSheet("color:#8a94a6;")
-        tl.addWidget(ruler)
-        for label in (T("字幕"), T("叠加"), T("全屏"), T("辅助")):
-            row = QHBoxLayout()
-            name = QLabel(label, timeline)
-            name.setFixedWidth(40)
-            name.setStyleSheet("color:#8a94a6;")
-            row.addWidget(name)
-            line = QFrame(timeline)
-            line.setFrameShape(QFrame.HLine)
-            line.setStyleSheet("color:#3a4150;")
-            row.addWidget(line, 1)
-            tl.addLayout(row)
-        note = QLabel(T("横向车道时间线将在 Phase 4c 接入；先用列表视图编排。"), timeline)
-        note.setAlignment(Qt.AlignCenter)
-        note.setStyleSheet("color:#8a94a6;")
-        tl.addWidget(note, 1)
+        tl.setContentsMargins(4, 4, 4, 4)
+        self.lane_timeline = LaneTimeline(timeline)
+        self.lane_timeline.selected.connect(self._timeline_selected)
+        self.lane_timeline.activated.connect(self._timeline_activated)
+        self.lane_timeline.seeked.connect(self._seek_frame)
+        tl.addWidget(self.lane_timeline, 1)
+        hint = QLabel(T("单击选中 · 双击定位 · 滚轮缩放 · Shift+滚轮平移"), timeline)
+        hint.setStyleSheet("color:#8a94a6;")
+        tl.addWidget(hint)
         self.arrange_tabs.addTab(timeline, T("时间线"))
 
         list_page = QWidget(self.arrange_tabs)
@@ -1705,6 +1696,8 @@ class MainWindow(QMainWindow):
         self.view_count.setText(" · ".join(counts))
         if hasattr(self, "arrange_view_count"):
             self.arrange_view_count.setText(" · ".join(counts))
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_document(self.document)
 
     def _update_segment_spans(self, *_args) -> None:
         """同一段落的连续行合并“段落”列，对象表按段落成组。"""
@@ -1806,6 +1799,8 @@ class MainWindow(QMainWindow):
             else:
                 self.model.refresh_cue(index)
             self.wave.set_document(self.document)
+            if hasattr(self, "lane_timeline"):
+                self.lane_timeline.refresh()
             self._update_cue_label()
             self._update_meta()
             self._update_title()
@@ -1846,6 +1841,16 @@ class MainWindow(QMainWindow):
         elif kind == "card":
             self.edit_card_from_rundown(target)
 
+    def _timeline_selected(self, kind: str, index: int) -> None:
+        self.select_rundown_object(kind, index, follow=False)
+
+    def _timeline_activated(self, kind: str, index: int) -> None:
+        if kind == "cue":
+            self.set_workspace_mode("timing")
+            self.select_rundown_object(kind, index, follow=True)
+        elif kind == "card":
+            self.edit_card_from_rundown(index)
+
     def _apply_selection(self, row: int) -> None:
         self._gap_hold = False
         if 0 <= row < len(self._rows):
@@ -1872,6 +1877,11 @@ class MainWindow(QMainWindow):
             self.current = -1
             self.current_card = -1
             self.current_external = -1
+        if hasattr(self, "lane_timeline"):
+            if kind in ("cue", "card"):
+                self.lane_timeline.set_selected(kind, index)
+            else:
+                self.lane_timeline.clear_selected()
         if row >= 0:
             self.table.scrollTo(self.table.model().index(row, 0))
             if hasattr(self, "center_stack") and self.center_stack.currentWidget() is self.arrange_page:
@@ -2855,6 +2865,8 @@ class MainWindow(QMainWindow):
         self.wave.set_playhead(position)
         fps = max(self.document.fps, 1e-6)
         frames = int(round(position * fps))
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_playhead(frames)
         stamp = docmod.format_tc(max(0, frames), fps)
         if self.time_label.text() != stamp:
             self.time_label.setText(stamp)

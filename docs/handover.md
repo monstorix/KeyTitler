@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **934** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **940** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -30,6 +30,7 @@ timing/
     publish.py       发布器：块/逐条、自愈、关键帧、底板、特效、语言应用
     rundown.py       节目单派生模型/车道/冲突预检/块切分（P0，无 Qt）
     rundowndlg.py    非模态节目单窗口（P1）
+    lanetimeline.py  编排工作台横向车道时间线（标尺/段落带/条目块/选中）
     template.py      模板 v2：elements/clips、resolve、override、clip_elements
     styledlg.py      模板编辑器（左图层 + 中画布 + 右检查器；模板时间条）
     canvas.py        画布（选中/拖动/缩放/对齐/工具/撤销）
@@ -54,7 +55,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   934 项无界面自检（FakeKino）
+  tests/selftest.py                   940 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -196,7 +197,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 934 项，全绿才提交
+python3 -B tests/selftest.py           # 940 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -355,7 +356,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 934 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 940 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -364,7 +365,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-09 · 节目单 P1 补齐）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架完成；`cd timing && python3 -B tests/selftest.py` 934 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线完成；`cd timing && python3 -B tests/selftest.py` 940 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -409,8 +410,11 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 同日 Phase 4b（编排工作台骨架）：工具栏改为「打轴 / 编排」，图文入口并入编排筛选；
   中央改为 `QStackedWidget`（打轴表格页 / 编排页），编排页含「时间线 / 列表」页签，
   时间线暂为四车道占位，列表复用同一 `ObjectTableModel`；自检 930→934。
+- 同日 Phase 4c（真实车道时间线）：新增 `lanetimeline.py`，绘制段落带、时间标尺、
+  四车道条目块与播放头；单击选中同步对象表，双击字幕回打轴、双击卡片打开编辑；
+  滚轮缩放、Shift+滚轮平移；自检 934→940。
 - 同日 UI 研判结论：主界面转向「打轴 / 编排」工作台切换；图文入口并入编排筛选；
-  Phase 4c 横向车道时间线尚未接入。
+  拖拽/改时长/跨车道与 lane_slots 设置界面留待后续。
 - 关键入口：
   - `timing/titlefx_timing/rundowndlg.py`：`FramesDialog`、`set_entry_time`、
     `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`、
@@ -420,8 +424,11 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
     `_Session.cue_selected / card_selected`；
   - `timing/titlefx_timing/rundown.py`：`preflight(..., segment_id=)`、
     `lane_slots / lane_pool_tracks / lane_track_plan`、`suppression_map`；
+  - `timing/titlefx_timing/lanetimeline.py`：`LaneTimeline.selected / activated / seeked`、
+    `refresh / set_playhead / set_selected / set_view`；
   - `timing/titlefx_timing/ui.py`：`MainWindow.rundown_dock / _rundown_dock_visibility`、
-    `_update_segment_spans`、`do_publish` 中的 `rundown.segment_issues` 门禁；
+    `_update_segment_spans`、`_timeline_selected / _timeline_activated`、
+    `do_publish` 中的 `rundown.segment_issues` 门禁；
   - `timing/tests/selftest.py::test_rundown_dialog`。
 - 接手下一步建议：
   1. UI 手动复验：在节目单冲突面板实际点「改时间/换车道/确认覆盖」后发布，确认宿主剪辑、

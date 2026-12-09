@@ -3052,6 +3052,49 @@ def test_view_filter_and_card_band():
     application.processEvents()
 
 
+def test_arrange_timeline():
+    print("编排时间线")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document.fps = 25.0
+    window.document.segments = [docmod.Segment(id=1, name="导语", start=0, end=50),
+                                docmod.Segment(id=2, name="正文", start=50, end=100)]
+    window.document.cues = [docmod.Cue(uid=11, start=0, end=20, text="一"),
+                            docmod.Cue(uid=12, start=60, end=80, text="二")]
+    window.document.cards = [docmod.Card(id=7, kind="static", start=20, end=40,
+                                         template="lower_third",
+                                         fields={"name": "张"}, lane_class="overlay")]
+    window._refresh_all()
+    window.set_workspace_mode("arrange")
+    timeline = window.lane_timeline
+    timeline.resize(600, 220)
+    check("时间线载入段落与条目",
+          len(timeline.segments) == 2 and len(timeline.items) == 3,
+          (len(timeline.segments), len(timeline.items)))
+    check("时间线总长覆盖文档", timeline.total == 100, timeline.total)
+    check("时间线可绘制", not timeline.grab().isNull())
+    timeline.set_selected("cue", 1)
+    check("时间线选中映射到字幕",
+          timeline.selected_key == ("cue_run", (12,)), timeline.selected_key)
+    timeline.selected.emit("card", 0)
+    check("时间线点击同步卡片选中", window.current_card == 0, window.current_card)
+    timeline.activated.emit("cue", 0)
+    check("时间线双击回到打轴",
+          window.center_stack.currentWidget() is window.cue_page and window.current == 0,
+          (window.center_stack.currentWidget(), window.current))
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_object_table_model():
     print("统一对象表模型（D2）")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -5784,6 +5827,7 @@ def main():
     test_card_pages()
     test_card_ui()
     test_view_filter_and_card_band()
+    test_arrange_timeline()
     test_object_table_model()
     test_w2_current_frame()
     test_lanes()
