@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **823** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **824** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -51,7 +51,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   823 项无界面自检（FakeKino）
+  tests/selftest.py                   824 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -91,9 +91,11 @@ docs/ 与 README.md                    仓库根文档
    UI 在发布前调用 `check_host()` 轻对账：比文档记录过的剪辑（存在/标记/时间/文本/
    卡片字段）与文本层样式参数；样式差异只读，可显式“按文档修宿主样式”写回；
    另有宿主上下文轮询（播放头/选择/撤销位置）与“定位选中标题/在宿主当前帧新建”两个动作；
-7. 更新批处理：块内改字、逐条改字收集为 `batch.run`（每批 ≤200 步，一个撤销步），
-   旧宿主不支持时自动退回逐条；创建、改时间、改样式仍单步，不承诺整次发布一步撤销。
-8. 报告：steps/added/updated/skipped/blocks/nameplates/statics/plates/cards/errors/notes。
+7. 更新批处理：块内改字、逐条改字、样式写回、补标记收集为 `batch.run`（每批 ≤200 步，
+   一个撤销步），旧宿主不支持时自动退回逐条；创建、改时间仍单步，不承诺整次发布一步撤销。
+   发布报告记录撤销栈起止位置与增量，不提供自动“撤销本次发布”动作。
+8. 报告：steps/added/updated/skipped/blocks/nameplates/statics/plates/cards/errors/notes，
+   以及 undo_before/undo_after。
 
 **不变量**：
 - 画布上底板必须画在文字下面，与发布 `ensure_plate_bottom` 保持一致；
@@ -189,7 +191,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 823 项，全绿才提交
+python3 -B tests/selftest.py           # 824 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -329,7 +331,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 823 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 824 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；

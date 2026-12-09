@@ -3249,6 +3249,12 @@ def test_host_context_and_style():
     check("写回值来自文档", bool(sets) and any(
         "size=%s" % publish.docmod.value_text(params["size"]) in (item.get("set") or [])
         for item in sets), sets)
+    kino.calls.clear()
+    kino.batch_error = True
+    fixed = publish.apply_style_to_host(kino, style)
+    check("批量不可用时样式逐条回退", fixed == 1 and bool(kino.named("title.layer_set")),
+          kino.calls)
+    kino.batch_error = False
 
 
 def test_timeline_read():

@@ -395,6 +395,25 @@ def style_changes(document, cue, params: dict | None) -> list:
     return out
 
 
+def _run_batch(kino, steps: list) -> int:
+    """已知 id 的写命令按 200 步合并；旧宿主退回逐条。返回成功条数。"""
+    done = 0
+    for start in range(0, len(steps), 200):
+        chunk = steps[start:start + 200]
+        try:
+            kino.call("batch.run", steps=chunk)
+            done += len(chunk)
+        except KinoError:
+            for step in chunk:
+                try:
+                    kino.call(str(step.get("command") or ""),
+                              **(step.get("arguments") or {}))
+                    done += 1
+                except KinoError:
+                    continue
+    return done
+
+
 def apply_style_to_host(kino, diffs: list) -> int:
     """把样式差异按文档值写回宿主；只处理样式行，返回修过的层数。"""
     groups = {}
@@ -405,7 +424,7 @@ def apply_style_to_host(kino, diffs: list) -> int:
         if key[0] <= 0 or key[1] < 0:
             continue
         groups.setdefault(key, {}).update(diff["params"])
-    fixed = 0
+    steps = []
     for (clip, layer), params in groups.items():
         # Animated parameters belong to the keyframes, not to the static style;
         # writing them back would flatten the animation.  If the host cannot
@@ -431,11 +450,10 @@ def apply_style_to_host(kino, diffs: list) -> int:
             else:
                 text = str(value)
             values.append("%s=%s" % (key, text))
-        if not values:
-            continue
-        kino.call("title.layer_set", clip=clip, layer=layer, set=values)
-        fixed += 1
-    return fixed
+        if values:
+            steps.append({"command": "title.layer_set",
+                          "arguments": {"clip": clip, "layer": layer, "set": values}})
+    return _run_batch(kino, steps)
 
 
 def inspect_host(kino, document) -> list:
@@ -607,24 +625,18 @@ def apply_host(document, diffs: list) -> int:
 
 def remark_titles(kino, document) -> int:
     """按文档补写 `titlefx:` 剪辑名（只改名字，不动内容）。返回成功条数。"""
-    done = 0
+    steps = []
     for cue in document.cues:
-        if not cue.clip:
-            continue
-        try:
-            kino.call("clip.set", clip=[int(cue.clip)], name=MARK_SUBTITLE)
-            done += 1
-        except KinoError:
-            continue
+        if cue.clip:
+            steps.append({"command": "clip.set",
+                          "arguments": {"clip": [int(cue.clip)],
+                                        "name": MARK_SUBTITLE}})
     for card in document.cards:
         for clip_id in card.clip_ids:
-            try:
-                kino.call("clip.set", clip=[int(clip_id)],
-                          name=MARK_PREFIX + "card:%d" % card.id)
-                done += 1
-            except KinoError:
-                continue
-    return done
+            steps.append({"command": "clip.set",
+                          "arguments": {"clip": [int(clip_id)],
+                                        "name": MARK_PREFIX + "card:%d" % card.id}})
+    return _run_batch(kino, steps)
 
 
 @dataclass
@@ -641,6 +653,8 @@ class Report:
     plates: int = 0
     cards: int = 0
     skipped: int = 0
+    undo_before: int = -1
+    undo_after: int = -1
     errors: list = field(default_factory=list)
     notes: list = field(default_factory=list)
 
@@ -3018,6 +3032,14 @@ def publish_cards(session: _Session) -> None:
         session.report.notes.append(T("图文卡发布中止，字幕不受影响"))
 
 
+def _undo_index(kino) -> int:
+    """读宿主当前撤销位置；旧宿主/文件模式读不到就返回 -1。"""
+    try:
+        return int(kino.call("undo.info").get("index") or 0)
+    except KinoError:
+        return -1
+
+
 def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
             progress=None, rebuild: bool = False, force: bool = False,
             scope: str | None = None) -> Report:
@@ -3025,6 +3047,7 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
     docmod.apply_language(document.language or "zh-Hans")
     document.mode = mode or document.mode or "block"
     session = _Session(kino, document)
+    session.report.undo_before = _undo_index(kino)
     wants_subtitle = scope in ("all", "subtitle")
     wants_nameplate = scope in ("all", "subtitle", "nameplate")
     if wants_subtitle or wants_nameplate:
@@ -3113,6 +3136,14 @@ def publish(kino: Kino, document: docmod.Document, mode: str | None = None,
             pass
         raise
     document.anchor_published = int(document.anchor)
+    if session.report.undo_before >= 0:
+        after = _undo_index(kino)
+        session.report.undo_after = after
+        if after >= session.report.undo_before:
+            used = after - session.report.undo_before
+            if used:
+                session.report.notes.append(
+                    T("撤销栈 +%d 步（创建、改时间等单步操作仍逐条）") % used)
     if document.save_after:
         try:
             kino.call("project.save")

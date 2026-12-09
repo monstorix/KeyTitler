@@ -878,5 +878,6 @@
   "批量更新不可用，已逐条执行：%s": "Batch update unavailable; ran each step separately: %s",
   "%s：%d 条命令合并为批量更新（每批一个撤销步）": "%s: %d commands merged into batch updates (one undo step per batch)",
   "块内改字": "Block text updates",
-  "逐条改字": "Per-cue text updates"
+  "逐条改字": "Per-cue text updates",
+  "撤销栈 +%d 步（创建、改时间等单步操作仍逐条）": "Undo stack +%d steps (creation, timing and similar one-by-one operations stay single-step)"
 }
