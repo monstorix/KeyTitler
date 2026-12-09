@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QBrush, QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox,
                                QComboBox, QFormLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
                                QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
@@ -92,6 +92,91 @@ def set_entry_time(document, entry, start: int, end: int, before_change=None) ->
         cue.end = int(cue.end) + delta
     document.sort_by_time()
     return True
+
+
+def move_entry_with_ripple(document, entry, start: int, end: int,
+                           ripple: bool = False, before_change=None) -> bool:
+    """改时间；ripple=True 时把本段后续条目一起平移。
+
+    顺延只在条目所属段落内进行，且不允许把任何条目推出段落范围；推不出去
+    就整体放弃，避免只移动一半。
+    """
+    if not ripple:
+        return set_entry_time(document, entry, start, end, before_change)
+    if entry is None:
+        return False
+    start = max(0, int(start))
+    end = int(end)
+    if end <= start:
+        return False
+    segment = rundown.segment_at(document, entry.start)
+    if segment is None:
+        return set_entry_time(document, entry, start, end, before_change)
+    delta = start - int(entry.start)
+    entry_end = end if entry.kind == "card" else int(entry.end) + delta
+    if entry.kind == "card" and (int(entry.start), int(entry.end)) == (start, end):
+        return False
+    if entry.kind != "card" and delta == 0:
+        return False
+    if start < int(segment.start) or entry_end > int(segment.end):
+        return False
+    if entry.kind == "card":
+        card = document.card_by_id(int(entry.refs[0]))
+        if card is None:
+            return False
+        moved = [(card, start, end)]
+        refs = set()
+    else:
+        wanted = {int(uid) for uid in entry.refs}
+        cues = [cue for cue in document.cues if int(cue.uid) in wanted]
+        if not cues:
+            return False
+        moved = [(cue, int(cue.start) + delta, int(cue.end) + delta) for cue in cues]
+        refs = wanted
+    followers_cues = [cue for cue in document.cues
+                      if int(cue.uid) not in refs
+                      and rundown.segment_id_at(document, cue.start) == int(segment.id)
+                      and int(cue.start) >= int(entry.end)]
+    followers_cards = [card for card in document.timed_cards()
+                       if rundown.segment_id_at(document, card.start) == int(segment.id)
+                       and int(card.start) >= int(entry.end)]
+    for cue in followers_cues:
+        if int(cue.start) + delta < int(segment.start) \
+                or int(cue.end) + delta > int(segment.end):
+            return False
+    for card in followers_cards:
+        if int(card.start) + delta < int(segment.start) \
+                or int(card.end) + delta > int(segment.end):
+            return False
+    if before_change is not None:
+        before_change()
+    for item, first, last in moved:
+        item.start, item.end = first, last
+    for cue in followers_cues:
+        cue.start = int(cue.start) + delta
+        cue.end = int(cue.end) + delta
+    for card in followers_cards:
+        card.start = int(card.start) + delta
+        card.end = int(card.end) + delta
+    document.sort_by_time()
+    return True
+
+
+class RundownTree(QTreeWidget):
+    """内部拖拽只交给节目单处理，不让 QTreeWidget 自己搬行。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.on_drop = None
+
+    def dropEvent(self, event) -> None:
+        source = self.currentItem()
+        target = self.itemAt(event.position().toPoint())
+        if self.on_drop is not None and source is not None and target is not None:
+            self.on_drop(source, target, self.dropIndicatorPosition())
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
 
 class SegmentDialog(QDialog):
@@ -447,6 +532,10 @@ class RundownDialog(QDialog):
         self.publish_button.setEnabled(False)
         self.publish_button.clicked.connect(self.publish_segment)
         bar.addWidget(self.publish_button)
+        self.ripple_check = QCheckBox(T("移动后顺延"), self)
+        self.ripple_check.setToolTip(
+            T("拖拽或改时间时，把本段后续内容一起后移/前移。"))
+        bar.addWidget(self.ripple_check)
         self.check_button = QPushButton(T("冲突检查"), self)
         self.check_button.clicked.connect(self.check_conflicts)
         bar.addWidget(self.check_button)
@@ -463,13 +552,18 @@ class RundownDialog(QDialog):
         bar.addWidget(self.summary)
         layout.addLayout(bar)
 
-        self.tree = QTreeWidget(self)
+        self.tree = RundownTree(self)
+        self.tree.on_drop = self._drop_entry
         self.tree.setColumnCount(5)
         self.tree.setHeaderLabels([T("时间"), T("类型"), T("内容"), T("车道"), T("状态")])
         self.tree.setRootIsDecorated(True)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tree.setAlternatingRowColors(True)
+        self.tree.setDragEnabled(True)
+        self.tree.setAcceptDrops(True)
+        self.tree.setDropIndicatorShown(True)
+        self.tree.setDragDropMode(QAbstractItemView.InternalMove)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.header().setSectionResizeMode(2, QHeaderView.Stretch)
@@ -831,6 +925,49 @@ class RundownDialog(QDialog):
                 return
 
     # ------------------------------------------------------------------ 操作
+    def _drop_entry(self, source, target, position) -> None:
+        """把拖拽条目移到目标条目的起点/终点；同段且勾选顺延时一起平移后续。"""
+        if source is target:
+            return
+        source_data = source.data(0, Qt.UserRole)
+        if not source_data or source_data[0] != "item":
+            return
+        entry = self._entries.get((source_data[1], tuple(int(value) for value in source_data[2])))
+        if entry is None:
+            return
+        target_data = target.data(0, Qt.UserRole)
+        if not target_data:
+            return
+        if target_data[0] == "segment":
+            target_id = int(target_data[1])
+            segment = next((item for item in rundown.effective_segments(self.document)
+                            if int(item.id) == target_id), None)
+            if segment is None:
+                return
+            new_start = int(segment.start)
+        elif target_data[0] == "item":
+            target_entry = self._entries.get(
+                (target_data[1], tuple(int(value) for value in target_data[2])))
+            if target_entry is None:
+                return
+            target_id = int(target_entry.segment_id)
+            new_start = (int(target_entry.end)
+                         if position == QAbstractItemView.DropIndicatorPosition.BelowItem
+                         else int(target_entry.start))
+        else:
+            return
+        duration = max(1, int(entry.end) - int(entry.start))
+        ripple = (self.ripple_check.isChecked()
+                  and int(entry.segment_id) == target_id)
+        if not move_entry_with_ripple(self.document, entry, new_start,
+                                      new_start + duration, ripple=ripple,
+                                      before_change=self.main._snapshot):
+            self.detail.setText(T("无法顺延：会把条目推出段落范围。"))
+            return
+        self.main.dirty = True
+        self.main._refresh_all()
+        self.reload()
+
     def _selected_segment_id(self):
         item = self.tree.currentItem()
         if item is None:
@@ -861,9 +998,10 @@ class RundownDialog(QDialog):
             return None
         return self._entries.get((data[1], tuple(int(value) for value in data[2])))
 
-    def apply_time(self, entry, start: int, end: int) -> bool:
+    def apply_time(self, entry, start: int, end: int, ripple: bool = False) -> bool:
         """改时间并刷新节目单；返回是否真的改动。"""
-        if not set_entry_time(self.document, entry, start, end, self.main._snapshot):
+        if not move_entry_with_ripple(self.document, entry, start, end,
+                                      ripple=ripple, before_change=self.main._snapshot):
             return False
         self.main.dirty = True
         self.main._refresh_all()
@@ -879,7 +1017,7 @@ class RundownDialog(QDialog):
         if dialog.exec() != QDialog.Accepted:
             return
         start, end = dialog.values()
-        self.apply_time(entry, start, end)
+        self.apply_time(entry, start, end, ripple=self.ripple_check.isChecked())
 
     def add_segment(self) -> None:
         dialog = SegmentDialog(self.document, self, start_frame=self.main._now_frames())

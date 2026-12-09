@@ -4377,7 +4377,7 @@ def test_rundown_dialog():
     print("节目单窗口")
     try:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtWidgets import QApplication, QDialog, QWidget
+        from PySide6.QtWidgets import QAbstractItemView, QApplication, QDialog, QWidget
     except Exception as error:
         check("节目单 Qt 可用", False, error)
         return
@@ -4545,6 +4545,36 @@ def test_rundown_dialog():
     document.cues[1].start, document.cues[1].end = 20, 24
     document.cards[1].start, document.cards[1].end = 12, 18
     dialog.reload()
+
+    ripple_doc = docmod.Document(fps=25.0)
+    ripple_doc.segments = [docmod.Segment(id=1, start=0, end=200)]
+    ripple_doc.cues = [docmod.Cue(uid=1, start=0, end=20, text="一"),
+                       docmod.Cue(uid=2, start=50, end=70, text="二"),
+                       docmod.Cue(uid=3, start=90, end=110, text="三")]
+    ripple_doc.cards = [docmod.Card(id=1, kind="static", start=30, end=40,
+                                    template="lower_third")]
+    first_item = next(item for item in rundown.items(ripple_doc)
+                      if item.kind == "cue_run" and list(item.refs) == [1])
+    moved = rundowndlg.move_entry_with_ripple(ripple_doc, first_item, 10, 30, ripple=True)
+    check("顺延移动字幕", moved
+          and (ripple_doc.cues[0].start, ripple_doc.cues[0].end) == (10, 30)
+          and (ripple_doc.cues[1].start, ripple_doc.cues[1].end) == (60, 80)
+          and (ripple_doc.cues[2].start, ripple_doc.cues[2].end) == (100, 120)
+          and (ripple_doc.card_by_id(1).start, ripple_doc.card_by_id(1).end) == (40, 50),
+          ([(cue.start, cue.end) for cue in ripple_doc.cues],
+           (ripple_doc.card_by_id(1).start, ripple_doc.card_by_id(1).end)))
+    check("顺延拒绝越界", not rundowndlg.move_entry_with_ripple(
+        ripple_doc, first_item, 100, 120, ripple=True))
+    main2 = FakeMain()
+    main2.document = ripple_doc
+    dialog2 = RundownDialog(main2)
+    source = dialog2._items[("card", (1,))]
+    dialog2._drop_entry(source, dialog2.tree.topLevelItem(0),
+                        QAbstractItemView.DropIndicatorPosition.OnItem)
+    check("拖拽到段落起点", (ripple_doc.card_by_id(1).start,
+                            ripple_doc.card_by_id(1).end) == (0, 10),
+          (ripple_doc.card_by_id(1).start, ripple_doc.card_by_id(1).end))
+    dialog2.deleteLater()
 
     class FakeCardDialog:
         def __init__(self, *args, **kwargs):
