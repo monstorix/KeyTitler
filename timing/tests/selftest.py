@@ -3023,6 +3023,30 @@ def test_view_filter_and_card_band():
           and not window.more_button.isHidden(),
           (window.template_button.isHidden(), window.card_new_button.isHidden(),
            window.more_button.isHidden()))
+    window.arrange_filter_box.setCurrentIndex(
+        window.arrange_filter_box.findData("all"))
+    window.set_workspace_mode("arrange")
+    check("编排工作台显示时间线与全部",
+          window.center_stack.currentWidget() is window.arrange_page
+          and window.act_workspace_arrange.isChecked()
+          and window.arrange_filter_box.currentData() == "all"
+          and "发布全部" in window.act_publish.text(),
+          (window.center_stack.currentWidget(), window.arrange_filter_box.currentData(),
+           window.act_publish.text()))
+    check("编排列表与对象表同模型",
+          window.arrange_table.model() is window.model
+          and window.arrange_table.model().rowCount() == 3,
+          (window.arrange_table.model(), window.arrange_table.model().rowCount()))
+    window.arrange_filter_box.setCurrentIndex(
+        window.arrange_filter_box.findData("card"))
+    check("编排筛选联动卡片视图",
+          window.view_filter == "card" and window.model.rowCount() == 1
+          and "图文卡" in window.act_publish.text(),
+          (window.view_filter, window.model.rowCount(), window.act_publish.text()))
+    window.set_workspace_mode("timing")
+    check("打轴工作台回到表格页",
+          window.center_stack.currentWidget() is window.cue_page
+          and window.view_filter == "cue", window.view_filter)
     window.dirty = False
     window.close()
     application.processEvents()

@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QComboBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSizePolicy, QSpinBox, QSplitter, QTableView,
-                               QToolBar, QToolButton, QVBoxLayout, QWidget)
+                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView,
+                               QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
 from . import hostctx, i18n, settings
@@ -616,23 +616,23 @@ class MainWindow(QMainWindow):
         self.act_workspace_timing.setCheckable(True)
         self.act_workspace_timing.setChecked(True)
         self.act_workspace_timing.setToolTip(T("只显示字幕"))
-        self.act_workspace_graphics = QAction(T("图文"), self)
-        self.act_workspace_graphics.setCheckable(True)
-        self.act_workspace_graphics.setToolTip(T("只显示图文卡"))
+        self.act_workspace_arrange = QAction(T("编排"), self)
+        self.act_workspace_arrange.setCheckable(True)
+        self.act_workspace_arrange.setToolTip(T("横向车道时间线与列表"))
         self.workspace_group = QActionGroup(self)
         self.workspace_group.setExclusive(True)
         self.workspace_group.addAction(self.act_workspace_timing)
-        self.workspace_group.addAction(self.act_workspace_graphics)
+        self.workspace_group.addAction(self.act_workspace_arrange)
         self.act_workspace_timing.triggered.connect(
             lambda _checked=False: self.set_workspace_mode("timing"))
-        self.act_workspace_graphics.triggered.connect(
-            lambda _checked=False: self.set_workspace_mode("graphics"))
+        self.act_workspace_arrange.triggered.connect(
+            lambda _checked=False: self.set_workspace_mode("arrange"))
         self.act_publish_all = QAction(T("全部发布（字幕 + 图文卡）"), self)
         self.act_publish_all.triggered.connect(
             lambda _checked=False: self.do_publish(False, "all"))
 
         bar.addAction(self.act_workspace_timing)
-        bar.addAction(self.act_workspace_graphics)
+        bar.addAction(self.act_workspace_arrange)
         bar.addSeparator()
 
         self.insert_type_button = QToolButton(self)
@@ -988,7 +988,12 @@ class MainWindow(QMainWindow):
         segment_bar.addStretch(1)
         area_box.addLayout(segment_bar)
         area_box.addWidget(self.table, 1)
-        split.addWidget(area)
+        self.cue_page = area
+        self.arrange_page = self._build_arrange_page()
+        self.center_stack = QStackedWidget(self)
+        self.center_stack.addWidget(self.cue_page)
+        self.center_stack.addWidget(self.arrange_page)
+        split.addWidget(self.center_stack)
 
         right = QWidget(self)
         right.setMinimumWidth(320)
@@ -1108,6 +1113,75 @@ class MainWindow(QMainWindow):
     def _rundown_dock_visibility(self, visible: bool) -> None:
         if visible:
             self.rundown_panel.reload()
+
+    def _build_arrange_page(self) -> QWidget:
+        """编排工作台骨架：时间线占位 + 列表；Phase 4c 再接入真实车道。"""
+        page = QWidget(self)
+        box = QVBoxLayout(page)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel(T("编排视图"), page))
+        self.arrange_filter_box = QComboBox(page)
+        self.arrange_filter_box.addItem(T("全部"), "all")
+        self.arrange_filter_box.addItem(T("字幕"), "cue")
+        self.arrange_filter_box.addItem(T("图文卡"), "card")
+        self.arrange_filter_box.currentIndexChanged.connect(self._arrange_filter_changed)
+        bar.addWidget(self.arrange_filter_box)
+        self.arrange_view_count = QLabel("", page)
+        self.arrange_view_count.setStyleSheet("color:#8a94a6;")
+        bar.addWidget(self.arrange_view_count)
+        bar.addStretch(1)
+        box.addLayout(bar)
+
+        self.arrange_tabs = QTabWidget(page)
+        timeline = QWidget(self.arrange_tabs)
+        tl = QVBoxLayout(timeline)
+        tl.setContentsMargins(6, 6, 6, 6)
+        ruler = QLabel("00:00        00:05        00:10        00:15", timeline)
+        ruler.setStyleSheet("color:#8a94a6;")
+        tl.addWidget(ruler)
+        for label in (T("字幕"), T("叠加"), T("全屏"), T("辅助")):
+            row = QHBoxLayout()
+            name = QLabel(label, timeline)
+            name.setFixedWidth(40)
+            name.setStyleSheet("color:#8a94a6;")
+            row.addWidget(name)
+            line = QFrame(timeline)
+            line.setFrameShape(QFrame.HLine)
+            line.setStyleSheet("color:#3a4150;")
+            row.addWidget(line, 1)
+            tl.addLayout(row)
+        note = QLabel(T("横向车道时间线将在 Phase 4c 接入；先用列表视图编排。"), timeline)
+        note.setAlignment(Qt.AlignCenter)
+        note.setStyleSheet("color:#8a94a6;")
+        tl.addWidget(note, 1)
+        self.arrange_tabs.addTab(timeline, T("时间线"))
+
+        list_page = QWidget(self.arrange_tabs)
+        list_box = QVBoxLayout(list_page)
+        list_box.setContentsMargins(0, 0, 0, 0)
+        self.arrange_table = QTableView(list_page)
+        self.arrange_table.setModel(self.model)
+        self.arrange_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.arrange_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.arrange_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.arrange_table.verticalHeader().setVisible(False)
+        self.arrange_table.setWordWrap(False)
+        self.arrange_table.horizontalHeader().setSectionResizeMode(
+            COL_TEXT, QHeaderView.Stretch)
+        for column in range(COL_TEXT):
+            self.arrange_table.horizontalHeader().setSectionResizeMode(
+                column, QHeaderView.ResizeToContents)
+        self.arrange_table.horizontalHeader().setSectionResizeMode(
+            COL_SEGMENT, QHeaderView.ResizeToContents)
+        self.arrange_table.selectionModel().selectionChanged.connect(
+            self._arrange_selection_changed)
+        self.arrange_table.doubleClicked.connect(self._arrange_table_double_clicked)
+        list_box.addWidget(self.arrange_table, 1)
+        self.arrange_tabs.addTab(list_page, T("列表"))
+        box.addWidget(self.arrange_tabs, 1)
+        return page
 
     def _install_keys(self) -> None:
         QApplication.instance().installEventFilter(self)
@@ -1559,6 +1633,12 @@ class MainWindow(QMainWindow):
 
     def _view_filter_changed(self) -> None:
         self.view_filter = str(self.view_box.currentData() or "all")
+        if hasattr(self, "arrange_filter_box"):
+            index = self.arrange_filter_box.findData(self.view_filter)
+            if index >= 0:
+                self.arrange_filter_box.blockSignals(True)
+                self.arrange_filter_box.setCurrentIndex(index)
+                self.arrange_filter_box.blockSignals(False)
         # 过滤后隐藏的对象不能再被键盘/工具栏操作：清掉“当前对象”。
         self.current = -1
         self.current_card = -1
@@ -1612,15 +1692,27 @@ class MainWindow(QMainWindow):
             self.table.blockSignals(True)
             self.table.clearSelection()
             self.table.blockSignals(False)
+        if hasattr(self, "arrange_table"):
+            self.arrange_table.blockSignals(True)
+            self.arrange_table.clearSelection()
+            if target is not None:
+                self.arrange_table.selectRow(target)
+            self.arrange_table.blockSignals(False)
         counts = [T("字幕 %d") % len(self.document.cues),
                   T("卡片 %d") % len(self.document.cards)]
         if self._external:
             counts.append(T("外部 %d") % len(self._external))
         self.view_count.setText(" · ".join(counts))
+        if hasattr(self, "arrange_view_count"):
+            self.arrange_view_count.setText(" · ".join(counts))
 
     def _update_segment_spans(self, *_args) -> None:
         """同一段落的连续行合并“段落”列，对象表按段落成组。"""
-        self.table.clearSpans()
+        views = [self.table]
+        if hasattr(self, "arrange_table"):
+            views.append(self.arrange_table)
+        for view in views:
+            view.clearSpans()
         if not self.document.segments:
             return
         rows = self.model.rows
@@ -1628,7 +1720,8 @@ class MainWindow(QMainWindow):
         for index in range(1, len(rows) + 1):
             if index == len(rows) or rows[index].segment_id != rows[start].segment_id:
                 if index - start > 1:
-                    self.table.setSpan(start, COL_SEGMENT, index - start, 1)
+                    for view in views:
+                        view.setSpan(start, COL_SEGMENT, index - start, 1)
                 start = index
 
     def select_cue(self, index: int) -> None:
@@ -1719,9 +1812,42 @@ class MainWindow(QMainWindow):
             self._schedule_preview()
 
     def _selection_changed(self) -> None:
-        self._gap_hold = False
         rows = self.table.selectionModel().selectedRows()
+        self._apply_selection(rows[0].row() if rows else -1)
+
+    def _arrange_selection_changed(self) -> None:
+        rows = self.arrange_table.selectionModel().selectedRows()
         row = rows[0].row() if rows else -1
+        self._apply_selection(row)
+        if row >= 0:
+            self.table.blockSignals(True)
+            self.table.selectRow(row)
+            self.table.blockSignals(False)
+
+    def _arrange_filter_changed(self, _index: int) -> None:
+        key = self.arrange_filter_box.currentData() or "all"
+        index = self.view_box.findData(key)
+        if index >= 0 and self.view_box.currentIndex() != index:
+            self.view_box.setCurrentIndex(index)
+        elif self.view_filter != key:
+            self.view_filter = key
+            self._rebuild_table()
+        self._update_publish_action()
+
+    def _arrange_table_double_clicked(self, index) -> None:
+        row = index.row()
+        self._apply_selection(row)
+        if not (0 <= row < len(self._rows)):
+            return
+        kind, target = self._rows[row]
+        if kind == "cue":
+            self.set_workspace_mode("timing")
+            self.select_cue(target)
+        elif kind == "card":
+            self.edit_card_from_rundown(target)
+
+    def _apply_selection(self, row: int) -> None:
+        self._gap_hold = False
         if 0 <= row < len(self._rows):
             kind, index = self._rows[row]
         else:
@@ -1748,6 +1874,8 @@ class MainWindow(QMainWindow):
             self.current_external = -1
         if row >= 0:
             self.table.scrollTo(self.table.model().index(row, 0))
+            if hasattr(self, "center_stack") and self.center_stack.currentWidget() is self.arrange_page:
+                self.arrange_table.scrollTo(self.model.index(row, 0))
         self._update_cue_label()
         self._update_meta()
         target = self._cue() if self.current >= 0 else None
@@ -3518,19 +3646,36 @@ class MainWindow(QMainWindow):
         self.card_panel.add_card(self.card_preset_box.currentData() or "")
 
     def set_workspace_mode(self, mode: str) -> None:
-        """打轴/图文模式：只切视图与发布范围，不动文档。"""
-        mode = mode if mode in ("timing", "graphics") else "timing"
+        """工作台：打轴 / 编排；图文是编排里的卡片筛选（保留 graphics 兼容别名）。"""
+        mode = mode if mode in ("timing", "arrange", "graphics") else "timing"
         self.workspace_mode = mode
-        self.act_workspace_timing.setChecked(mode == "timing")
-        self.act_workspace_graphics.setChecked(mode == "graphics")
-        self.template_button.setVisible(mode == "timing")
-        self.card_new_button.setVisible(mode == "graphics")
-        self.more_button.setVisible(mode == "timing")
-        key = "cue" if mode == "timing" else "card"
+        arrange = mode in ("arrange", "graphics")
+        self.act_workspace_timing.setChecked(not arrange)
+        self.act_workspace_arrange.setChecked(arrange)
+        if hasattr(self, "center_stack"):
+            self.center_stack.setCurrentWidget(
+                self.arrange_page if arrange else self.cue_page)
+        self.template_button.setVisible(not arrange)
+        self.card_new_button.setVisible(arrange)
+        self.more_button.setVisible(not arrange)
+        if arrange:
+            key = "card" if mode == "graphics" else \
+                (self.arrange_filter_box.currentData() or "all")
+        else:
+            key = "cue"
+        box_index = self.arrange_filter_box.findData(key)
+        if box_index >= 0:
+            self.arrange_filter_box.blockSignals(True)
+            self.arrange_filter_box.setCurrentIndex(box_index)
+            self.arrange_filter_box.blockSignals(False)
         index = self.view_box.findData(key)
         if index >= 0 and self.view_filter != key:
             self.view_box.setCurrentIndex(index)
-        if mode == "graphics" and self.document.cards and self.current_card < 0:
+        elif self.view_filter != key:
+            self.view_filter = key
+            self._rebuild_table()
+        if arrange and self.view_filter == "card" and self.document.cards \
+                and self.current_card < 0:
             self._select_card(0)
         elif mode == "timing" and self.document.cues and self.current < 0:
             self.select_cue(0)
@@ -3552,10 +3697,14 @@ class MainWindow(QMainWindow):
     def _update_publish_action(self) -> None:
         if not hasattr(self, "act_publish"):
             return
-        if self.workspace_mode == "graphics":
+        if self.workspace_mode == "graphics" or (
+                self.workspace_mode == "arrange" and self.view_filter == "card"):
             count = len(self.document.timed_cards())
             self.act_publish.setText(T("发布图文卡（%d）") % count)
             self.act_publish.setToolTip(T("仅发布图文卡"))
+        elif self.workspace_mode == "arrange" and self.view_filter != "cue":
+            self.act_publish.setText(T("发布全部"))
+            self.act_publish.setToolTip(T("发布字幕与图文卡"))
         else:
             count = sum(1 for cue in self.document.cues
                         if cue.duration() > 0 and cue.text.strip())
@@ -3589,7 +3738,12 @@ class MainWindow(QMainWindow):
                    segment: int | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
         if scope is None:
-            scope = "card" if self.workspace_mode == "graphics" else "subtitle"
+            if self.workspace_mode == "graphics":
+                scope = "card"
+            elif self.workspace_mode == "arrange":
+                scope = {"cue": "subtitle", "card": "card"}.get(self.view_filter, "all")
+            else:
+                scope = "subtitle"
         if not self._connect():
             return
         if self.host_fps and abs(self.host_fps - self.document.fps) > 1e-6:
