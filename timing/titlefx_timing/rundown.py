@@ -409,7 +409,8 @@ def preflight(document, entries=None, scope=None, segment_id=None) -> list:
             if "fullscreen" in lanes:
                 cards = [document.card_by_id(int(item.refs[0]))
                          for item in (first, second) if item.kind == "card"]
-                if any(card is not None and card.conflict == "replace" for card in cards):
+                if any(card is not None and card.conflict in ("replace", "suppress")
+                       for card in cards):
                     continue
             if "aux" in lanes:
                 issues.append(RundownIssue("warning", "aux", first.lane_class,

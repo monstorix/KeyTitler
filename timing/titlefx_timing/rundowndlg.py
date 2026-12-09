@@ -403,6 +403,11 @@ class ConflictDialog(QDialog):
             T("只在跨层覆盖提示时可用；不删除字幕，只记录覆盖意图。"))
         self.override_button.clicked.connect(self._action_override)
         actions.addWidget(self.override_button)
+        self.suppress_button = QPushButton(T("改为抑制"), self)
+        self.suppress_button.setToolTip(
+            T("让高车道卡片在重叠区间隐藏低车道内容；不删除字幕。"))
+        self.suppress_button.clicked.connect(self._action_suppress)
+        actions.addWidget(self.suppress_button)
         layout.addLayout(actions)
 
         hint = QLabel(T("改时间或换车道后立即重新检查；没有冲突时窗口自动关闭。"), self)
@@ -465,6 +470,7 @@ class ConflictDialog(QDialog):
         self.override_button.setEnabled(
             issue is not None and issue.level == "warning" and issue.reason == "covers"
             and any(entry.kind == "card" for entry in (issue.first, issue.second)))
+        self.suppress_button.setEnabled(self._suppress_target(issue) is not None)
 
     # ------------------------------------------------------------- 操作
     def move_entry(self, entry, start: int, end: int) -> None:
@@ -482,6 +488,31 @@ class ConflictDialog(QDialog):
         if self.before_change is not None:
             self.before_change()
         card.lane_class = lane
+        self.modified = True
+        self._reload()
+
+    def _suppress_target(self, issue=None):
+        """跨层覆盖里，优先级更高的那张图文卡（由它隐藏低层内容）。"""
+        issue = issue or self._issue()
+        if issue is None or issue.level != "warning" or issue.reason != "covers":
+            return None
+        cards = [entry for entry in (issue.first, issue.second) if entry.kind == "card"]
+        if not cards:
+            return None
+        choice = max(cards, key=lambda entry: entry.priority)
+        other = issue.second if choice is issue.first else issue.first
+        return choice if choice.priority > other.priority else None
+
+    def suppress_override(self, issue=None) -> None:
+        choice = self._suppress_target(issue)
+        if choice is None:
+            return
+        card = self.document.card_by_id(int(choice.refs[0]))
+        if card is None:
+            return
+        if self.before_change is not None:
+            self.before_change()
+        card.conflict = "suppress"
         self.modified = True
         self._reload()
 
@@ -536,6 +567,9 @@ class ConflictDialog(QDialog):
 
     def _action_override(self) -> None:
         self.confirm_override()
+
+    def _action_suppress(self) -> None:
+        self.suppress_override()
 
 
 class RundownPanel(QWidget):
