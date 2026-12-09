@@ -22,8 +22,8 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, 
                           QCursor, QKeySequence, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
                                QApplication,
-                               QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
+                               QComboBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
+                               QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSizePolicy, QSpinBox, QSplitter, QTableView,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
@@ -42,7 +42,7 @@ from .objecttable import (COLUMNS, COL_KIND, COL_IN, COL_OUT, COL_DUR,
                           ObjectTableModel)
 from .takeoverdlg import TakeoverDialog
 from .timeline_sync import TimelineSyncDialog
-from .rundowndlg import RundownDialog
+from .rundowndlg import RundownDialog, RundownPanel
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 SPEECH_KINDS = ("sync", "live")
@@ -732,10 +732,10 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.act_resegment_all)
         edit_menu.addAction(self.act_tidy)
 
-        view_menu = menus.addMenu(T("视图"))
+        self.view_menu = view_menu = menus.addMenu(T("视图"))
         view_menu.addAction(self.preview_check)
         view_menu.addAction(self.marker_check)
-        view_menu.addAction(T("节目单…"), self.open_rundown)
+        self.act_rundown_window = view_menu.addAction(T("节目单…"), self.open_rundown)
         view_menu.addAction(T("显示全部列"), self._show_all_columns)
         view_menu.addSeparator()
         view_menu.addAction(self.act_reconnect)
@@ -929,6 +929,8 @@ class MainWindow(QMainWindow):
         self.table.doubleClicked.connect(self._table_double_clicked)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
+        self.model.modelReset.connect(self._update_segment_spans)
+        self.model.dataChanged.connect(self._update_segment_spans)
         header = self.table.horizontalHeader()
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
@@ -1088,7 +1090,23 @@ class MainWindow(QMainWindow):
             split.setCollapsible(index, False)
         split.setSizes([238, 640, 400])
         self.setCentralWidget(split)
+        # 节目单常驻底部停靠区：编排与打轴同屏；独立窗口保留为可选入口。
+        self.rundown_panel = RundownPanel(self, self)
+        self.rundown_dock = QDockWidget(T("节目单"), self)
+        self.rundown_dock.setObjectName("rundown_dock")
+        self.rundown_dock.setWidget(self.rundown_panel)
+        self.rundown_dock.setAllowedAreas(Qt.BottomDockWidgetArea | Qt.TopDockWidgetArea)
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.rundown_dock)
+        self.resizeDocks([self.rundown_dock], [220], Qt.Vertical)
+        self.rundown_dock.visibilityChanged.connect(self._rundown_dock_visibility)
+        toggle = self.rundown_dock.toggleViewAction()
+        toggle.setText(T("节目单（主界面）"))
+        self.view_menu.insertAction(self.act_rundown_window, toggle)
         self.statusBar().showMessage(T("就绪"), 5000)
+
+    def _rundown_dock_visibility(self, visible: bool) -> None:
+        if visible:
+            self.rundown_panel.reload()
 
     def _install_keys(self) -> None:
         QApplication.instance().installEventFilter(self)
@@ -1508,6 +1526,8 @@ class MainWindow(QMainWindow):
         self._update_title()
         if self._rundown_dialog is not None and self._rundown_dialog.isVisible():
             self._rundown_dialog.reload()
+        if self.rundown_dock.isVisible():
+            self.rundown_panel.reload()
 
     def _fill_kind_box(self) -> None:
         """类型下拉 = 当前语言的内容类型（导语/正文/同期声/现场声…）。"""
@@ -1596,6 +1616,19 @@ class MainWindow(QMainWindow):
         if self._external:
             counts.append(T("外部 %d") % len(self._external))
         self.view_count.setText(" · ".join(counts))
+
+    def _update_segment_spans(self, *_args) -> None:
+        """同一段落的连续行合并“段落”列，对象表按段落成组。"""
+        self.table.clearSpans()
+        if not self.document.segments:
+            return
+        rows = self.model.rows
+        start = 0
+        for index in range(1, len(rows) + 1):
+            if index == len(rows) or rows[index].segment_id != rows[start].segment_id:
+                if index - start > 1:
+                    self.table.setSpan(start, COL_SEGMENT, index - start, 1)
+                start = index
 
     def select_cue(self, index: int) -> None:
         self._ensure_view("cue")

@@ -845,6 +845,7 @@
   "节点合成底板：合成比块短，已截断 %d/%d 帧": "Node comp plate: the comp is shorter than the block; truncated to %d/%d frames",
   "节点合成底板：媒体池里没有「%s」（需在宿主合成页建好）": "Node comp plate: “%s” is not in the media pool (create it on the host's comp page first)",
   "节目单": "Rundown",
+  "节目单（主界面）": "Rundown (main window)",
   "节目单…": "Rundown…",
   "节目单冲突": "Rundown conflicts",
   "节目单覆盖提示": "Rundown coverage warning",

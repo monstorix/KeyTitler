@@ -40,6 +40,7 @@ class ObjectRow:
     index: int         # document.cues / document.cards / external 下标
     start: int
     order: int
+    segment_id: int = -1   # 所属段落；-1 表示未归属
 
 
 def _content_spec(cue) -> dict:
@@ -89,18 +90,29 @@ class ObjectTableModel(QAbstractTableModel):
                    "cue": {"cue"},
                    "card": {"card"}}.get(self.view_filter,
                                           {"cue", "card", "external"})
+        segments = rundown.effective_segments(self.document) \
+            if self.document is not None else []
+        ranks = {int(segment.id): rank for rank, segment in enumerate(segments)}
+
+        def object_row(kind: str, index: int, start: int, order: int) -> ObjectRow:
+            segment_id = (rundown.segment_id_at(self.document, int(start))
+                          if self.document is not None else -1)
+            return ObjectRow(kind, index, int(start), order, int(segment_id))
+
         rows = []
         if self.document is not None:
             for index, cue in enumerate(self.document.cues):
                 if "cue" in allowed:
-                    rows.append(ObjectRow("cue", index, cue.start, 0))
+                    rows.append(object_row("cue", index, cue.start, 0))
             for index, card in enumerate(self.document.cards):
                 if "card" in allowed:
-                    rows.append(ObjectRow("card", index, card.start, 1))
+                    rows.append(object_row("card", index, card.start, 1))
         for index, clip in enumerate(self.external):
             if "external" in allowed:
-                rows.append(ObjectRow("external", index, int(clip.get("start") or 0), 2))
-        rows.sort(key=lambda row: (row.start, row.order, row.index))
+                rows.append(object_row("external", index, int(clip.get("start") or 0), 2))
+        # 先按段落顺序、再按时间；未归属的放在最后，与节目单一致。
+        rows.sort(key=lambda row: (ranks.get(row.segment_id, len(ranks)),
+                                   row.start, row.order, row.index))
         self._card_modes = {}
         self.beginResetModel()
         self.rows = rows

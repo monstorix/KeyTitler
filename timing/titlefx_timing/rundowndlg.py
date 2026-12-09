@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogBut
                                QFileDialog, QInputDialog, QLabel, QLineEdit, QMenu,
                                QMessageBox, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QToolButton, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout)
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import doc as docmod
 from . import rundown
@@ -538,11 +538,11 @@ class ConflictDialog(QDialog):
         self.confirm_override()
 
 
-class RundownDialog(QDialog):
-    """非模态节目单；由主窗口持有并负责刷新。"""
+class RundownPanel(QWidget):
+    """节目单面板：主界面停靠区与独立窗口共用同一套视图与操作。"""
 
-    def __init__(self, main):
-        super().__init__(main)
+    def __init__(self, main, parent=None):
+        super().__init__(parent)
         self.main = main
         self.document = main.document
         self._syncing = False
@@ -552,11 +552,6 @@ class RundownDialog(QDialog):
         self._segment_issues = []
         self._row_flags = {}
         self._collapsed = set()
-        self.setWindowTitle(T("节目单"))
-        self.setModal(False)
-        self.setWindowModality(Qt.NonModal)
-        self.setAttribute(Qt.WA_DeleteOnClose, False)
-        self.resize(860, 620)
         self._build_ui()
         self.reload()
 
@@ -1238,3 +1233,26 @@ class RundownDialog(QDialog):
             self.main.dirty = True
             self.main._refresh_all()
             self.reload()
+
+
+class RundownDialog(QDialog):
+    """独立窗口入口：把节目单面板装进非模态对话框，保留旧入口。"""
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.setWindowTitle(T("节目单"))
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
+        self.setAttribute(Qt.WA_DeleteOnClose, False)
+        self.resize(860, 620)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.panel = RundownPanel(main, self)
+        layout.addWidget(self.panel)
+
+    def __getattr__(self, name: str):
+        """窗口本身只负责外壳；视图与操作都在 panel 上。"""
+        panel = self.__dict__.get("panel")
+        if panel is not None:
+            return getattr(panel, name)
+        raise AttributeError(name)

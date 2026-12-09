@@ -2130,6 +2130,54 @@ def test_segment_bar():
     application.processEvents()
 
 
+def test_rundown_dock():
+    print("主界面节目单停靠区")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.objecttable import COL_SEGMENT
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document.fps = 25.0
+    window.document.segments = [docmod.Segment(id=1, name="导语", start=100, end=200),
+                                docmod.Segment(id=2, name="正文", start=200, end=300)]
+    window.document.cues = [docmod.Cue(uid=1, start=210, end=220, text="正文一"),
+                            docmod.Cue(uid=2, start=120, end=130, text="导语一"),
+                            docmod.Cue(uid=3, start=5, end=6, text="段外"),
+                            docmod.Cue(uid=4, start=230, end=240, text="正文二")]
+    window.show()
+    application.processEvents()
+    window._refresh_all()
+    application.processEvents()
+    check("节目单常驻主界面", window.rundown_dock.isVisible()
+          and window.rundown_dock.widget() is window.rundown_panel,
+          window.rundown_dock.isVisible())
+    titles = [window.rundown_panel.tree.topLevelItem(index).text(0)
+              for index in range(window.rundown_panel.tree.topLevelItemCount())]
+    check("停靠节目单按段落分组", len(titles) == 3
+          and "导语" in titles[0] and "正文" in titles[1] and "未归属" in titles[2],
+          titles)
+    labels = [window.model.data(window.model.index(row, COL_SEGMENT))
+              for row in range(window.model.rowCount())]
+    check("对象表按段落排序", labels == ["导语", "正文", "正文", "未归属"], labels)
+    check("对象表段落列合并",
+          window.table.rowSpan(1, COL_SEGMENT) == 2
+          and window.table.rowSpan(0, COL_SEGMENT) == 1,
+          [window.table.rowSpan(row, COL_SEGMENT)
+           for row in range(window.model.rowCount())])
+    check("视图菜单可切换节目单",
+          window.rundown_dock.toggleViewAction().isChecked()
+          and window.rundown_dock.toggleViewAction() in window.view_menu.actions())
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_insert_types():
     print("按类型新建")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -5590,6 +5638,7 @@ def main():
     test_p0_regressions()
     test_dialog()
     test_segment_bar()
+    test_rundown_dock()
     test_insert_types()
     test_publish_options()
     test_rundown_model()
