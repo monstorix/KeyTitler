@@ -10,10 +10,10 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QBrush, QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
-                               QFormLayout, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox,
-                               QTableWidget, QTableWidgetItem, QToolButton,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+                               QComboBox, QFormLayout, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
+                               QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+                               QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from . import doc as docmod
 from . import rundown
@@ -122,41 +122,253 @@ class SegmentDialog(QDialog):
         super().accept()
 
 
-class ConflictDialog(QDialog):
-    """冲突结果面板：逐条列出，双击行可在节目单里定位。"""
+class FramesDialog(QDialog):
+    """改一个条目的时间；字幕段只改开始帧，整段一起平移。"""
 
-    def __init__(self, issues, fps: float, parent=None):
+    def __init__(self, title: str, fps: float, start: int, end: int,
+                 parent=None, shift_only: bool = False):
         super().__init__(parent)
+        self.fps = fps
+        self.shift_only = shift_only
+        self._span = max(1, int(end) - int(start))
+        self.setWindowTitle(title)
+        self.resize(360, 170)
+        form = QFormLayout(self)
+        self.start_spin = QSpinBox(self)
+        self.start_spin.setRange(0, 10_000_000)
+        self.start_spin.setSuffix(T(" 帧"))
+        self.start_spin.setValue(max(0, int(start)))
+        self.end_spin = QSpinBox(self)
+        self.end_spin.setRange(1, 10_000_000)
+        self.end_spin.setSuffix(T(" 帧"))
+        self.end_spin.setValue(max(1, int(end)))
+        self.end_spin.setEnabled(not shift_only)
+        self.start_spin.valueChanged.connect(self._sync_end)
+        form.addRow(T("开始"), self.start_spin)
+        form.addRow(T("结束"), self.end_spin)
+        hint = QLabel(T("字幕段只改开始时间，整段一起平移。") if shift_only
+                      else T("只改这个条目的时间，不移动其他内容。"), self)
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        buttons.button(QDialogButtonBox.Ok).setText(T("保存"))
+        buttons.button(QDialogButtonBox.Cancel).setText(T("取消"))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _sync_end(self, value: int) -> None:
+        if self.shift_only:
+            self.end_spin.setValue(int(value) + self._span)
+
+    def values(self) -> tuple:
+        return int(self.start_spin.value()), int(self.end_spin.value())
+
+    def accept(self) -> None:
+        start, end = self.values()
+        if end <= start:
+            QMessageBox.warning(self, T("改时间"), T("结束帧必须大于开始帧。"))
+            return
+        super().accept()
+
+
+class ConflictDialog(QDialog):
+    """冲突面板：逐条列出，并就地改时间/换车道/确认覆盖。"""
+
+    def __init__(self, document, issues, fps: float, parent=None, before_change=None):
+        super().__init__(parent)
+        self.document = document
         self.issues = list(issues)
+        self.fps = fps
+        self.before_change = before_change
+        self.modified = False
         self.setWindowTitle(T("节目单冲突"))
-        self.resize(780, 360)
+        self.resize(900, 420)
         layout = QVBoxLayout(self)
-        self.table = QTableWidget(len(self.issues), 5, self)
+        self.table = QTableWidget(0, 5, self)
         self.table.setHorizontalHeaderLabels(
             [T("级别"), T("时间"), T("对象 A"), T("对象 B"), T("说明")])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        for row, issue in enumerate(self.issues):
-            level = T("错误") if issue.level == "error" else T("警告")
-            reason = ISSUE_LABELS.get(issue.reason, issue.reason)
-            values = [level,
-                      "%s – %s" % (_tc(issue.start, fps), _tc(issue.end, fps)),
-                      issue.first.title, issue.second.title, reason]
-            for column, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if column == 0:
-                    item.setForeground(QBrush(STATUS_COLORS[issue.level]))
-                self.table.setItem(row, column, item)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
-        self.table.resizeColumnsToContents()
+        self.table.itemSelectionChanged.connect(self._sync_targets)
         layout.addWidget(self.table, 1)
-        hint = QLabel(T("在节目单中改时间或切换卡片车道后再发布。"))
+
+        actions = QHBoxLayout()
+        actions.addWidget(QLabel(T("处理对象"), self))
+        self.target_box = QComboBox(self)
+        self.target_box.currentIndexChanged.connect(self._update_buttons)
+        actions.addWidget(self.target_box, 1)
+        self.time_button = QPushButton(T("改时间"), self)
+        self.time_button.clicked.connect(self._action_time)
+        actions.addWidget(self.time_button)
+        self.lane_button = QPushButton(T("换车道"), self)
+        self.lane_button.setToolTip(T("只对图文卡生效；换车道后立即重新检查。"))
+        self.lane_button.clicked.connect(self._action_lane)
+        actions.addWidget(self.lane_button)
+        self.override_button = QPushButton(T("确认覆盖"), self)
+        self.override_button.setToolTip(
+            T("只在跨层覆盖提示时可用；不删除字幕，只记录覆盖意图。"))
+        self.override_button.clicked.connect(self._action_override)
+        actions.addWidget(self.override_button)
+        layout.addLayout(actions)
+
+        hint = QLabel(T("改时间或换车道后立即重新检查；没有冲突时窗口自动关闭。"), self)
         hint.setWordWrap(True)
         layout.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.Close, self)
         buttons.button(QDialogButtonBox.Close).setText(T("关闭"))
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self._set_issues(self.issues)
+
+    # ------------------------------------------------------------- 数据
+    def _set_issues(self, issues) -> None:
+        self.issues = list(issues)
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self.issues))
+        for row, issue in enumerate(self.issues):
+            level = T("错误") if issue.level == "error" else T("警告")
+            reason = ISSUE_LABELS.get(issue.reason, issue.reason)
+            values = [level,
+                      "%s – %s" % (_tc(issue.start, self.fps), _tc(issue.end, self.fps)),
+                      issue.first.title, issue.second.title, reason]
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if column == 0:
+                    item.setForeground(QBrush(STATUS_COLORS[issue.level]))
+                self.table.setItem(row, column, item)
+        self.table.blockSignals(False)
+        if self.issues:
+            self.table.selectRow(0)
+        self._sync_targets()
+
+    def _issue(self):
+        row = self.table.currentRow()
+        if 0 <= row < len(self.issues):
+            return self.issues[row]
+        return None
+
+    def _target(self):
+        issue = self._issue()
+        if issue is None:
+            return None
+        return issue.first if self.target_box.currentIndex() <= 0 else issue.second
+
+    def _sync_targets(self) -> None:
+        issue = self._issue()
+        self.target_box.blockSignals(True)
+        self.target_box.clear()
+        if issue is not None:
+            for label, entry in ((T("对象 A"), issue.first), (T("对象 B"), issue.second)):
+                self.target_box.addItem("%s  %s" % (label, entry.title))
+        self.target_box.blockSignals(False)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        issue = self._issue()
+        target = self._target()
+        self.time_button.setEnabled(issue is not None and target is not None)
+        self.lane_button.setEnabled(target is not None and target.kind == "card")
+        self.override_button.setEnabled(
+            issue is not None and issue.level == "warning" and issue.reason == "covers"
+            and any(entry.kind == "card" for entry in (issue.first, issue.second)))
+
+    # ------------------------------------------------------------- 操作
+    def move_entry(self, entry, start: int, end: int) -> None:
+        if entry is None:
+            return
+        start = max(0, int(start))
+        end = int(end)
+        if end <= start:
+            return
+        if entry.kind == "card":
+            card = self.document.card_by_id(int(entry.refs[0]))
+            if card is None:
+                return
+            if self.before_change is not None:
+                self.before_change()
+            card.start = start
+            card.end = end
+        else:
+            cues = [cue for cue in self.document.cues
+                    if int(cue.uid) in {int(uid) for uid in entry.refs}]
+            if not cues:
+                return
+            if self.before_change is not None:
+                self.before_change()
+            delta = int(start) - int(entry.start)
+            delta = max(delta, -min(int(cue.start) for cue in cues))
+            for cue in cues:
+                cue.start = int(cue.start) + delta
+                cue.end = int(cue.end) + delta
+        self.modified = True
+        self._reload()
+
+    def change_lane(self, entry, lane: str) -> None:
+        if entry is None or entry.kind != "card" or lane not in rundown.LANES:
+            return
+        card = self.document.card_by_id(int(entry.refs[0]))
+        if card is None:
+            return
+        if self.before_change is not None:
+            self.before_change()
+        card.lane_class = lane
+        self.modified = True
+        self._reload()
+
+    def confirm_override(self, issue=None) -> None:
+        issue = issue or self._issue()
+        if issue is None or issue.level != "warning" or issue.reason != "covers":
+            return
+        cards = [entry for entry in (issue.first, issue.second) if entry.kind == "card"]
+        if not cards:
+            return
+        target = self._target()
+        choice = target if target in cards else cards[0]
+        card = self.document.card_by_id(int(choice.refs[0]))
+        if card is None:
+            return
+        if self.before_change is not None:
+            self.before_change()
+        card.conflict = "replace"
+        self.modified = True
+        self._reload()
+
+    def _reload(self) -> None:
+        issues = rundown.preflight(self.document)
+        if not issues:
+            self.accept()
+            return
+        self._set_issues(issues)
+
+    def _action_time(self) -> None:
+        entry = self._target()
+        if entry is None:
+            return
+        shift_only = entry.kind != "card"
+        dialog = FramesDialog(T("改时间"), self.fps, entry.start, entry.end, self,
+                              shift_only=shift_only)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        start, end = dialog.values()
+        self.move_entry(entry, start, end)
+
+    def _action_lane(self) -> None:
+        entry = self._target()
+        if entry is None or entry.kind != "card":
+            return
+        labels = [LANE_LABELS[lane] for lane in rundown.LANES]
+        current = rundown.LANES.index(entry.lane_class) if entry.lane_class in rundown.LANES else 0
+        _label, accepted = QInputDialog.getItem(
+            self, T("换车道"), T("选择车道"), labels, current, False)
+        if not accepted:
+            return
+        self.change_lane(entry, rundown.LANES[labels.index(_label)])
+
+    def _action_override(self) -> None:
+        self.confirm_override()
 
 
 class RundownDialog(QDialog):
@@ -169,6 +381,9 @@ class RundownDialog(QDialog):
         self._syncing = False
         self._items = {}
         self._issues = []
+        self._segment_issues = []
+        self._row_flags = {}
+        self._collapsed = set()
         self.setWindowTitle(T("节目单"))
         self.setModal(False)
         self.setWindowModality(Qt.NonModal)
@@ -192,6 +407,7 @@ class RundownDialog(QDialog):
         for label, template, lane, seconds in (
                 (T("人名条"), "nameplate", "overlay", 3),
                 (T("下三分之一"), "lower_third", "overlay", 4),
+                (T("角标"), "nameplate", "overlay", 4),
                 (T("全屏公告"), "announcement", "fullscreen", 3),
                 (T("滚动"), "credits", "fullscreen", 5),
                 (T("翻页"), "pages", "fullscreen", 6)):
@@ -210,6 +426,13 @@ class RundownDialog(QDialog):
         self.check_button = QPushButton(T("冲突检查"), self)
         self.check_button.clicked.connect(self.check_conflicts)
         bar.addWidget(self.check_button)
+        self.filter_box = QComboBox(self)
+        self.filter_box.setToolTip(T("按冲突/发布状态过滤节目单；不影响内容。"))
+        self.filter_box.addItem(T("全部"), "all")
+        self.filter_box.addItem(T("只看冲突"), "conflict")
+        self.filter_box.addItem(T("只看未发布"), "unpublished")
+        self.filter_box.currentIndexChanged.connect(self._filter_changed)
+        bar.addWidget(self.filter_box)
         bar.addStretch(1)
         self.summary = QLabel("", self)
         self.summary.setStyleSheet("color:#8a94a6;")
@@ -230,6 +453,8 @@ class RundownDialog(QDialog):
         self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.tree.itemSelectionChanged.connect(self._selection_changed)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
+        self.tree.itemExpanded.connect(lambda item: self._expanded_changed(item, True))
+        self.tree.itemCollapsed.connect(lambda item: self._expanded_changed(item, False))
         layout.addWidget(self.tree, 1)
 
         self.detail = QLabel("", self)
@@ -250,6 +475,12 @@ class RundownDialog(QDialog):
         self._items = {}
         entries = rundown.items(self.document)
         self._issues = rundown.preflight(self.document, entries)
+        self._segment_issues = rundown.segment_issues(self.document)
+        bad_segments = set()
+        for problem in self._segment_issues:
+            for segment in (problem.first, problem.second):
+                if segment is not None:
+                    bad_segments.add(int(segment.id))
         error_keys, warning_keys = set(), set()
         for issue in self._issues:
             first, second = _key(issue.first), _key(issue.second)
@@ -271,6 +502,10 @@ class RundownDialog(QDialog):
             font.setBold(True)
             for column in range(5):
                 root.setFont(column, font)
+            if int(segment.id) in bad_segments:
+                for column in range(5):
+                    root.setForeground(column, QBrush(STATUS_COLORS["error"]))
+                root.setToolTip(0, T("与相邻段落范围重叠；发布前需要调整。"))
             self.tree.addTopLevelItem(root)
             root.setFirstColumnSpanned(True)
             roots[int(segment.id)] = root
@@ -310,14 +545,45 @@ class RundownDialog(QDialog):
                 row.setForeground(4, QBrush(STATUS_COLORS["muted"]))
             root.addChild(row)
             self._items[key] = row
-        for root in roots.values():
-            root.setExpanded(True)
+            self._row_flags[key] = (key in error_keys or key in warning_keys, published)
+        for segment_id, root in roots.items():
+            root.setExpanded(int(segment_id) not in self._collapsed)
         if unknown is not None:
             unknown.setExpanded(True)
         self._syncing = False
+        self._apply_filter()
         if current is not None:
             self._select_by_key(*current)
         self._update_summary()
+
+    def _filter_changed(self, _index: int) -> None:
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        mode = self.filter_box.currentData() or "all"
+        for index in range(self.tree.topLevelItemCount()):
+            root = self.tree.topLevelItem(index)
+            visible = 0
+            for child_index in range(root.childCount()):
+                row = root.child(child_index)
+                data = row.data(0, Qt.UserRole)
+                key = (data[1], tuple(data[2])) if data else None
+                flagged, published = self._row_flags.get(key, (False, False))
+                show = (mode == "all" or (mode == "conflict" and flagged)
+                        or (mode == "unpublished" and not published))
+                row.setHidden(not show)
+                visible += 1 if show else 0
+            root.setHidden(mode != "all" and visible == 0)
+
+    def _expanded_changed(self, item: QTreeWidgetItem, expanded: bool) -> None:
+        if self._syncing:
+            return
+        data = item.data(0, Qt.UserRole)
+        if data and data[0] == "segment":
+            if expanded:
+                self._collapsed.discard(int(data[1]))
+            else:
+                self._collapsed.add(int(data[1]))
 
     def _selected_key(self):
         item = self.tree.currentItem()
@@ -378,13 +644,23 @@ class RundownDialog(QDialog):
     def _update_summary(self) -> None:
         errors = sum(1 for issue in self._issues if issue.level == "error")
         warnings = len(self._issues) - errors
-        self.summary.setText(T("冲突 %d · 警告 %d") % (errors, warnings))
+        text = T("冲突 %d · 警告 %d") % (errors, warnings)
+        if self._segment_issues:
+            text += " · " + T("段落问题 %d") % len(self._segment_issues)
+        self.summary.setText(text)
         if errors:
             issue = next(issue for issue in self._issues if issue.level == "error")
             self.detail.setText(T("错误：%s 与 %s 在 %s–%s 同车道重叠。")
                                 % (issue.first.title, issue.second.title,
                                    _tc(issue.start, self.document.fps),
                                    _tc(issue.end, self.document.fps)))
+        elif self._segment_issues:
+            problem = self._segment_issues[0]
+            self.detail.setText(T("段落范围重叠：%s 与 %s（%s–%s），发布前需要调整。")
+                                % (problem.first.name or T("未命名"),
+                                   problem.second.name or T("未命名"),
+                                   _tc(problem.first.start, self.document.fps),
+                                   _tc(problem.first.end, self.document.fps)))
         elif warnings:
             issue = next(issue for issue in self._issues if issue.level == "warning")
             self.detail.setText(T("提示：%s 与 %s 在 %s–%s 重叠，发布时可能覆盖。")
@@ -441,7 +717,8 @@ class RundownDialog(QDialog):
 
     def _select_by_key(self, kind: str, refs) -> None:
         item = self._items.get((kind, tuple(int(value) for value in refs)))
-        if item is None:
+        if item is None or item.isHidden() or (
+                item.parent() is not None and item.parent().isHidden()):
             return
         self._syncing = True
         try:
@@ -544,11 +821,28 @@ class RundownDialog(QDialog):
         self.main._refresh_all()
         self.main._select_card(self.document.cards.index(card))
         self.reload()
+        key = ("card", (int(card.id),))
+        related = [issue for issue in self._issues
+                   if _key(issue.first) == key or _key(issue.second) == key]
+        if related:
+            lines = []
+            for issue in related[:6]:
+                lines.append(T("%s 与 %s：%s–%s") % (
+                    issue.first.title, issue.second.title,
+                    _tc(issue.start, self.document.fps),
+                    _tc(issue.end, self.document.fps)))
+            QMessageBox.warning(self, T("节目单冲突"),
+                                T("新插入的卡片与这些条目冲突：\n%s") % "\n".join(lines))
 
     def check_conflicts(self) -> None:
-        self._issues = rundown.preflight(self.document)
         self.reload()
         if not self._issues:
             QMessageBox.information(self, T("冲突检查"), T("没有发现冲突。"))
             return
-        ConflictDialog(self._issues, self.document.fps, self).exec()
+        panel = ConflictDialog(self.document, self._issues, self.document.fps, self,
+                               before_change=self.main._snapshot)
+        panel.exec()
+        if panel.modified:
+            self.main.dirty = True
+            self.main._refresh_all()
+            self.reload()

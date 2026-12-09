@@ -4315,10 +4315,80 @@ def test_rundown_dialog():
            for i in range(dialog.tree.topLevelItemCount())])
     check("节目单识别跨层覆盖", any(issue.level == "warning" for issue in dialog._issues),
           dialog._issues)
-    panel = rundowndlg.ConflictDialog(dialog._issues, document.fps, dialog)
+    dialog.filter_box.setCurrentIndex(1)
+    visible = [row for i in range(dialog.tree.topLevelItemCount())
+               for row in (dialog.tree.topLevelItem(i).child(j)
+                           for j in range(dialog.tree.topLevelItem(i).childCount()))
+               if not row.isHidden() and not dialog.tree.topLevelItem(i).isHidden()]
+    check("只看冲突过滤", len(visible) == 3, len(visible))
+    dialog.filter_box.setCurrentIndex(0)
+    root = dialog.tree.topLevelItem(0)
+    root.setExpanded(False)
+    dialog.reload()
+    check("折叠状态保留", not dialog.tree.topLevelItem(0).isExpanded(),
+          dialog.tree.topLevelItem(0).isExpanded())
+    dialog.tree.topLevelItem(0).setExpanded(True)
+    document.segments[1].start = 20
+    dialog.reload()
+    check("段落重叠标出", len(dialog._segment_issues) == 1
+          and dialog.tree.topLevelItem(1).foreground(0).color()
+          == rundowndlg.STATUS_COLORS["error"], dialog._segment_issues)
+    check("段落问题写进摘要", "段落问题" in dialog.summary.text(), dialog.summary.text())
+    document.segments[1].start = 25
+    dialog.reload()
+
+    snaps = []
+    main._snapshot = lambda: snaps.append(1)
+    panel = rundowndlg.ConflictDialog(document, dialog._issues, document.fps, dialog,
+                                      before_change=main._snapshot)
     check("冲突面板列出全部", panel.table.rowCount() == len(dialog._issues),
           panel.table.rowCount())
+    check("冲突面板可切换处理对象", panel.target_box.count() == 2,
+          panel.target_box.count())
+    card_issue = next(issue for issue in panel.issues
+                      if issue.first.kind == "card" and issue.second.kind == "card")
+    panel.change_lane(card_issue.first, "aux")
+    check("冲突面板换车道写回",
+          document.card_by_id(int(card_issue.first.refs[0])).lane_class == "aux",
+          document.card_by_id(int(card_issue.first.refs[0])).lane_class)
+    document.card_by_id(int(card_issue.first.refs[0])).lane_class = "overlay"
     panel.deleteLater()
+
+    panel = rundowndlg.ConflictDialog(document, rundown.preflight(document),
+                                      document.fps, dialog, before_change=main._snapshot)
+    warning = next(issue for issue in panel.issues
+                   if issue.level == "warning" and issue.reason == "covers")
+    panel.confirm_override(warning)
+    check("冲突面板确认覆盖", any(card.conflict == "replace" for card in document.cards),
+          [card.conflict for card in document.cards])
+    for card in document.cards:
+        card.conflict = ""
+    panel.deleteLater()
+
+    panel = rundowndlg.ConflictDialog(document, rundown.preflight(document),
+                                      document.fps, dialog, before_change=main._snapshot)
+    cue_run = next(issue.first for issue in panel.issues if issue.first.kind == "cue_run")
+    panel.move_entry(cue_run, 5, 29)
+    check("字幕段整体平移", (document.cues[0].start, document.cues[0].end,
+                          document.cues[1].start, document.cues[1].end) == (5, 25, 25, 29),
+          [(cue.start, cue.end) for cue in document.cues])
+    panel.deleteLater()
+    document.cues[0].start, document.cues[0].end = 0, 20
+    document.cues[1].start, document.cues[1].end = 20, 24
+    dialog.reload()
+
+    panel = rundowndlg.ConflictDialog(document, rundown.preflight(document),
+                                      document.fps, dialog, before_change=main._snapshot)
+    target = next(issue.second for issue in panel.issues
+                  if issue.second.kind == "card" and int(issue.second.refs[0]) == 2)
+    panel.move_entry(target, 30, 40)
+    check("冲突面板改时间写回", (document.card_by_id(2).start, document.card_by_id(2).end)
+          == (30, 40), (document.card_by_id(2).start, document.card_by_id(2).end))
+    check("冲突面板改动前先快照", len(snaps) >= 4, len(snaps))
+    panel.deleteLater()
+    document.cards[1].start, document.cards[1].end = 12, 18
+    document.cards[1].lane_class = "fullscreen"
+    dialog.reload()
     dialog.highlight("card", 1)
     dialog._selection_changed()
     check("节目单同步选中", getattr(main, "selected", None) == ("card", 1, False),

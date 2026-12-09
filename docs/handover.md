@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **857** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **867** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -53,7 +53,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   857 项无界面自检（FakeKino）
+  tests/selftest.py                   867 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -193,7 +193,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 857 项，全绿才提交
+python3 -B tests/selftest.py           # 867 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -280,7 +280,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 - 英文缩写（Mr.）断句、词级行首禁则。
 - OFX/DCTL 路径可移植（绝对路径 → 工程相对）。
 - 每个块一份 composition 会重复建节点图，考虑共享方案。
-- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（857 项全绿）；P1 节目单窗口已落地。见 `docs/rundown-p0-p1-design.md`。
+- 节目单 P0/P1（2026-12-09）：Segment / Card 车道字段 / 冲突预检 / 块切分已落地（867 项全绿）；P1 节目单窗口、冲突面板就地「改时间/换车道/确认覆盖」、过滤与折叠保持、段落重叠发布阻断已落地。见 `docs/rundown-p0-p1-design.md`。
 - 定时图文卡：M1（模型 + static/scroll）、M2（pages 翻页 + 转场）、M3（“图文卡”页签、
   编辑对话框、四套模板）、M4（卡片绑定 cue、模板另存、`title_scroll` 预设、卡片级
   位置覆盖）已完成；剩时间线拖拽、A/B 真翻页。模板融合与工作流研判见
@@ -335,9 +335,28 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 857 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 867 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
 6. 改规则只动 `data/languages/*.json`，不要往代码里写词表；
 7. 提交前：删缓存跑自检 → `pack.py` → 确认 `dotenv`/`.env`/`dist` 没进暂存区。
+
+## 16. 最近一次会话交接（2026-12-09 · 节目单 P1 补齐）
+
+- 状态：节目单 P1 交互补齐完成；`cd timing && python3 -B tests/selftest.py` 867 项全绿；未做 Kinoklip 真机验证。
+- 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
+  - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
+  - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
+  - 段落范围重叠在节目单标红，并在 `do_publish` 发布字幕/全部时阻断；保存不阻断，避免旧档无法落盘；
+  - 插入卡片后立即弹出相关冲突摘要；
+  - `en.json` 补齐新文案；自检 +10 项，文档计数 857→867。
+- 关键入口：
+  - `timing/titlefx_timing/rundowndlg.py`：`FramesDialog`、`ConflictDialog.move_entry / change_lane / confirm_override / _reload`、`RundownDialog._apply_filter / _expanded_changed`；
+  - `timing/titlefx_timing/ui.py`：`MainWindow._segment_text`、`do_publish` 中的 `rundown.segment_issues` 门禁；
+  - `timing/tests/selftest.py::test_rundown_dialog`。
+- 接手下一步建议：
+  1. 真机 Kinoklip 验证：面板改时间/换车道/确认覆盖后发布，确认宿主剪辑、轨道占用与撤销步数；
+  2. 可选：冲突面板补 ID/车道列、保存前提示段落重叠（当前只阻断发布）；
+  3. P2 仍未做：拖拽重排、自动 ripple、宿主轨道重映射、节目单导出/导入。
+- 注意：不要凭本文件认定提交状态，接续前先看 `git status` 与 `git log`。

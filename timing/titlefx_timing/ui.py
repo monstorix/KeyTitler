@@ -3395,6 +3395,18 @@ class MainWindow(QMainWindow):
             lines.append(T("还有 %d 条…") % (len(issues) - 8))
         return "\n".join(lines)
 
+    def _segment_text(self, problems) -> str:
+        lines = []
+        for problem in problems[:8]:
+            lines.append(T("%s 与 %s：%s–%s") % (
+                problem.first.name or T("未命名"),
+                problem.second.name or T("未命名"),
+                docmod.format_tc(problem.first.start, self.document.fps),
+                docmod.format_tc(problem.first.end, self.document.fps)))
+        if len(problems) > 8:
+            lines.append(T("还有 %d 条…") % (len(problems) - 8))
+        return "\n".join(lines)
+
     def do_publish(self, rebuild: bool = False, scope: str | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
         if scope is None:
@@ -3411,6 +3423,14 @@ class MainWindow(QMainWindow):
                 return
         if not self.check_host(auto=True):
             return
+        if scope in ("all", "subtitle"):
+            segment_problems = rundown.segment_issues(self.document)
+            if segment_problems:
+                self.open_rundown()
+                QMessageBox.critical(self, T("段落重叠"),
+                                     T("段落范围重叠，已停止发布：") + "\n"
+                                     + self._segment_text(segment_problems))
+                return
         issues = rundown.preflight(self.document)
         errors = [issue for issue in issues if issue.level == "error"]
         warnings = [issue for issue in issues if issue.level == "warning"]
