@@ -475,6 +475,46 @@ class FloatingPreview(QWidget):
         super().mouseReleaseEvent(event)
 
 
+class InlineCueEdit(QLineEdit):
+    """时间线字幕块上的单行编辑框：回车提交，Esc 取消，失焦提交。"""
+
+    committed = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self._finished = False
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape:
+            self._finish(True)
+            return
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self._finish(False)
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if not self._finished:
+            self._finish(False)
+
+    def abandon(self) -> None:
+        """切换对象时丢弃编辑框，不再触发提交。"""
+        self._finished = True
+        self.deleteLater()
+
+    def _finish(self, cancel: bool) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        if cancel:
+            self.cancelled.emit()
+        else:
+            self.committed.emit(self.text())
+        self.deleteLater()
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -502,6 +542,8 @@ class MainWindow(QMainWindow):
         self._lens_switching = False
         self._pip_moved = False
         self._selection_restoring = False
+        self._inline_edit = None
+        self._inline_index = -1
         self._loading = False
         self.dirty = False
         self.default_len = 40        # 新开一行的默认时长（帧）
@@ -1586,6 +1628,7 @@ class MainWindow(QMainWindow):
         self.lane_timeline.seeked.connect(self._seek_frame)
         self.lane_timeline.edited.connect(self._timeline_edited)
         self.lane_timeline.insertRequested.connect(self._timeline_insert)
+        self.lane_timeline.inlineEditRequested.connect(self._timeline_inline_edit)
         self.lane_timeline.viewChanged.connect(self._timeline_view_changed)
         self.arrange_ripple.toggled.connect(self.lane_timeline.set_ripple)
         tl.addWidget(self.lane_timeline, 1)
@@ -2287,6 +2330,71 @@ class MainWindow(QMainWindow):
         elif kind == "card":
             self.edit_card_from_rundown(index)
             self._show_bottom_tab("list")
+
+    def _timeline_inline_edit(self, kind: str, index: int, rect) -> None:
+        """单句字幕块双击：在块上浮出单行编辑框；多句 run 仍走底部列表。"""
+        if kind != "cue" or not (0 <= index < len(self.document.cues)):
+            return
+        self._close_inline_edit(commit=True)
+        cue = self.document.cues[index]
+        self.select_rundown_object("cue", index, follow=False)
+        self._show_bottom_tab("list")
+        editor = InlineCueEdit(cue.text.replace("\n", " "), self.lane_timeline)
+        line = rect.toRect() if hasattr(rect, "toRect") else rect
+        max_width = max(80, self.lane_timeline.width() - LaneTimeline.HEADER_W - 8)
+        width = min(max(140, line.width() - 8), max_width)
+        max_x = max(LaneTimeline.HEADER_W + 2,
+                    self.lane_timeline.width() - width - 4)
+        x = min(max(LaneTimeline.HEADER_W + 2, line.x() + 4), max_x)
+        height = max(22, min(36, line.height() - 4))
+        y = max(0, line.y() + (line.height() - height) // 2)
+        editor.setGeometry(x, y, width, height)
+        editor.setStyleSheet(
+            "QLineEdit{background:#10141b;color:#e6e9ef;border:1px solid #5cf5a8;"
+            "padding:1px 4px;}")
+        font = QFont("monospace")
+        font.setPointSize(10)
+        editor.setFont(font)
+        editor.committed.connect(
+            lambda text, value=index: self._commit_inline_cue(value, text))
+        editor.cancelled.connect(self._cancel_inline_edit)
+        self._inline_edit = editor
+        self._inline_index = index
+        editor.show()
+        editor.raise_()
+        editor.setFocus()
+        editor.selectAll()
+
+    def _commit_inline_cue(self, index: int, text: str) -> None:
+        self._inline_edit = None
+        self._inline_index = -1
+        if not (0 <= index < len(self.document.cues)):
+            return
+        cue = self.document.cues[index]
+        text = str(text or "").strip()
+        if text == cue.text:
+            return
+        self._snapshot()
+        cue.text = text
+        self.dirty = True
+        self._refresh_all()
+        self.statusBar().showMessage(T("已修改"), 3000)
+
+    def _cancel_inline_edit(self) -> None:
+        self._inline_edit = None
+        self._inline_index = -1
+
+    def _close_inline_edit(self, commit: bool = False) -> None:
+        editor = self._inline_edit
+        index = self._inline_index
+        self._inline_edit = None
+        self._inline_index = -1
+        if editor is None:
+            return
+        text = editor.text()
+        editor.abandon()
+        if commit and index >= 0:
+            self._commit_inline_cue(index, text)
 
     def _timeline_insert(self, type_id: str, frame: int, lane: str) -> None:
         self.insert_type(type_id, frame=frame, lane=lane)

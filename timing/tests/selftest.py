@@ -3321,6 +3321,62 @@ def test_timeline_canvas_shell():
     application.processEvents()
 
 
+def test_inline_cue_edit():
+    print("时间线内联改字")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document.fps = 25.0
+    window.document.cues = [docmod.Cue(uid=1, start=0, end=25, text="原句")]
+    window._refresh_all()
+    window.set_lens("timing")
+    window.show()
+    application.processEvents()
+    item = next(item for item in window.lane_timeline.items if item.kind == "cue_run")
+    center = window.lane_timeline._item_rect(item).center()
+    event = QMouseEvent(QEvent.MouseButtonDblClick, QPointF(center),
+                        Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    window.lane_timeline.mouseDoubleClickEvent(event)
+    check("双击单句块进入内联编辑", window._inline_edit is not None,
+          window._inline_edit)
+    window._close_inline_edit()
+    window._timeline_inline_edit("cue", 0, QRectF(100, 60, 200, 30))
+    editor = window._inline_edit
+    check("双击字幕浮出内联编辑框",
+          editor is not None and editor.text() == "原句",
+          None if editor is None else editor.text())
+    editor.setText("新句")
+    editor._finish(False)
+    application.processEvents()
+    check("回车提交内联字幕",
+          window.document.cues[0].text == "新句" and window.dirty
+          and window._inline_edit is None,
+          (window.document.cues[0].text, window.dirty))
+    check("内联提交可撤销", bool(window._undo), len(window._undo))
+    window.document.cues[0].text = "原句"
+    window.dirty = False
+    window._timeline_inline_edit("cue", 0, QRectF(100, 60, 200, 30))
+    editor = window._inline_edit
+    editor.setText("不要")
+    editor._finish(True)
+    application.processEvents()
+    check("Esc 取消内联编辑",
+          window.document.cues[0].text == "原句" and window._inline_edit is None,
+          window.document.cues[0].text)
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_object_table_model():
     print("统一对象表模型（D2）")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -6108,6 +6164,7 @@ def main():
     test_arrange_timeline()
     test_timeline_edit()
     test_timeline_canvas_shell()
+    test_inline_cue_edit()
     test_object_table_model()
     test_w2_current_frame()
     test_lanes()

@@ -116,6 +116,7 @@ class LaneTimeline(QWidget):
     edited = Signal(object, int, int, str, bool)   # item, start, end, lane, ripple
     insertRequested = Signal(str, int, str)        # type_id, frame, lane
     viewChanged = Signal(float, float)             # 视窗起点/跨度（帧）
+    inlineEditRequested = Signal(str, int, object)  # cue/card, 下标, QRectF
 
     HEADER_W = 56
     SEG_H = 22
@@ -573,6 +574,9 @@ class LaneTimeline(QWidget):
             return
         kind, index = self._object_of(item)
         if kind and index >= 0:
+            if item.kind == "cue_run" and len(item.refs) == 1:
+                self.inlineEditRequested.emit(kind, index, self._item_rect(item))
+                return
             self.activated.emit(kind, index)
 
     def _update_drag(self, position) -> None:
