@@ -414,6 +414,67 @@ class Waveform(QWidget):
         super().resizeEvent(event)
 
 
+class FloatingPreview(QWidget):
+    """悬浮预览窗：叠在时间线右上角，可拖动、可关闭。"""
+
+    moved = Signal()
+    closed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("preview_pip")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(
+            "#preview_pip{background:#14171d;border:1px solid #3a4150;border-radius:6px;}")
+        box = QVBoxLayout(self)
+        box.setContentsMargins(6, 4, 6, 6)
+        box.setSpacing(4)
+        bar = QHBoxLayout()
+        title = QLabel(T("预览"), self)
+        title.setStyleSheet("color:#c7cedb;font-weight:bold;")
+        bar.addWidget(title)
+        bar.addStretch(1)
+        close = QToolButton(self)
+        close.setText("×")
+        close.setAutoRaise(True)
+        close.setToolTip(T("隐藏预览"))
+        close.clicked.connect(self.closed.emit)
+        bar.addWidget(close)
+        box.addLayout(bar)
+        self.preview = PreviewLabel(self)
+        self.preview.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.preview.setMinimumHeight(0)
+        box.addWidget(self.preview, 1)
+        self.setFixedSize(320, 200)
+        self.setCursor(Qt.SizeAllCursor)
+        self._drag = None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag = event.position().toPoint()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag is not None:
+            parent = self.parentWidget()
+            if parent is not None:
+                target = event.globalPosition().toPoint() - self._drag
+                local = parent.mapFromGlobal(target)
+                x = min(max(8, local.x()), max(8, parent.width() - self.width() - 8))
+                y = min(max(8, local.y()), max(8, parent.height() - self.height() - 8))
+                self.move(x, y)
+                self.moved.emit()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag = None
+        super().mouseReleaseEvent(event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -439,6 +500,8 @@ class MainWindow(QMainWindow):
         self._syncing_view = False
         self._lens_bottom = {}
         self._lens_switching = False
+        self._pip_moved = False
+        self._selection_restoring = False
         self._loading = False
         self.dirty = False
         self.default_len = 40        # 新开一行的默认时长（帧）
@@ -655,7 +718,6 @@ class MainWindow(QMainWindow):
                 lambda _checked=False, value=lens: self.set_lens(value))
             self.lens_group.addAction(action)
             self.lens_actions[lens] = action
-            bar.addAction(action)
         self.lens_actions["timing"].setChecked(True)
         # 兼容旧入口：打轴仍是打轴，编排映射到发布镜头。
         self.act_workspace_timing = self.lens_actions["timing"]
@@ -663,8 +725,6 @@ class MainWindow(QMainWindow):
         self.act_publish_all = QAction(T("全部发布（字幕 + 图文卡）"), self)
         self.act_publish_all.triggered.connect(
             lambda _checked=False: self.do_publish(False, "all"))
-
-        bar.addSeparator()
 
         self.insert_type_button = QToolButton(self)
         self.insert_type_button.setText(T("+ 新建"))
@@ -742,6 +802,23 @@ class MainWindow(QMainWindow):
         self.act_focus_mode.setIcon(themed_icon("view-fullscreen", "view-restore"))
         self.act_focus_mode.toggled.connect(self._set_focus_mode)
         bar.addAction(self.act_focus_mode)
+        self.act_palette_visible = QAction(T("类型"), self)
+        self.act_palette_visible.setCheckable(True)
+        self.act_palette_visible.setChecked(False)
+        self.act_palette_visible.setToolTip(T("显示或隐藏类型面板"))
+        self.act_palette_visible.toggled.connect(self._set_palette_visible)
+        self.act_inspector_visible = QAction(T("检查器"), self)
+        self.act_inspector_visible.setCheckable(True)
+        self.act_inspector_visible.setChecked(False)
+        self.act_inspector_visible.setShortcut(QKeySequence("Ctrl+Shift+I"))
+        self.act_inspector_visible.setToolTip(T("显示或隐藏选中对象检查器"))
+        self.act_inspector_visible.toggled.connect(self._set_inspector_visible)
+        self.act_preview_pip = QAction(T("预览"), self)
+        self.act_preview_pip.setCheckable(True)
+        self.act_preview_pip.setChecked(True)
+        self.act_preview_pip.setShortcut(QKeySequence("Ctrl+Shift+M"))
+        self.act_preview_pip.setToolTip(T("显示或隐藏悬浮预览"))
+        self.act_preview_pip.toggled.connect(self._set_preview_pip_visible)
 
         self.kino_label = QToolButton(self)
         self.kino_label.setText(T("○ 未连接"))
@@ -783,11 +860,15 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.marker_check)
         view_menu.addAction(self.act_bottom_panel)
         view_menu.addAction(self.act_focus_mode)
+        view_menu.addAction(self.act_palette_visible)
+        view_menu.addAction(self.act_inspector_visible)
+        view_menu.addAction(self.act_preview_pip)
         view_menu.addSeparator()
         self.tab_actions = {}
         for key, label, shortcut in (("list", T("列表页签"), "Ctrl+1"),
                                      ("rundown", T("节目单页签"), "Ctrl+2"),
-                                     ("conflict", T("发布页签"), "Ctrl+3")):
+                                     ("conflict", T("发布页签"), "Ctrl+3"),
+                                     ("params", T("参数页签"), "Ctrl+4")):
             action = QAction(label, self)
             action.setShortcut(QKeySequence(shortcut))
             action.triggered.connect(
@@ -864,11 +945,10 @@ class MainWindow(QMainWindow):
         help_menu = menus.addMenu(T("帮助"))
         help_menu.addAction(T("关于 KeyTitler"), self.show_about)
 
-        split = QSplitter(Qt.Horizontal, self)
-        self.split = split
-        left = QWidget(split)
-        self.left_panel = left
-        left.setFixedWidth(250)
+        left = QWidget(self)
+        self.inspector_panel = left
+        left.setMinimumWidth(260)
+        left.setMaximumWidth(380)
         panel = QVBoxLayout(left)
         panel.setContentsMargins(8, 8, 8, 8)
         self.meta_title = QLabel(T("未选中"))
@@ -968,7 +1048,6 @@ class MainWindow(QMainWindow):
         self.doc_stats.setWordWrap(True)
         panel.addWidget(self.doc_stats)
         panel.addStretch(1)
-        split.addWidget(left)
         self.model = ObjectTableModel(self.document, self._external, self.view_filter,
                                       content_label_fn=self._content_label,
                                       before_edit=self._snapshot, parent=self)
@@ -1051,40 +1130,89 @@ class MainWindow(QMainWindow):
         area_box.addWidget(self.table, 1)
         self.list_page = area
         self.timeline_page = self._build_timeline_page()
-        split.addWidget(self.timeline_page)
+        self.rail = self._build_rail()
 
-        right = QWidget(self)
-        self.right_panel = right
-        right.setMinimumWidth(320)
-        box = QVBoxLayout(right)
+        self.canvas_split = QSplitter(Qt.Horizontal, self)
+        self.canvas_split.addWidget(self.timeline_page)
+        self.canvas_split.addWidget(left)
+        self.canvas_split.setStretchFactor(0, 1)
+        self.canvas_split.setStretchFactor(1, 0)
+        self.canvas_split.setCollapsible(0, False)
+        self.canvas_split.setCollapsible(1, True)
+        self.canvas_split.setSizes([900, 0])
+        left.hide()
+        self.canvas_row = QWidget(self)
+        row_box = QHBoxLayout(self.canvas_row)
+        row_box.setContentsMargins(0, 0, 0, 0)
+        row_box.setSpacing(0)
+        row_box.addWidget(self.rail)
+        row_box.addWidget(self.canvas_split, 1)
+        self.main_split = QSplitter(Qt.Vertical, self)
+        self.main_split.addWidget(self.canvas_row)
+        self.bottom_tabs = self._build_bottom_tabs()
+        self.main_split.addWidget(self.bottom_tabs)
+        self.main_split.setStretchFactor(0, 4)
+        self.main_split.setStretchFactor(1, 1)
+        self.main_split.setCollapsible(0, False)
+        self.main_split.setCollapsible(1, True)
+        self.main_split.setSizes([560, 200])
+        self.setCentralWidget(self.main_split)
+        self.statusBar().showMessage(T("就绪"), 5000)
+        QTimer.singleShot(0, self._place_preview_pip)
+
+    def _build_bottom_tabs(self) -> QTabWidget:
+        """底部可折叠区：列表 / 节目单 / 发布 / 参数，共用同一份文档。"""
+        tabs = QTabWidget(self)
+        tabs.setDocumentMode(True)
+        tabs.addTab(self.list_page, T("列表"))
+        self.rundown_panel = RundownPanel(self, tabs)
+        tabs.addTab(self.rundown_panel, T("节目单"))
+        # 时间线与节目单共用同一个“移动后顺延”开关，避免两处状态不一致。
+        self.rundown_panel.ripple_check.setChecked(self.arrange_ripple.isChecked())
+        self.rundown_panel.ripple_check.toggled.connect(self.arrange_ripple.setChecked)
+        self.arrange_ripple.toggled.connect(self.rundown_panel.ripple_check.setChecked)
+        self.conflict_page = self._build_conflict_page()
+        tabs.addTab(self.conflict_page, T("发布"))
+        self.params_page = self._build_params_page()
+        tabs.addTab(self.params_page, T("参数"))
+        tabs.currentChanged.connect(self._bottom_tab_changed)
+        return tabs
+
+    def _build_rail(self) -> QWidget:
+        """左侧工具轨：镜头 + 类型/检查器/预览；不再占 250px 表单栏。"""
+        rail = QWidget(self)
+        rail.setFixedWidth(56)
+        rail.setStyleSheet(
+            "QToolButton{color:#c7cedb;font-size:11px;border:1px solid transparent;"
+            "border-radius:4px;padding:2px;}"
+            "QToolButton:hover{background:#232a38;}"
+            "QToolButton:checked{background:#2f3b2f;color:#e6e9ef;border-color:#4f8a5f;}")
+        box = QVBoxLayout(rail)
+        box.setContentsMargins(4, 6, 4, 6)
+        box.setSpacing(4)
+        for lens in LENS_ORDER:
+            button = QToolButton(rail)
+            button.setDefaultAction(self.lens_actions[lens])
+            button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            button.setFixedSize(48, 40)
+            box.addWidget(button)
+        box.addWidget(self._divider())
+        for action in (self.act_palette_visible, self.act_inspector_visible,
+                       self.act_preview_pip):
+            button = QToolButton(rail)
+            button.setDefaultAction(action)
+            button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            button.setFixedSize(48, 36)
+            box.addWidget(button)
+        box.addStretch(1)
+        return rail
+
+    def _build_params_page(self) -> QWidget:
+        page = QWidget(self)
+        box = QVBoxLayout(page)
         box.setContentsMargins(6, 6, 6, 6)
-        self.preview = PreviewLabel(right)
-        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        box.addWidget(self.preview, 1)
-
-        info = QHBoxLayout()
-        self.time_label = QLabel("00:00:00:00")
-        font = QFont("monospace")
-        font.setPointSize(13)
-        self.time_label.setFont(font)
-        info.addWidget(self.time_label)
-        self.cue_label = QLabel("")
-        info.addWidget(self.cue_label, 1)
-        box.addLayout(info)
-
-        controls = QHBoxLayout()
-        self.play_button = QPushButton(T("播放 (空格)"))
-        self._icon_play = themed_icon("media-playback-start")
-        self._icon_pause = themed_icon("media-playback-pause")
-        self.play_button.setIcon(self._icon_play)
-        self.play_button.clicked.connect(self.toggle_play)
-        controls.addWidget(self.play_button)
-        self.point_label = QLabel(T("空格 播放 · I/O 入出点 · 回车 步进 · Z 定位"))
-        self.point_label.setWordWrap(True)
-        controls.addWidget(self.point_label, 1)
-        box.addLayout(controls)
-
-        params = QGroupBox(T("参数"))
+        box.setSpacing(4)
+        params = QGroupBox(T("参数"), page)
         grid = QGridLayout(params)
         grid.setContentsMargins(6, 4, 6, 4)
         grid.setHorizontalSpacing(6)
@@ -1099,7 +1227,7 @@ class MainWindow(QMainWindow):
             widget.setToolTip(tip)
             widget.valueChanged.connect(handler)
             return widget
-        
+
         self.anchor_spin = spin(-1000000, 1000000,
                                 T("整段字幕在时间线上的额外偏移（帧）。对着粗剪打轴时保持 0；"
                                 "整体平移已发布字幕"), self._anchor_changed)
@@ -1124,8 +1252,9 @@ class MainWindow(QMainWindow):
                              self._gap_changed)
         grid.addWidget(QLabel(T("留帧")), 1, 0)
         grid.addWidget(self.gap_spin, 1, 1)
-        
-        self.chars_spin = spin(8, 30, T("每句最多多少字（导入与重新断句都用它）"), self._chars_changed)
+
+        self.chars_spin = spin(8, 30, T("每句最多多少字（导入与重新断句都用它）"),
+                               self._chars_changed)
         grid.addWidget(QLabel(T("字数")), 1, 2)
         grid.addWidget(self.chars_spin, 1, 3)
 
@@ -1139,41 +1268,8 @@ class MainWindow(QMainWindow):
         grid.addWidget(QLabel(T("延迟")), 2, 2)
         grid.addWidget(self.latency_spin, 2, 3)
         box.addWidget(params)
-        split.addWidget(right)
-        # 三栏：左检查器（固定）/ 时间线 / 预览+波形。时间线常驻，列表移到底部页签。
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 4)
-        split.setStretchFactor(2, 2)
-        for index in range(3):
-            split.setCollapsible(index, False)
-        split.setSizes([238, 700, 360])
-        self.main_split = QSplitter(Qt.Vertical, self)
-        self.main_split.addWidget(split)
-        self.bottom_tabs = self._build_bottom_tabs()
-        self.main_split.addWidget(self.bottom_tabs)
-        self.main_split.setStretchFactor(0, 4)
-        self.main_split.setStretchFactor(1, 1)
-        self.main_split.setCollapsible(0, False)
-        self.main_split.setCollapsible(1, True)
-        self.main_split.setSizes([520, 240])
-        self.setCentralWidget(self.main_split)
-        self.statusBar().showMessage(T("就绪"), 5000)
-
-    def _build_bottom_tabs(self) -> QTabWidget:
-        """底部可折叠区：列表 / 节目单 / 冲突共用同一份文档，不复制对象表。"""
-        tabs = QTabWidget(self)
-        tabs.setDocumentMode(True)
-        tabs.addTab(self.list_page, T("列表"))
-        self.rundown_panel = RundownPanel(self, tabs)
-        tabs.addTab(self.rundown_panel, T("节目单"))
-        # 时间线与节目单共用同一个“移动后顺延”开关，避免两处状态不一致。
-        self.rundown_panel.ripple_check.setChecked(self.arrange_ripple.isChecked())
-        self.rundown_panel.ripple_check.toggled.connect(self.arrange_ripple.setChecked)
-        self.arrange_ripple.toggled.connect(self.rundown_panel.ripple_check.setChecked)
-        self.conflict_page = self._build_conflict_page()
-        tabs.addTab(self.conflict_page, T("发布"))
-        tabs.currentChanged.connect(self._bottom_tab_changed)
-        return tabs
+        box.addStretch(1)
+        return page
 
     def _build_conflict_page(self) -> QWidget:
         page = QWidget(self)
@@ -1213,13 +1309,16 @@ class MainWindow(QMainWindow):
             return "rundown"
         if widget is self.conflict_page:
             return "conflict"
+        if widget is self.params_page:
+            return "params"
         return "list"
 
     def _show_bottom_tab(self, key: str) -> None:
         if not hasattr(self, "bottom_tabs"):
             return
         target = {"list": self.list_page, "rundown": self.rundown_panel,
-                  "conflict": self.conflict_page}.get(key, self.list_page)
+                  "conflict": self.conflict_page, "params": self.params_page}.get(
+                      key, self.list_page)
         index = self.bottom_tabs.indexOf(target)
         if index >= 0 and self.bottom_tabs.currentIndex() != index:
             self.bottom_tabs.setCurrentIndex(index)
@@ -1239,24 +1338,90 @@ class MainWindow(QMainWindow):
             total = self.main_split.height()
             if total > 0:
                 self.main_split.setSizes([max(260, total - 240), 240])
+        self._place_preview_pip()
+
+    def _set_palette_visible(self, visible: bool) -> None:
+        if hasattr(self, "insert_palette"):
+            self.insert_palette.setVisible(bool(visible))
+            self._place_preview_pip()
+            self._update_transport_hint()
+
+    def _update_transport_hint(self) -> None:
+        """检查器或类型面板展开时收起长提示，避免传输条被挤到换行。"""
+        if not hasattr(self, "point_label"):
+            return
+        crowded = (hasattr(self, "inspector_panel")
+                   and not self.inspector_panel.isHidden()) \
+            or (hasattr(self, "insert_palette") and not self.insert_palette.isHidden())
+        self.point_label.setVisible(not crowded)
+
+    def _set_inspector_visible(self, visible: bool) -> None:
+        if not hasattr(self, "inspector_panel"):
+            return
+        visible = bool(visible)
+        self.inspector_panel.setVisible(visible)
+        if hasattr(self, "act_inspector_visible") \
+                and self.act_inspector_visible.isChecked() != visible:
+            self.act_inspector_visible.blockSignals(True)
+            self.act_inspector_visible.setChecked(visible)
+            self.act_inspector_visible.blockSignals(False)
+        if visible and hasattr(self, "canvas_split"):
+            total = self.canvas_split.width()
+            if total > 0:
+                width = min(340, max(280, total // 3))
+                self.canvas_split.setSizes([max(320, total - width), width])
+        self._place_preview_pip()
+        self._update_transport_hint()
+
+    def _set_preview_pip_visible(self, visible: bool) -> None:
+        if not hasattr(self, "preview_pip"):
+            return
+        visible = bool(visible)
+        self.preview_pip.setVisible(visible)
+        if visible:
+            self._place_preview_pip()
+            self.preview_pip.raise_()
+        if hasattr(self, "act_preview_pip") \
+                and self.act_preview_pip.isChecked() != visible:
+            self.act_preview_pip.blockSignals(True)
+            self.act_preview_pip.setChecked(visible)
+            self.act_preview_pip.blockSignals(False)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place_preview_pip()
+        QTimer.singleShot(0, self._place_preview_pip)
+
+    def _place_preview_pip(self) -> None:
+        """悬浮预览默认贴时间线右上角；拖动后只做边界夹取。"""
+        if not hasattr(self, "preview_pip") or not hasattr(self, "timeline_page"):
+            return
+        parent = self.preview_pip.parentWidget()
+        if parent is None:
+            return
+        max_x = max(8, parent.width() - self.preview_pip.width() - 12)
+        max_y = max(8, parent.height() - self.preview_pip.height() - 12)
+        if not getattr(self, "_pip_moved", False):
+            self.preview_pip.move(max_x, max_y)
+        else:
+            self.preview_pip.move(
+                min(max(8, self.preview_pip.x()), max_x),
+                min(max(8, self.preview_pip.y()), max_y))
 
     def _set_focus_mode(self, focused: bool) -> None:
-        """专注时间线：临时收起左右栏，退出时恢复原宽度。"""
-        if not hasattr(self, "left_panel") or not hasattr(self, "split"):
+        """专注时间线：收起检查器与底部抽屉，退出时恢复。"""
+        if not hasattr(self, "inspector_panel"):
             return
         if focused:
-            self._normal_sizes = self.split.sizes()
-            self.left_panel.hide()
-            self.right_panel.hide()
-            self.split.setSizes([0, max(400, self.split.width()), 0])
+            self._focus_inspector = self.inspector_panel.isVisible()
+            self._focus_bottom = self.bottom_tabs.isVisible()
+            self._set_inspector_visible(False)
+            self._set_bottom_visible(False)
         else:
-            self.left_panel.show()
-            self.right_panel.show()
-            sizes = getattr(self, "_normal_sizes", None)
-            if sizes and sum(sizes) > 0 and self.split.width() > 0:
-                self.split.setSizes(sizes)
-            else:
-                self.split.setSizes([238, 700, 360])
+            if getattr(self, "_focus_inspector", False):
+                self._set_inspector_visible(True)
+            if getattr(self, "_focus_bottom", True):
+                self._set_bottom_visible(True)
 
     def _refresh_conflict_tab(self) -> None:
         if not hasattr(self, "conflict_text"):
@@ -1360,14 +1525,28 @@ class MainWindow(QMainWindow):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
         bar = QHBoxLayout()
-        bar.addWidget(QLabel(T("时间线"), page))
+        self.play_button = QPushButton(T("播放 (空格)"), page)
+        self._icon_play = themed_icon("media-playback-start")
+        self._icon_pause = themed_icon("media-playback-pause")
+        self.play_button.setIcon(self._icon_play)
+        self.play_button.clicked.connect(self.toggle_play)
+        bar.addWidget(self.play_button)
+        self.time_label = QLabel("00:00:00:00", page)
+        font = QFont("monospace")
+        font.setPointSize(13)
+        self.time_label.setFont(font)
+        bar.addWidget(self.time_label)
+        self.cue_label = QLabel("", page)
+        bar.addWidget(self.cue_label, 1)
         self.arrange_ripple = QCheckBox(T("移动后顺延"), page)
         self.arrange_ripple.setToolTip(T("拖拽或改时间时，把本段后续内容一起平移。"))
         bar.addWidget(self.arrange_ripple)
-        bar.addStretch(1)
-        hint = QLabel(T("单击选中 · 双击定位 · 滚轮缩放 · Shift+滚轮平移"), page)
-        hint.setStyleSheet("color:#8a94a6;")
-        bar.addWidget(hint)
+        self.point_label = QLabel(T("空格 播放 · I/O 入出点 · 回车 步进 · Z 定位"), page)
+        self.point_label.setWordWrap(False)
+        self.point_label.setMinimumWidth(240)
+        self.point_label.setStyleSheet("color:#8a94a6;")
+        bar.addWidget(self.point_label)
+        self.play_button.setToolTip(T("空格 播放 · I/O 入出点 · 回车 步进 · Z 定位"))
         box.addLayout(bar)
 
         row = QHBoxLayout()
@@ -1379,6 +1558,7 @@ class MainWindow(QMainWindow):
             "QListWidget::item{padding:4px 6px;}"
             "QListWidget::item:selected{background:#2f3b2f;color:#e6e9ef;}")
         self.insert_palette.itemDoubleClicked.connect(self._palette_insert)
+        self.insert_palette.hide()
         row.addWidget(self.insert_palette)
         lane_box = QWidget(page)
         tl = QVBoxLayout(lane_box)
@@ -1411,6 +1591,12 @@ class MainWindow(QMainWindow):
         tl.addWidget(self.lane_timeline, 1)
         row.addWidget(lane_box, 1)
         box.addLayout(row, 1)
+        self.preview_pip = FloatingPreview(page)
+        self.preview = self.preview_pip.preview
+        self.preview_pip.closed.connect(lambda: self.act_preview_pip.setChecked(False))
+        self.preview_pip.moved.connect(lambda: setattr(self, "_pip_moved", True))
+        self.preview_pip.move(8, 8)
+        self.preview_pip.raise_()
         return page
 
     def _install_keys(self) -> None:
@@ -1723,6 +1909,8 @@ class MainWindow(QMainWindow):
         if not self.preview_check.isChecked():
             self.preview.set_message(T("预览已关"))
             return
+        if hasattr(self, "preview_pip") and self.preview_pip.isHidden():
+            return
         if not getattr(self.kino, "connected", True):
             self.preview.set_message(T("预览需要连接 Kinoklip（Local Control）"))
             return
@@ -1939,12 +2127,16 @@ class MainWindow(QMainWindow):
             target = self._row_of_card.get(self.current_card)
         if target is None and self.view_filter == "all":
             target = self._row_of_external.get(self.current_external)
-        if target is not None:
-            self.table.selectRow(target)
-        else:
-            self.table.blockSignals(True)
-            self.table.clearSelection()
-            self.table.blockSignals(False)
+        self._selection_restoring = True
+        try:
+            if target is not None:
+                self.table.selectRow(target)
+            else:
+                self.table.blockSignals(True)
+                self.table.clearSelection()
+                self.table.blockSignals(False)
+        finally:
+            self._selection_restoring = False
         counts = [T("字幕 %d") % len(self.document.cues),
                   T("卡片 %d") % len(self.document.cards)]
         if self._external:
@@ -2173,6 +2365,10 @@ class MainWindow(QMainWindow):
             self.table.scrollTo(self.table.model().index(row, 0))
         self._update_cue_label()
         self._update_meta()
+        if kind in ("cue", "card", "external") and hasattr(self, "inspector_panel") \
+                and not self._selection_restoring \
+                and not self.act_focus_mode.isChecked():
+            self._set_inspector_visible(True)
         target = self._cue() if self.current >= 0 else None
         if target is None and self.current_card >= 0:
             target = self.document.cards[self.current_card]

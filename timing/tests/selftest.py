@@ -3152,14 +3152,16 @@ def test_arrange_timeline():
           window.bottom_tabs.currentWidget() is window.rundown_panel,
           window.bottom_tabs.currentWidget())
     window._show_bottom_tab("list")
+    window.show()
+    application.processEvents()
     window.act_focus_mode.setChecked(True)
-    check("专注模式收起左右栏",
-          window.left_panel.isHidden() and window.right_panel.isHidden(),
-          (window.left_panel.isHidden(), window.right_panel.isHidden()))
+    check("专注模式收起检查器与底部",
+          window.inspector_panel.isHidden() and window.bottom_tabs.isHidden(),
+          (window.inspector_panel.isHidden(), window.bottom_tabs.isHidden()))
     window.act_focus_mode.setChecked(False)
-    check("退出专注恢复左右栏",
-          not window.left_panel.isHidden() and not window.right_panel.isHidden(),
-          (window.left_panel.isHidden(), window.right_panel.isHidden()))
+    check("退出专注恢复检查器与底部",
+          not window.inspector_panel.isHidden() and not window.bottom_tabs.isHidden(),
+          (window.inspector_panel.isHidden(), window.bottom_tabs.isHidden()))
     window.lane_timeline.set_media_duration(1000)
     window.wave.duration_s = 1000.0
     window.wave.set_view(100, 200)
@@ -3260,6 +3262,60 @@ def test_timeline_edit():
     check("时间线拖边缘改单句时长",
           (document.cues[0].start, document.cues[0].end) == (2, 8),
           (document.cues[0].start, document.cues[0].end))
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
+def test_timeline_canvas_shell():
+    print("时间线画布外壳")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.resize(1440, 900)
+    window.show()
+    application.processEvents()
+    check("左侧工具轨保持窄栏", window.rail.width() == 56, window.rail.width())
+    check("检查器默认收起", window.inspector_panel.isHidden(),
+          window.inspector_panel.isHidden())
+    check("类型面板默认收起", window.insert_palette.isHidden(),
+          window.insert_palette.isHidden())
+    check("悬浮预览默认显示", not window.preview_pip.isHidden(),
+          window.preview_pip.isHidden())
+    check("底部页签含参数页",
+          window.bottom_tabs.count() == 4
+          and window.bottom_tabs.indexOf(window.params_page) == 3,
+          (window.bottom_tabs.count(), window.bottom_tabs.indexOf(window.params_page)))
+    timeline_width = window.timeline_page.width()
+    canvas_width = max(1, window.canvas_row.width())
+    check("时间线占画布主要宽度", timeline_width >= canvas_width * 0.8,
+          (timeline_width, canvas_width))
+
+    window.document.cues = [docmod.Cue(uid=1, start=0, end=25, text="第一句")]
+    window._refresh_all()
+    window.select_cue(0)
+    application.processEvents()
+    check("选中字幕自动打开检查器", not window.inspector_panel.isHidden(),
+          window.inspector_panel.isHidden())
+    window._set_inspector_visible(False)
+    check("检查器可收起", window.inspector_panel.isHidden(),
+          window.inspector_panel.isHidden())
+    window.act_palette_visible.setChecked(True)
+    check("类型面板可展开", not window.insert_palette.isHidden(),
+          window.insert_palette.isHidden())
+    window.act_palette_visible.setChecked(False)
+    window.act_preview_pip.setChecked(False)
+    check("预览可隐藏", window.preview_pip.isHidden(), window.preview_pip.isHidden())
+    window.act_preview_pip.setChecked(True)
+    check("预览可恢复", not window.preview_pip.isHidden(), window.preview_pip.isHidden())
+    check("参数页控件在位", window.anchor_spin.value() == window.document.anchor)
     window.dirty = False
     window.close()
     application.processEvents()
@@ -6051,6 +6107,7 @@ def main():
     test_view_filter_and_card_band()
     test_arrange_timeline()
     test_timeline_edit()
+    test_timeline_canvas_shell()
     test_object_table_model()
     test_w2_current_frame()
     test_lanes()
