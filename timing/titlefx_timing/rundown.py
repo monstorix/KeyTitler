@@ -39,6 +39,11 @@ class RundownItem:
         return self.start <= int(frame) < self.end
 
 
+def item_key(item) -> tuple:
+    """节目单条目的稳定键：cue_run 用全部 uid，卡片用 id。"""
+    return item.kind, tuple(int(value) for value in item.refs)
+
+
 @dataclass
 class RundownIssue:
     level: str                # error | warning
@@ -212,6 +217,31 @@ def lane_track_plan(cards, tracks, slots) -> tuple:
     return plan, notes
 
 
+def lane_capacity(document, cards=None) -> list:
+    """每个图文车道的并发峰值与槽位；峰值超过槽位即发布时会溢出。"""
+    cards = [card for card in (cards if cards is not None else document.cards)
+             if int(card.end) > int(card.start)]
+    slots = lane_slots(document)
+    result = []
+    for lane in LANE_ORDER:
+        events = []
+        for card in cards:
+            if lane_of(card) != lane:
+                continue
+            events.append((int(card.start), 1))
+            events.append((int(card.end), -1))
+        # 同一帧先结束再开始，半开区间 [start, end) 不会把首尾相接算成重叠。
+        events.sort(key=lambda pair: (pair[0], pair[1]))
+        active = peak = 0
+        for _frame, delta in events:
+            active += delta
+            peak = max(peak, active)
+        slot = max(0, int(slots.get(lane) or 0))
+        result.append({"lane": lane, "peak": peak, "slots": slot,
+                       "overflow": max(0, peak - slot)})
+    return result
+
+
 def suppression_map(document) -> dict:
     """被更高车道 suppress 卡**完整覆盖**的对象。
 
@@ -338,6 +368,69 @@ def items(document) -> list:
     merged = _cue_items(document, document.cues) + _card_items(document)
     return sorted(merged, key=lambda item: (item.start, 0 if item.kind == "cue_run" else 1,
                                             item.end))
+
+
+def published_map(document, entries=None) -> dict:
+    """每个节目单条目是否完整发布；字幕按整 run、图文按整卡。"""
+    cue_by_uid = {int(cue.uid): cue for cue in document.cues}
+    result = {}
+    for item in entries if entries is not None else items(document):
+        if item.kind == "card":
+            card = document.card_by_id(int(item.refs[0])) if item.refs else None
+            done = bool(card is not None and (card.clip_ids or card.sig))
+        else:
+            done = bool(item.refs) and all(
+                (cue := cue_by_uid.get(int(uid))) is not None
+                and (int(cue.clip) > 0 or int(cue.layer) > 0)
+                for uid in item.refs)
+        result[item_key(item)] = done
+    return result
+
+
+def segment_summary(document, entries=None, issues=None) -> list:
+    """按段落汇总字幕/图文/冲突/发布状态，供发布镜头使用。"""
+    entries = list(entries if entries is not None else items(document))
+    issues = list(issues if issues is not None else preflight(document, entries))
+    published = published_map(document, entries)
+    segments = effective_segments(document)
+    buckets = {}
+    for segment in segments:
+        buckets[int(segment.id)] = {
+            "id": int(segment.id), "name": segment.name,
+            "start": int(segment.start), "end": int(segment.end),
+            "cues": 0, "cards": 0, "items": 0, "published": 0,
+            "unpublished": 0, "errors": 0, "warnings": 0, "placeholder": 0,
+        }
+    unassigned = {"id": -1, "name": "", "start": 0, "end": 0,
+                  "cues": 0, "cards": 0, "items": 0, "published": 0,
+                  "unpublished": 0, "errors": 0, "warnings": 0, "placeholder": 0}
+    # 冲突按“问题”计数，同一问题两侧同段只算一次，避免一句重叠显示成两条。
+    for issue in issues:
+        for segment_id in {int(item.segment_id)
+                           for item in (issue.first, issue.second)}:
+            bucket = buckets.get(segment_id, unassigned)
+            if issue.level == "error":
+                bucket["errors"] += 1
+            else:
+                bucket["warnings"] += 1
+    for item in entries:
+        bucket = buckets.get(int(item.segment_id), unassigned)
+        key = item_key(item)
+        bucket["items"] += 1
+        if item.kind == "cue_run":
+            bucket["cues"] += len(item.refs)
+        else:
+            bucket["cards"] += 1
+        if item.placeholder:
+            bucket["placeholder"] += 1
+        if published.get(key, False):
+            bucket["published"] += 1
+        else:
+            bucket["unpublished"] += 1
+    rows = [buckets[int(segment.id)] for segment in segments]
+    if unassigned["items"]:
+        rows.append(unassigned)
+    return rows
 
 
 def _policy(first: RundownItem, second: RundownItem) -> str:

@@ -645,10 +645,11 @@ class MainWindow(QMainWindow):
             "bars": T("叠加条优先：人名条、下三分之一、角标"),
             "publish": T("全部车道、冲突与发布检查"),
         }
-        for lens in LENS_ORDER:
+        for index, lens in enumerate(LENS_ORDER, start=1):
             action = QAction(LENS_LABELS[lens], self)
             action.setCheckable(True)
             action.setToolTip(lens_tips[lens])
+            action.setShortcut(QKeySequence("Alt+%d" % index))
             action.setData(lens)
             action.triggered.connect(
                 lambda _checked=False, value=lens: self.set_lens(value))
@@ -782,6 +783,17 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.marker_check)
         view_menu.addAction(self.act_bottom_panel)
         view_menu.addAction(self.act_focus_mode)
+        view_menu.addSeparator()
+        self.tab_actions = {}
+        for key, label, shortcut in (("list", T("列表页签"), "Ctrl+1"),
+                                     ("rundown", T("节目单页签"), "Ctrl+2"),
+                                     ("conflict", T("发布页签"), "Ctrl+3")):
+            action = QAction(label, self)
+            action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(
+                lambda _checked=False, value=key: self._show_bottom_tab(value))
+            self.tab_actions[key] = action
+            view_menu.addAction(action)
         self.act_rundown_window = view_menu.addAction(T("节目单…"), self.open_rundown)
         view_menu.addAction(T("显示全部列"), self._show_all_columns)
         view_menu.addSeparator()
@@ -1159,7 +1171,7 @@ class MainWindow(QMainWindow):
         self.rundown_panel.ripple_check.toggled.connect(self.arrange_ripple.setChecked)
         self.arrange_ripple.toggled.connect(self.rundown_panel.ripple_check.setChecked)
         self.conflict_page = self._build_conflict_page()
-        tabs.addTab(self.conflict_page, T("冲突"))
+        tabs.addTab(self.conflict_page, T("发布"))
         tabs.currentChanged.connect(self._bottom_tab_changed)
         return tabs
 
@@ -1174,10 +1186,16 @@ class MainWindow(QMainWindow):
         refresh = QPushButton(T("重新检查"), page)
         refresh.clicked.connect(self._refresh_conflict_tab)
         bar.addWidget(refresh)
+        self.publish_all_button = QPushButton(T("发布全部"), page)
+        self.publish_all_button.setToolTip(T("发布全部字幕与图文卡"))
+        self.publish_all_button.clicked.connect(
+            lambda _checked=False: self.do_publish(False, "all"))
+        bar.addWidget(self.publish_all_button)
         box.addLayout(bar)
         self.conflict_text = QPlainTextEdit(page)
         self.conflict_text.setReadOnly(True)
         self.conflict_text.setPlaceholderText(T("没有发现冲突。"))
+        self.conflict_text.setFont(QFont("monospace", 10))
         box.addWidget(self.conflict_text, 1)
         return page
 
@@ -1243,10 +1261,58 @@ class MainWindow(QMainWindow):
     def _refresh_conflict_tab(self) -> None:
         if not hasattr(self, "conflict_text"):
             return
-        issues = rundown.preflight(self.document)
+        entries = rundown.items(self.document)
+        issues = rundown.preflight(self.document, entries)
         segment_problems = rundown.segment_issues(self.document)
+        cues = list(self.document.cues)
+        cards = list(self.document.cards)
+        timed_cues = [cue for cue in cues if cue.duration() > 0 and cue.text.strip()]
+        timed_cards = list(self.document.timed_cards())
+        published_cues = sum(1 for cue in cues if cue.clip > 0 or cue.layer > 0)
+        published_cards = sum(1 for card in cards if card.clip_ids or card.sig)
         lines = []
+        if not cues and not cards:
+            lines.append(T("还没有内容：先在时间线上新建字幕或图文。"))
+        else:
+            lines.append(T("发布概览"))
+            lines.append(T("  字幕 %d 句 · 已打 %d · 待打 %d · 已发布 %d")
+                         % (len(cues), len(timed_cues), len(cues) - len(timed_cues),
+                            published_cues))
+            lines.append(T("  图文 %d 张 · 有时长 %d · 待定 %d · 已发布 %d")
+                         % (len(cards), len(timed_cards), len(cards) - len(timed_cards),
+                            published_cards))
+            lines.append(T("  冲突 %d 条 · 提示 %d 条 · 段落问题 %d 个")
+                         % (sum(1 for issue in issues if issue.level == "error"),
+                            sum(1 for issue in issues if issue.level != "error"),
+                            len(segment_problems)))
+            lines.append("")
+            lines.append(T("段落"))
+            for row in rundown.segment_summary(self.document, entries, issues):
+                name = row["name"] or T("未归属")
+                state = []
+                if row["errors"]:
+                    state.append(T("%d 冲突") % row["errors"])
+                if row["warnings"]:
+                    state.append(T("%d 提示") % row["warnings"])
+                if row["placeholder"]:
+                    state.append(T("%d 待打轴") % row["placeholder"])
+                if row["unpublished"]:
+                    state.append(T("%d 未发布") % row["unpublished"])
+                if not state:
+                    state.append(T("OK"))
+                lines.append(T("  %s  字幕 %d · 图文 %d · %s")
+                             % (name, row["cues"], row["cards"], " / ".join(state)))
+            lines.append("")
+            lines.append(T("轨道容量（并发峰值 / 槽位）"))
+            lane_labels = {"overlay": T("叠加"), "fullscreen": T("全屏"),
+                           "aux": T("辅助")}
+            for row in rundown.lane_capacity(self.document):
+                state = T("溢出 %d") % row["overflow"] if row["overflow"] else T("OK")
+                lines.append(T("  %s  峰值 %d / 槽位 %d · %s")
+                             % (lane_labels.get(row["lane"], row["lane"]),
+                                row["peak"], row["slots"], state))
         if segment_problems:
+            lines.append("")
             lines.append(T("段落问题："))
             for problem in segment_problems[:12]:
                 if problem.reason == "overlap":
@@ -1260,7 +1326,8 @@ class MainWindow(QMainWindow):
                     lines.append(T("  段落 %s 范围异常")
                                  % (problem.first.name or T("未命名")))
         if issues:
-            lines.append(T("车道冲突："))
+            lines.append("")
+            lines.append(T("冲突明细："))
             reason_labels = {"same_lane": T("同车道重叠"), "covers": T("覆盖"),
                              "aux": T("辅助车道"), "explicit_error": T("显式错误")}
             for issue in issues[:20]:
@@ -1270,16 +1337,21 @@ class MainWindow(QMainWindow):
                     docmod.format_tc(issue.start, self.document.fps),
                     docmod.format_tc(issue.end, self.document.fps),
                     reason_labels.get(issue.reason, issue.reason)))
-        if not lines:
-            lines.append(T("没有发现冲突。"))
         self.conflict_text.setPlainText("\n".join(lines))
-        count = len(issues) + len(segment_problems)
+        conflict_count = len(issues) + len(segment_problems)
         index = self.bottom_tabs.indexOf(self.conflict_page)
         if index >= 0:
             self.bottom_tabs.setTabText(
-                index, T("冲突 (%d)") % count if count else T("冲突"))
-        self.conflict_summary.setText(
-            T("%d 条车道冲突 · %d 个段落问题") % (len(issues), len(segment_problems)))
+                index, T("发布 (%d)") % conflict_count if conflict_count else T("发布"))
+        if not cues and not cards:
+            self.conflict_summary.setText(T("还没有内容"))
+        else:
+            self.conflict_summary.setText(
+                T("字幕已发布 %d/%d · 图文已发布 %d/%d · 冲突 %d")
+                % (published_cues, len(cues), published_cards, len(cards),
+                   len(issues)))
+        if hasattr(self, "publish_all_button"):
+            self.publish_all_button.setEnabled(bool(cues or cards))
 
     def _build_timeline_page(self) -> QWidget:
         """时间线常驻中央：插入面板 + 四车道；列表与详情在左侧/底部。"""

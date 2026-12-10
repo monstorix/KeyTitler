@@ -2929,6 +2929,9 @@ def test_view_filter_and_card_band():
     from titlefx_timing.ui import MainWindow
 
     window = MainWindow()
+    check("发布页签空状态",
+          "还没有内容" in window.conflict_text.toPlainText(),
+          window.conflict_text.toPlainText())
     window.document.cues = [docmod.Cue(start=0, end=25, text="第一句"),
                             docmod.Cue(start=30, end=55, text="第二句")]
     window.document.cards = [docmod.Card(id=1, kind="static", start=10, end=100,
@@ -3059,6 +3062,20 @@ def test_view_filter_and_card_band():
           and "发布全部" in window.act_publish.text(),
           (window.lens, window.view_filter,
            window.bottom_tabs.currentWidget(), window.act_publish.text()))
+    report = window.conflict_text.toPlainText()
+    check("发布页签汇总段落、容量与冲突",
+          "发布概览" in report and "段落" in report
+          and "轨道容量" in report and "冲突" in report,
+          report[:240])
+    check("发布页签标题带计数",
+          window.bottom_tabs.tabText(
+              window.bottom_tabs.indexOf(window.conflict_page)).startswith("发布"),
+          window.bottom_tabs.tabText(window.bottom_tabs.indexOf(window.conflict_page)))
+    check("镜头与底部页签有快捷键",
+          window.lens_actions["publish"].shortcut().toString() == "Alt+4"
+          and window.tab_actions["conflict"].shortcut().toString() == "Ctrl+3",
+          (window.lens_actions["publish"].shortcut().toString(),
+           window.tab_actions["conflict"].shortcut().toString()))
     check("对象表只有一份且与模型同源",
           window.table.model() is window.model
           and window.model.rowCount() == 3,
@@ -5223,6 +5240,43 @@ def test_lane_pools():
             os.remove(path)
 
 
+def test_publish_summary():
+    print("发布汇总")
+    document = docmod.Document(fps=25.0)
+    document.segments = [docmod.Segment(id=1, name="导语", start=0, end=100),
+                         docmod.Segment(id=2, name="正文", start=100, end=200)]
+    document.cues = [docmod.Cue(uid=1, start=10, end=20, text="已发布"),
+                     docmod.Cue(uid=2, start=30, end=40, text="未发布"),
+                     docmod.Cue(uid=3, start=210, end=220, text="段外")]
+    document.cues[0].clip = 5
+    document.cards = [
+        docmod.Card(id=1, kind="static", start=10, end=30,
+                    template="lower_third", lane_class="overlay"),
+        docmod.Card(id=2, kind="static", start=20, end=40,
+                    template="lower_third", lane_class="overlay"),
+        docmod.Card(id=3, kind="static", start=150, end=160,
+                    template="announcement", lane_class="fullscreen"),
+    ]
+    document.cards[0].clip_ids = [9]
+    rows = rundown.segment_summary(document)
+    check("段落汇总按段计数",
+          len(rows) == 3 and rows[0]["cues"] == 2 and rows[0]["cards"] == 2
+          and rows[1]["cards"] == 1 and rows[2]["cues"] == 1,
+          rows)
+    check("段落汇总发布状态",
+          rows[0]["published"] == 2 and rows[0]["unpublished"] == 2
+          and rows[2]["unpublished"] == 1, rows)
+    lanes = {row["lane"]: row for row in rundown.lane_capacity(document)}
+    check("车道容量峰值与溢出",
+          lanes["overlay"]["peak"] == 2 and lanes["overlay"]["slots"] == 1
+          and lanes["overlay"]["overflow"] == 1,
+          lanes)
+    check("未超槽位的车道正常",
+          lanes["fullscreen"]["peak"] == 1 and lanes["fullscreen"]["overflow"] == 0
+          and lanes["aux"]["peak"] == 0,
+          lanes)
+
+
 def test_suppress_v1():
     print("suppress 覆盖策略")
     document = docmod.Document(fps=25.0, mode="block", style="broadcast")
@@ -5987,6 +6041,7 @@ def main():
     test_cards()
     test_card_lanes()
     test_lane_pools()
+    test_publish_summary()
     test_suppress_v1()
     test_slots_and_drivers()
     test_publish_scope()
