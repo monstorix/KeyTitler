@@ -3304,17 +3304,42 @@ def test_timeline_canvas_shell():
     application.processEvents()
     check("选中字幕自动打开检查器", not window.inspector_panel.isHidden(),
           window.inspector_panel.isHidden())
-    window._set_inspector_visible(False)
-    check("检查器可收起", window.inspector_panel.isHidden(),
+    window.act_inspector_pin.setChecked(True)
+    window._apply_selection(-1)
+    check("固定检查器清空选中仍保留", not window.inspector_panel.isHidden(),
           window.inspector_panel.isHidden())
+    window.act_inspector_pin.setChecked(False)
+    window._apply_selection(-1)
+    application.processEvents()
+    check("未固定时清空选中关闭检查器", window.inspector_panel.isHidden(),
+          window.inspector_panel.isHidden())
+    before_width = window.timeline_page.width()
     window.act_palette_visible.setChecked(True)
-    check("类型面板可展开", not window.insert_palette.isHidden(),
-          window.insert_palette.isHidden())
+    application.processEvents()
+    check("类型面板浮层不挤压时间线",
+          not window.insert_palette.isHidden()
+          and window.timeline_page.width() == before_width,
+          (window.insert_palette.isHidden(), window.timeline_page.width(),
+           before_width))
     window.act_palette_visible.setChecked(False)
     window.act_preview_pip.setChecked(False)
     check("预览可隐藏", window.preview_pip.isHidden(), window.preview_pip.isHidden())
     window.act_preview_pip.setChecked(True)
     check("预览可恢复", not window.preview_pip.isHidden(), window.preview_pip.isHidden())
+    window._pip_moved = True
+    window.preview_pip.resize(420, 260)
+    window._place_preview_pip()
+    pip_parent = window.preview_pip.parentWidget()
+    check("预览可缩放并夹在时间线内",
+          (window.preview_pip.width(), window.preview_pip.height()) == (420, 260)
+          and window.preview_pip.x() + window.preview_pip.width()
+          <= pip_parent.width(),
+          (window.preview_pip.geometry(), pip_parent.size()))
+    window._reset_preview_pip()
+    check("预览可重置大小与位置",
+          (window.preview_pip.width(), window.preview_pip.height()) == (320, 200)
+          and not window._pip_moved,
+          (window.preview_pip.size(), window._pip_moved))
     check("参数页控件在位", window.anchor_spin.value() == window.document.anchor)
     window.dirty = False
     window.close()

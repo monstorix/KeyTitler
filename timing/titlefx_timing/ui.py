@@ -415,10 +415,14 @@ class Waveform(QWidget):
 
 
 class FloatingPreview(QWidget):
-    """悬浮预览窗：叠在时间线右上角，可拖动、可关闭。"""
+    """悬浮预览窗：叠在时间线右下角，可拖动、缩放、关闭。"""
 
     moved = Signal()
+    resized = Signal()
     closed = Signal()
+
+    MIN_W, MIN_H = 220, 140
+    GRIP = 16
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -445,34 +449,84 @@ class FloatingPreview(QWidget):
         self.preview.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.preview.setMinimumHeight(0)
         box.addWidget(self.preview, 1)
-        self.setFixedSize(320, 200)
+        self.setMinimumSize(self.MIN_W, self.MIN_H)
+        self.resize(320, 200)
         self.setCursor(Qt.SizeAllCursor)
         self._drag = None
+        self._mode = None
+        self._resize_from = None
+
+    def _near_grip(self, pos) -> bool:
+        return pos.x() >= self.width() - self.GRIP and pos.y() >= self.height() - self.GRIP
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
-            self._drag = event.position().toPoint()
+            pos = event.position().toPoint()
+            if self._near_grip(pos):
+                self._mode = "resize"
+                self._resize_from = (event.globalPosition().toPoint(),
+                                     self.width(), self.height())
+            else:
+                self._mode = "drag"
+                self._drag = pos
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._drag is not None:
+        if self._mode == "resize" and self._resize_from is not None:
+            origin, start_w, start_h = self._resize_from
+            delta = event.globalPosition().toPoint() - origin
+            parent = self.parentWidget()
+            max_w = max(self.MIN_W, parent.width() - self.x() - 8) if parent else 800
+            max_h = max(self.MIN_H, parent.height() - self.y() - 8) if parent else 600
+            self.resize(min(max(self.MIN_W, start_w + delta.x()), max_w),
+                        min(max(self.MIN_H, start_h + delta.y()), max_h))
+            self.resized.emit()
+            event.accept()
+            return
+        if self._mode == "drag" and self._drag is not None:
             parent = self.parentWidget()
             if parent is not None:
                 target = event.globalPosition().toPoint() - self._drag
                 local = parent.mapFromGlobal(target)
-                x = min(max(8, local.x()), max(8, parent.width() - self.width() - 8))
-                y = min(max(8, local.y()), max(8, parent.height() - self.height() - 8))
+                margin = 8
+                max_x = max(margin, parent.width() - self.width() - margin)
+                max_y = max(margin, parent.height() - self.height() - margin)
+                x = min(max(margin, local.x()), max_x)
+                y = min(max(margin, local.y()), max_y)
+                snap = 18
+                if abs(x - margin) <= snap:
+                    x = margin
+                elif abs(x - max_x) <= snap:
+                    x = max_x
+                if abs(y - margin) <= snap:
+                    y = margin
+                elif abs(y - max_y) <= snap:
+                    y = max_y
                 self.move(x, y)
                 self.moved.emit()
             event.accept()
             return
+        self.setCursor(Qt.SizeFDiagCursor
+                       if self._near_grip(event.position().toPoint())
+                       else Qt.SizeAllCursor)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         self._drag = None
+        self._mode = None
+        self._resize_from = None
         super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setPen(QPen(QColor("#5a6375"), 1))
+        for offset in (5, 9, 13):
+            painter.drawLine(self.width() - offset, self.height() - 4,
+                             self.width() - 4, self.height() - offset)
+        painter.end()
 
 
 class InlineCueEdit(QLineEdit):
@@ -848,6 +902,7 @@ class MainWindow(QMainWindow):
         self.act_palette_visible.setCheckable(True)
         self.act_palette_visible.setChecked(False)
         self.act_palette_visible.setToolTip(T("显示或隐藏类型面板"))
+        self.act_palette_visible.setShortcut(QKeySequence("Ctrl+Shift+L"))
         self.act_palette_visible.toggled.connect(self._set_palette_visible)
         self.act_inspector_visible = QAction(T("检查器"), self)
         self.act_inspector_visible.setCheckable(True)
@@ -855,12 +910,18 @@ class MainWindow(QMainWindow):
         self.act_inspector_visible.setShortcut(QKeySequence("Ctrl+Shift+I"))
         self.act_inspector_visible.setToolTip(T("显示或隐藏选中对象检查器"))
         self.act_inspector_visible.toggled.connect(self._set_inspector_visible)
+        self.act_inspector_pin = QAction(T("固定检查器"), self)
+        self.act_inspector_pin.setCheckable(True)
+        self.act_inspector_pin.setToolTip(T("固定检查器：清空选中后仍保持打开"))
         self.act_preview_pip = QAction(T("预览"), self)
         self.act_preview_pip.setCheckable(True)
         self.act_preview_pip.setChecked(True)
         self.act_preview_pip.setShortcut(QKeySequence("Ctrl+Shift+M"))
         self.act_preview_pip.setToolTip(T("显示或隐藏悬浮预览"))
         self.act_preview_pip.toggled.connect(self._set_preview_pip_visible)
+        self.act_preview_reset = QAction(T("重置预览位置"), self)
+        self.act_preview_reset.setToolTip(T("把悬浮预览放回时间线右下角"))
+        self.act_preview_reset.triggered.connect(self._reset_preview_pip)
 
         self.kino_label = QToolButton(self)
         self.kino_label.setText(T("○ 未连接"))
@@ -904,7 +965,9 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.act_focus_mode)
         view_menu.addAction(self.act_palette_visible)
         view_menu.addAction(self.act_inspector_visible)
+        view_menu.addAction(self.act_inspector_pin)
         view_menu.addAction(self.act_preview_pip)
+        view_menu.addAction(self.act_preview_reset)
         view_menu.addSeparator()
         self.tab_actions = {}
         for key, label, shortcut in (("list", T("列表页签"), "Ctrl+1"),
@@ -997,7 +1060,24 @@ class MainWindow(QMainWindow):
         title_font = self.meta_title.font()
         title_font.setBold(True)
         self.meta_title.setFont(title_font)
-        panel.addWidget(self.meta_title)
+        header = QHBoxLayout()
+        header.addWidget(self.meta_title)
+        header.addStretch(1)
+        self.inspector_pin_button = QToolButton(left)
+        self.inspector_pin_button.setText(T("固定"))
+        self.inspector_pin_button.setCheckable(True)
+        self.inspector_pin_button.setAutoRaise(True)
+        self.inspector_pin_button.setToolTip(T("固定检查器：清空选中后仍保持打开"))
+        self.inspector_pin_button.toggled.connect(self.act_inspector_pin.setChecked)
+        self.act_inspector_pin.toggled.connect(self.inspector_pin_button.setChecked)
+        header.addWidget(self.inspector_pin_button)
+        close_inspector = QToolButton(left)
+        close_inspector.setText("×")
+        close_inspector.setAutoRaise(True)
+        close_inspector.setToolTip(T("关闭检查器"))
+        close_inspector.clicked.connect(lambda: self._set_inspector_visible(False))
+        header.addWidget(close_inspector)
+        panel.addLayout(header)
         panel.addWidget(self._divider())
         self.cue_inspector = QWidget(left)
         form = QFormLayout(self.cue_inspector)
@@ -1385,6 +1465,8 @@ class MainWindow(QMainWindow):
     def _set_palette_visible(self, visible: bool) -> None:
         if hasattr(self, "insert_palette"):
             self.insert_palette.setVisible(bool(visible))
+            if visible:
+                self._place_palette()
             self._place_preview_pip()
             self._update_transport_hint()
 
@@ -1434,6 +1516,14 @@ class MainWindow(QMainWindow):
         self._place_preview_pip()
         QTimer.singleShot(0, self._place_preview_pip)
 
+    def _reset_preview_pip(self) -> None:
+        if not hasattr(self, "preview_pip"):
+            return
+        self._pip_moved = False
+        self.preview_pip.resize(320, 200)
+        self.act_preview_pip.setChecked(True)
+        self._place_preview_pip()
+
     def _place_preview_pip(self) -> None:
         """悬浮预览默认贴时间线右上角；拖动后只做边界夹取。"""
         if not hasattr(self, "preview_pip") or not hasattr(self, "timeline_page"):
@@ -1449,6 +1539,18 @@ class MainWindow(QMainWindow):
             self.preview_pip.move(
                 min(max(8, self.preview_pip.x()), max_x),
                 min(max(8, self.preview_pip.y()), max_y))
+        self._place_palette()
+
+    def _place_palette(self) -> None:
+        if not hasattr(self, "insert_palette") or self.insert_palette.isHidden():
+            return
+        parent = self.insert_palette.parentWidget()
+        if parent is None:
+            return
+        height = max(180, min(360, parent.height() - 60))
+        self.insert_palette.resize(150, height)
+        self.insert_palette.move(4, 42)
+        self.insert_palette.raise_()
 
     def _set_focus_mode(self, focused: bool) -> None:
         """专注时间线：收起检查器与底部抽屉，退出时恢复。"""
@@ -1593,7 +1695,7 @@ class MainWindow(QMainWindow):
 
         row = QHBoxLayout()
         self.insert_palette = InsertPalette(docmod.insert_types(), page)
-        self.insert_palette.setFixedWidth(132)
+        self.insert_palette.setFixedWidth(150)
         self.insert_palette.setStyleSheet(
             "QListWidget{background:#1a1f2b;color:#c7cedb;"
             "border:1px solid #2b3140;border-radius:4px;}"
@@ -1601,7 +1703,6 @@ class MainWindow(QMainWindow):
             "QListWidget::item:selected{background:#2f3b2f;color:#e6e9ef;}")
         self.insert_palette.itemDoubleClicked.connect(self._palette_insert)
         self.insert_palette.hide()
-        row.addWidget(self.insert_palette)
         lane_box = QWidget(page)
         tl = QVBoxLayout(lane_box)
         tl.setContentsMargins(4, 0, 0, 0)
@@ -1638,6 +1739,7 @@ class MainWindow(QMainWindow):
         self.preview = self.preview_pip.preview
         self.preview_pip.closed.connect(lambda: self.act_preview_pip.setChecked(False))
         self.preview_pip.moved.connect(lambda: setattr(self, "_pip_moved", True))
+        self.preview_pip.resized.connect(lambda: setattr(self, "_pip_moved", True))
         self.preview_pip.move(8, 8)
         self.preview_pip.raise_()
         return page
@@ -2170,6 +2272,12 @@ class MainWindow(QMainWindow):
             target = self._row_of_card.get(self.current_card)
         if target is None and self.view_filter == "all":
             target = self._row_of_external.get(self.current_external)
+        if self.current >= len(self.document.cues):
+            self.current = -1
+        if self.current_card >= len(self.document.cards):
+            self.current_card = -1
+        if self.current_external >= len(self._external):
+            self.current_external = -1
         self._selection_restoring = True
         try:
             if target is not None:
@@ -2180,6 +2288,11 @@ class MainWindow(QMainWindow):
                 self.table.blockSignals(False)
         finally:
             self._selection_restoring = False
+        if target is None and self.current < 0 and self.current_card < 0 \
+                and self.current_external < 0 and hasattr(self, "inspector_panel") \
+                and not self.act_inspector_pin.isChecked() \
+                and not self.act_focus_mode.isChecked():
+            self._set_inspector_visible(False)
         counts = [T("字幕 %d") % len(self.document.cues),
                   T("卡片 %d") % len(self.document.cards)]
         if self._external:
@@ -2477,6 +2590,10 @@ class MainWindow(QMainWindow):
                 and not self._selection_restoring \
                 and not self.act_focus_mode.isChecked():
             self._set_inspector_visible(True)
+        elif kind not in ("cue", "card", "external") and hasattr(self, "inspector_panel") \
+                and not self._selection_restoring \
+                and not self.act_inspector_pin.isChecked():
+            self._set_inspector_visible(False)
         target = self._cue() if self.current >= 0 else None
         if target is None and self.current_card >= 0:
             target = self.document.cards[self.current_card]
@@ -4578,6 +4695,11 @@ class MainWindow(QMainWindow):
             return super().eventFilter(obj, event)
         keys = event.key()
         mods = event.modifiers()
+        if keys == Qt.Key_Escape and mods == Qt.NoModifier:
+            if hasattr(self, "inspector_panel") and not self.inspector_panel.isHidden() \
+                    and not self.act_inspector_pin.isChecked():
+                self._set_inspector_visible(False)
+                return True
         if keys == Qt.Key_Space:
             self.toggle_play()
             return True

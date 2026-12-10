@@ -381,6 +381,15 @@ class LaneTimeline(QWidget):
             self._paint_item(painter, item, rect)
             painter.setOpacity(1.0)
 
+        if not self.items:
+            painter.setOpacity(1.0)
+            painter.setPen(MUTED)
+            painter.setFont(self._font(10))
+            painter.drawText(
+                self.rect().adjusted(self.HEADER_W, self.SEG_H + self.RULER_H, 0, 0),
+                Qt.AlignCenter,
+                T("还没有内容 · 双击波形打轴 · + 新建 添加字幕/图文"))
+
         px = self._x(self.playhead, left, span)
         if self.HEADER_W <= px <= self.width():
             painter.setPen(QPen(WARNING, 1))

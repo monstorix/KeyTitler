@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **985** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **988** items, all green).
 
 ## 1. What the project is
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   985 headless self-tests (FakeKino)
+  tests/selftest.py                   988 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -200,7 +200,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 985 items, all green before committing
+python3 -B tests/selftest.py           # 988 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -348,16 +348,16 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 985 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 988 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
 6. to change rules, only touch `data/languages/*.json`; do not write word lists into code;
 7. before committing: delete caches and run the self-test → `pack.py` → confirm `dotenv`/`.env`/`dist` are not staged.
 
-## 16. Latest session handover (2026-12-10 · Phase 5/6 shell, timeline canvas and inline editing)
+## 16. Latest session handover (2026-12-10 · Phase 5/6 shell, timeline canvas and panel polish)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), and Phase 6b (inline cue editing) are complete; `cd timing && python3 -B tests/selftest.py` passes 985 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), and Phase 6c (panel polish) are complete; `cd timing && python3 -B tests/selftest.py` passes 988 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -385,16 +385,17 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Phase 5c (2026-12-10, publish review and capacity summary): the bottom "Conflicts" tab becomes a "Publish" page showing subtitle/card publish counts, per-segment summaries (cues/cards/conflicts/warnings/unpublished), per-lane concurrency peaks vs slots, and conflict details. New pure helpers `rundown.published_map / segment_summary / lane_capacity`; the page gains "Publish all", lenses gain `Alt+1..4`, and bottom tabs gain `Ctrl+1..3`. Empty documents show an explicit empty state. Self-tests 960→968.
 - Phase 6a (2026-12-10, timeline canvas): the three-column layout becomes "56px tool rail + timeline canvas + right inspector drawer + floating preview + bottom drawer". Lens buttons move to the rail; the inspector starts collapsed and slides out when an object is selected. The right column is removed: timecode/playback join a transport bar, params move to a bottom "Params" tab, and the insert palette starts collapsed. Focus mode now collapses the inspector and bottom drawer. Timeline width is about 96% by default and about 72% with the inspector open. Self-tests 968→980.
 - Phase 6b (2026-12-10, inline cue editing): double-clicking a single-cue subtitle block floats a `QLineEdit` over the block; Enter commits with a snapshot, Esc cancels, and focus-out commits. Multi-cue runs still go to the bottom list and cards still open the card dialog; switching objects commits the previous edit first. Self-tests 980→985.
+- Phase 6c (2026-12-10, panel polish): the floating preview can be dragged, resized from its bottom-right grip, snapped to edges, and reset to its default position; the inspector gains a "Pin" and a close button, and auto-closes on empty selection or Esc when unpinned; the type palette becomes an overlay so opening it no longer shrinks the timeline; an empty timeline shows a "no content" hint; `Ctrl+Shift+L` toggles the palette. Self-tests 985→988.
 - UI direction: moved from the "Cueing / Arrangement" page switch to "one timeline + four lens filters"; Graphics and Bars are still Card objects (grouped by lane/template), with no new data model.
 - Key entry points:
   - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`, `RundownDialog` (standalone window shell), `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownPanel._apply_filter / _expanded_changed`;
   - `timing/titlefx_timing/publish.py`: `publish(..., segment=)`, `_resolve_segment`, `_Session.cue_selected / card_selected`;
   - `timing/titlefx_timing/rundown.py`: `preflight(..., segment_id=)`, `lane_slots / lane_pool_tracks / lane_track_plan`, `suppression_map`, and `published_map / segment_summary / lane_capacity`;
   - `timing/titlefx_timing/lanetimeline.py`: `LaneTimeline.selected / activated / seeked`, `refresh / set_playhead / set_selected / set_view / set_media_duration`, `set_emphasis`;
-  - `timing/titlefx_timing/ui.py`: `MainWindow.set_lens / set_workspace_mode`, `bottom_tabs / _show_bottom_tab / _refresh_conflict_tab`, `_wave_view_changed / _timeline_view_changed / _set_focus_mode`, `_build_rail / _set_inspector_visible / _set_palette_visible`, `_set_preview_pip_visible / _place_preview_pip / FloatingPreview`, `_timeline_inline_edit / _commit_inline_cue / _close_inline_edit / InlineCueEdit`, `tab_actions`, `_update_segment_spans`, `_timeline_selected / _timeline_activated`, and the `rundown.segment_issues` gate in `do_publish`;
+  - `timing/titlefx_timing/ui.py`: `MainWindow.set_lens / set_workspace_mode`, `bottom_tabs / _show_bottom_tab / _refresh_conflict_tab`, `_wave_view_changed / _timeline_view_changed / _set_focus_mode`, `_build_rail / _set_inspector_visible / _set_palette_visible`, `_set_preview_pip_visible / _place_preview_pip / _reset_preview_pip / FloatingPreview`, `_timeline_inline_edit / _commit_inline_cue / _close_inline_edit / InlineCueEdit`, `_place_palette`, `tab_actions`, `_update_segment_spans`, `_timeline_selected / _timeline_activated`, and the `rundown.segment_issues` gate in `do_publish`;
   - `timing/tests/selftest.py::test_rundown_dialog / test_rundown_tab`.
 - Suggested next steps:
   1. Manual UI re-check: click fix time / change lane / confirm cover in the rundown conflict panel, then publish and check host clips, track occupancy, and undo step count; this round already covered the main path with equivalent document actions plus real publishes;
   2. Optional: add ID/lane columns to the conflict panel and warn about segment overlaps on save (currently only publishing is blocked);
-  3. Phase 6b is complete (timeline canvas, tool rail, inspector drawer, floating preview, inline editing); next is Phase 6c: PiP resize/snap/memory, inspector pinning and Esc close, palette drag flyout, more empty states and keyboard entry points.
+  3. Phase 6c is complete (timeline canvas, inline editing, PiP resize/snap, inspector pinning, palette overlay); next: manually re-check the publish page and PiP/inspector interactions on a real host, add a lane_slots settings UI, and optionally a save-time overlap warning plus more empty states.
 - Note: do not trust this file for commit status; check `git status` and `git log` first.
