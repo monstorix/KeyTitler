@@ -2965,10 +2965,13 @@ def test_view_filter_and_card_band():
     window.wave.resize(400, 200)
     window.wave.set_document(window.document)
     window.wave.duration_s = 100.0
+    wave_height = max(1, window.wave.height())
+    band_y = int(wave_height * 0.85)
+    empty_y = int(wave_height * 0.4)
     check("波形卡片带可命中",
-          window.wave._card_at(10, 160) == 0
-          and window.wave._card_at(10, 80) is None,
-          (window.wave._card_at(10, 160), window.wave._card_at(10, 80)))
+          window.wave._card_at(10, band_y) == 0
+          and window.wave._card_at(10, empty_y) is None,
+          (window.wave._card_at(10, band_y), window.wave._card_at(10, empty_y)))
     window.wave.cardClicked.emit(0)
     check("点波形卡片带选中卡片",
           window.current_card == 0 and window.view_filter == "card",
@@ -3124,6 +3127,36 @@ def test_arrange_timeline():
           window.bottom_tabs.currentWidget() is window.list_page
           and window.current == 0,
           (window.bottom_tabs.currentWidget(), window.current))
+    window.set_lens("timing")
+    window._show_bottom_tab("rundown")
+    window.set_lens("graphics")
+    window.set_lens("timing")
+    check("镜头记住上次底部页签",
+          window.bottom_tabs.currentWidget() is window.rundown_panel,
+          window.bottom_tabs.currentWidget())
+    window._show_bottom_tab("list")
+    window.act_focus_mode.setChecked(True)
+    check("专注模式收起左右栏",
+          window.left_panel.isHidden() and window.right_panel.isHidden(),
+          (window.left_panel.isHidden(), window.right_panel.isHidden()))
+    window.act_focus_mode.setChecked(False)
+    check("退出专注恢复左右栏",
+          not window.left_panel.isHidden() and not window.right_panel.isHidden(),
+          (window.left_panel.isHidden(), window.right_panel.isHidden()))
+    window.lane_timeline.set_media_duration(1000)
+    window.wave.duration_s = 1000.0
+    window.wave.set_view(100, 200)
+    check("波形缩放同步时间线",
+          abs(window.lane_timeline.view_start - 2500) < 1e-6
+          and abs(window.lane_timeline.view_span - 5000) < 1e-6,
+          (window.lane_timeline.view_start, window.lane_timeline.view_span))
+    window.lane_timeline.set_view(500, 600)
+    check("时间线平移同步波形",
+          abs(window.wave.view_start - 20) < 1e-6
+          and abs(window.wave.view_span - 24) < 1e-6,
+          (window.wave.view_start, window.wave.view_span))
+    window.wave.reset_view()
+    window.lane_timeline.set_media_duration(0)
     window.dirty = False
     window.close()
     application.processEvents()

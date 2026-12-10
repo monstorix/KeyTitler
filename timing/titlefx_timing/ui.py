@@ -81,6 +81,7 @@ class Waveform(QWidget):
     cueEdgePressed = Signal(int, str)
     cueEdgeDragged = Signal(int, str, int)
     cueEdgeReleased = Signal()
+    viewChanged = Signal(float, float)   # 视窗起点/跨度（秒）
 
     EDGE_PX = 6
     MIN_SPAN = 2.0
@@ -97,7 +98,7 @@ class Waveform(QWidget):
         self.starts: list = []      # 语音段起点（秒），在波形上画成细虚线
         self.view_start = 0.0       # 时间窗起点（秒）；view_span=0 表示全览
         self.view_span = 0.0
-        self.setMinimumHeight(140)
+        self.setMinimumHeight(96)
         self.setMinimumWidth(200)
         self.setMouseTracking(True)
         self._bg = None
@@ -174,11 +175,13 @@ class Waveform(QWidget):
             self.view_start, self.view_span = start, span
         self._bg = None
         self.update()
+        self.viewChanged.emit(self._left(), self._span())
 
     def reset_view(self) -> None:
         self.view_start, self.view_span = 0.0, 0.0
         self._bg = None
         self.update()
+        self.viewChanged.emit(self._left(), self._span())
 
     def _snap_seconds(self, seconds: float, index: int, edge: str) -> float:
         """吸附到语音段起点或相邻 cue 的边界；阈值按屏幕像素换算。"""
@@ -433,6 +436,9 @@ class MainWindow(QMainWindow):
         self.view_filter = "all"
         self.lens = "timing"
         self.workspace_mode = "timing"
+        self._syncing_view = False
+        self._lens_bottom = {}
+        self._lens_switching = False
         self._loading = False
         self.dirty = False
         self.default_len = 40        # 新开一行的默认时长（帧）
@@ -728,6 +734,13 @@ class MainWindow(QMainWindow):
         self.act_bottom_panel.setIcon(themed_icon("view-bottom-pane", "view-split-top-bottom"))
         self.act_bottom_panel.toggled.connect(self._set_bottom_visible)
         bar.addAction(self.act_bottom_panel)
+        self.act_focus_mode = QAction(T("专注"), self)
+        self.act_focus_mode.setCheckable(True)
+        self.act_focus_mode.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        self.act_focus_mode.setToolTip(T("专注时间线：隐藏左右栏"))
+        self.act_focus_mode.setIcon(themed_icon("view-fullscreen", "view-restore"))
+        self.act_focus_mode.toggled.connect(self._set_focus_mode)
+        bar.addAction(self.act_focus_mode)
 
         self.kino_label = QToolButton(self)
         self.kino_label.setText(T("○ 未连接"))
@@ -768,6 +781,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.preview_check)
         view_menu.addAction(self.marker_check)
         view_menu.addAction(self.act_bottom_panel)
+        view_menu.addAction(self.act_focus_mode)
         self.act_rundown_window = view_menu.addAction(T("节目单…"), self.open_rundown)
         view_menu.addAction(T("显示全部列"), self._show_all_columns)
         view_menu.addSeparator()
@@ -839,7 +853,9 @@ class MainWindow(QMainWindow):
         help_menu.addAction(T("关于 KeyTitler"), self.show_about)
 
         split = QSplitter(Qt.Horizontal, self)
+        self.split = split
         left = QWidget(split)
+        self.left_panel = left
         left.setFixedWidth(250)
         panel = QVBoxLayout(left)
         panel.setContentsMargins(8, 8, 8, 8)
@@ -1026,18 +1042,13 @@ class MainWindow(QMainWindow):
         split.addWidget(self.timeline_page)
 
         right = QWidget(self)
+        self.right_panel = right
         right.setMinimumWidth(320)
         box = QVBoxLayout(right)
         box.setContentsMargins(6, 6, 6, 6)
         self.preview = PreviewLabel(right)
-        box.addWidget(self.preview)
-        self.wave = Waveform(right)
-        self.wave.seeked.connect(self._seeked)
-        self.wave.cardClicked.connect(self._select_card)
-        self.wave.cueEdgePressed.connect(self._cue_edge_pressed)
-        self.wave.cueEdgeDragged.connect(self._cue_edge_dragged)
-        self.wave.cueEdgeReleased.connect(self._cue_edge_released)
-        box.addWidget(self.wave, 1)
+        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        box.addWidget(self.preview, 1)
 
         info = QHBoxLayout()
         self.time_label = QLabel("00:00:00:00")
@@ -1172,10 +1183,19 @@ class MainWindow(QMainWindow):
 
     def _bottom_tab_changed(self, index: int) -> None:
         widget = self.bottom_tabs.widget(index)
+        if widget is not None and not self._lens_switching:
+            self._lens_bottom[self.lens] = self._bottom_key(widget)
         if widget is self.rundown_panel:
             self.rundown_panel.reload()
         elif widget is self.conflict_page:
             self._refresh_conflict_tab()
+
+    def _bottom_key(self, widget) -> str:
+        if widget is self.rundown_panel:
+            return "rundown"
+        if widget is self.conflict_page:
+            return "conflict"
+        return "list"
 
     def _show_bottom_tab(self, key: str) -> None:
         if not hasattr(self, "bottom_tabs"):
@@ -1201,6 +1221,24 @@ class MainWindow(QMainWindow):
             total = self.main_split.height()
             if total > 0:
                 self.main_split.setSizes([max(260, total - 240), 240])
+
+    def _set_focus_mode(self, focused: bool) -> None:
+        """专注时间线：临时收起左右栏，退出时恢复原宽度。"""
+        if not hasattr(self, "left_panel") or not hasattr(self, "split"):
+            return
+        if focused:
+            self._normal_sizes = self.split.sizes()
+            self.left_panel.hide()
+            self.right_panel.hide()
+            self.split.setSizes([0, max(400, self.split.width()), 0])
+        else:
+            self.left_panel.show()
+            self.right_panel.show()
+            sizes = getattr(self, "_normal_sizes", None)
+            if sizes and sum(sizes) > 0 and self.split.width() > 0:
+                self.split.setSizes(sizes)
+            else:
+                self.split.setSizes([238, 700, 360])
 
     def _refresh_conflict_tab(self) -> None:
         if not hasattr(self, "conflict_text"):
@@ -1273,12 +1311,30 @@ class MainWindow(QMainWindow):
         lane_box = QWidget(page)
         tl = QVBoxLayout(lane_box)
         tl.setContentsMargins(4, 0, 0, 0)
+        tl.setSpacing(2)
+        # 波形与车道共用同一条水平时间轴：左边留出车道头宽，右边留 6px 绘制边距。
+        self.wave = Waveform(lane_box)
+        self.wave.setFixedHeight(112)
+        self.wave.seeked.connect(self._seeked)
+        self.wave.cardClicked.connect(self._select_card)
+        self.wave.cueEdgePressed.connect(self._cue_edge_pressed)
+        self.wave.cueEdgeDragged.connect(self._cue_edge_dragged)
+        self.wave.cueEdgeReleased.connect(self._cue_edge_released)
+        self.wave.viewChanged.connect(self._wave_view_changed)
+        wave_row = QHBoxLayout()
+        wave_row.setContentsMargins(0, 0, 0, 0)
+        wave_row.setSpacing(0)
+        wave_row.addSpacing(LaneTimeline.HEADER_W)
+        wave_row.addWidget(self.wave, 1)
+        wave_row.addSpacing(6)
+        tl.addLayout(wave_row)
         self.lane_timeline = LaneTimeline(lane_box)
         self.lane_timeline.selected.connect(self._timeline_selected)
         self.lane_timeline.activated.connect(self._timeline_activated)
         self.lane_timeline.seeked.connect(self._seek_frame)
         self.lane_timeline.edited.connect(self._timeline_edited)
         self.lane_timeline.insertRequested.connect(self._timeline_insert)
+        self.lane_timeline.viewChanged.connect(self._timeline_view_changed)
         self.arrange_ripple.toggled.connect(self.lane_timeline.set_ripple)
         tl.addWidget(self.lane_timeline, 1)
         row.addWidget(lane_box, 1)
@@ -1379,6 +1435,8 @@ class MainWindow(QMainWindow):
         self.wave.set_starts(checkup.speech_starts(samples, media.RATE) if len(samples) else [])
         if hasattr(self, "lane_timeline"):
             self.lane_timeline.set_snap_points(self.wave.starts)
+            self.lane_timeline.set_media_duration(self.wave.duration_s)
+        self.wave.reset_view()
         self.wave.set_document(self.document)
         self.frame_count = 0
         self.preview.set_message(T("预览取自时间线：先在 Kinoklip 打开粗剪并「获取时间轴声音」"))
@@ -1472,6 +1530,8 @@ class MainWindow(QMainWindow):
         self.wave.set_starts(checkup.speech_starts(samples, timeline.MIX_RATE))
         if hasattr(self, "lane_timeline"):
             self.lane_timeline.set_snap_points(self.wave.starts)
+            self.lane_timeline.set_media_duration(duration)
+        self.wave.reset_view()
         self.wave.set_document(self.document)
         self.dirty = True
         self._update_title()
@@ -1556,6 +1616,8 @@ class MainWindow(QMainWindow):
             if self.frame_count:
                 self.frame_count = docmod.round_half_up(self.frame_count * scale)
             self.document.fps = new_fps
+            if hasattr(self, "lane_timeline"):
+                self.lane_timeline.set_media_duration(self.wave.duration_s)
             self.dirty = True
             self._refresh_all()
             return True
@@ -1575,6 +1637,8 @@ class MainWindow(QMainWindow):
         if self.frame_count:
             self.frame_count = docmod.round_half_up(self.frame_count * scale)
         self.document.fps = new_fps
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_media_duration(self.wave.duration_s)
         self.dirty = True
         self._refresh_all()
         return True
@@ -1885,6 +1949,28 @@ class MainWindow(QMainWindow):
         self.wave.set_cursor(seconds)
         self.wave.set_playhead(seconds)
         self._schedule_preview()
+
+    def _wave_view_changed(self, start_s: float, span_s: float) -> None:
+        """波形缩放/平移后把同一时间窗同步给车道时间线。"""
+        if self._syncing_view or not hasattr(self, "lane_timeline"):
+            return
+        fps = max(self.document.fps, 1e-6)
+        self._syncing_view = True
+        try:
+            self.lane_timeline.set_view(start_s * fps, span_s * fps)
+        finally:
+            self._syncing_view = False
+
+    def _timeline_view_changed(self, start_frame: float, span_frame: float) -> None:
+        """车道时间线缩放/平移后把同一时间窗同步给波形。"""
+        if self._syncing_view or not hasattr(self, "wave"):
+            return
+        fps = max(self.document.fps, 1e-6)
+        self._syncing_view = True
+        try:
+            self.wave.set_view(start_frame / fps, span_frame / fps)
+        finally:
+            self._syncing_view = False
 
     def _scan_external(self, candidates=None, force=False) -> None:
         """找时间线上带 titlefx: 名字、但当前文档没记录的标题剪辑。
@@ -3844,7 +3930,12 @@ class MainWindow(QMainWindow):
             self.card_new_button.setVisible(card_lens)
             self.more_button.setVisible(show_more)
         if hasattr(self, "bottom_tabs"):
-            self._show_bottom_tab(LENS_BOTTOM[lens])
+            self._lens_switching = True
+            try:
+                self._show_bottom_tab(
+                    self._lens_bottom.get(lens, LENS_BOTTOM[lens]))
+            finally:
+                self._lens_switching = False
         self._update_publish_action()
         self.statusBar().showMessage("")
 

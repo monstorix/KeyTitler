@@ -115,6 +115,7 @@ class LaneTimeline(QWidget):
     seeked = Signal(int)             # 帧
     edited = Signal(object, int, int, str, bool)   # item, start, end, lane, ripple
     insertRequested = Signal(str, int, str)        # type_id, frame, lane
+    viewChanged = Signal(float, float)             # 视窗起点/跨度（帧）
 
     HEADER_W = 56
     SEG_H = 22
@@ -133,6 +134,7 @@ class LaneTimeline(QWidget):
         self._error_keys = set()
         self._warning_keys = set()
         self.total = 1
+        self.media_frames = 0
         self.fps = 25.0
         self.playhead = 0
         self.selected_key = None
@@ -174,7 +176,7 @@ class LaneTimeline(QWidget):
             end = max(end, int(item.end))
         for segment in self.segments:
             end = max(end, int(segment.end))
-        self.total = max(1, end)
+        self.total = max(1, end, int(self.media_frames))
         self._error_keys, self._warning_keys = set(), set()
         for issue in self.issues:
             bucket = self._error_keys if issue.level == "error" else self._warning_keys
@@ -186,6 +188,15 @@ class LaneTimeline(QWidget):
     def _key(item) -> tuple:
         return item.kind, tuple(int(value) for value in item.refs)
 
+    def set_media_duration(self, seconds: float) -> None:
+        """让时间线覆盖整段媒体，打轴时波形与车道共用同一时间轴。"""
+        fps = max(float(getattr(self.document, "fps", 25.0) or 25.0), 1e-6)
+        frames = max(0, int(round(max(0.0, float(seconds or 0.0)) * fps)))
+        if frames == self.media_frames:
+            return
+        self.media_frames = frames
+        self.refresh()
+
     def set_playhead(self, frame: int) -> None:
         frame = max(0, int(frame))
         if frame == self.playhead:
@@ -195,6 +206,7 @@ class LaneTimeline(QWidget):
             left, span = self._left(), self._span()
             if frame < left or frame > left + span:
                 self.view_start = max(0.0, frame - span * 0.2)
+                self.viewChanged.emit(self._left(), self._span())
         self.update()
 
     def set_selected(self, kind: str, index: int) -> None:
@@ -715,10 +727,12 @@ class LaneTimeline(QWidget):
             start = max(0.0, min(float(start), self.total - span))
             self.view_start, self.view_span = start, span
         self.update()
+        self.viewChanged.emit(self._left(), self._span())
 
     def reset_view(self) -> None:
         self.view_start, self.view_span = 0.0, 0.0
         self.update()
+        self.viewChanged.emit(0.0, float(self.total))
 
     def _tc_frame(self, frame: int) -> str:
         return self._tc(int(round(max(0, int(frame)) / self.fps)))
