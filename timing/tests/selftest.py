@@ -2130,8 +2130,8 @@ def test_segment_bar():
     application.processEvents()
 
 
-def test_rundown_dock():
-    print("主界面节目单停靠区")
+def test_rundown_tab():
+    print("主界面底部节目单页签")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
         from PySide6.QtWidgets import QApplication
@@ -2154,18 +2154,22 @@ def test_rundown_dock():
     application.processEvents()
     window._refresh_all()
     application.processEvents()
-    check("节目单默认收起", not window.rundown_dock.isVisible(),
-          window.rundown_dock.isVisible())
-    window.rundown_dock.show()
+    check("底部面板默认展开打轴列表",
+          window.bottom_tabs.isVisible()
+          and window.bottom_tabs.currentWidget() is window.list_page,
+          (window.bottom_tabs.isVisible(), window.bottom_tabs.currentWidget()))
+    window._show_bottom_tab("rundown")
     application.processEvents()
-    check("节目单可按需展开", window.rundown_dock.isVisible()
-          and window.rundown_dock.widget() is window.rundown_panel,
-          window.rundown_dock.isVisible())
+    check("节目单在底部页签可展开",
+          window.bottom_tabs.currentWidget() is window.rundown_panel
+          and window.rundown_panel.isVisible(),
+          window.bottom_tabs.currentWidget())
     titles = [window.rundown_panel.tree.topLevelItem(index).text(0)
               for index in range(window.rundown_panel.tree.topLevelItemCount())]
     check("停靠节目单按段落分组", len(titles) == 3
           and "导语" in titles[0] and "正文" in titles[1] and "未归属" in titles[2],
           titles)
+    window._show_bottom_tab("list")
     labels = [window.model.data(window.model.index(row, COL_SEGMENT))
               for row in range(window.model.rowCount())]
     check("对象表按段落排序", labels == ["导语", "正文", "正文", "未归属"], labels)
@@ -2174,9 +2178,15 @@ def test_rundown_dock():
           and window.table.rowSpan(0, COL_SEGMENT) == 1,
           [window.table.rowSpan(row, COL_SEGMENT)
            for row in range(window.model.rowCount())])
-    check("视图菜单可切换节目单",
-          window.rundown_dock.toggleViewAction().isChecked()
-          and window.rundown_dock.toggleViewAction() in window.view_menu.actions())
+    check("视图菜单可切换底部面板",
+          window.act_bottom_panel in window.view_menu.actions()
+          and window.act_bottom_panel.isChecked())
+    window._set_bottom_visible(False)
+    check("底部面板可收起",
+          not window.bottom_tabs.isVisible()
+          and not window.act_bottom_panel.isChecked(),
+          (window.bottom_tabs.isVisible(), window.act_bottom_panel.isChecked()))
+    window._set_bottom_visible(True)
     window.dirty = False
     window.close()
     application.processEvents()
@@ -3005,48 +3015,62 @@ def test_view_filter_and_card_band():
           and any("编辑当前模板" in text for text in template_texts),
           template_texts)
     window.set_workspace_mode("graphics")
-    check("图文模式切卡片视图与发布文案",
-          window.view_filter == "card" and "图文卡" in window.act_publish.text(),
-          (window.view_filter, window.act_publish.text()))
-    check("图文模式显示卡片入口、隐藏字幕模板",
+    palette_texts = [window.insert_palette.item(index).text()
+                     for index in range(window.insert_palette.count())]
+    check("图文镜头切卡片视图与发布文案",
+          window.lens == "graphics" and window.view_filter == "card"
+          and "图文卡" in window.act_publish.text(),
+          (window.lens, window.view_filter, window.act_publish.text()))
+    check("图文镜头显示卡片入口、隐藏字幕模板",
           window.template_button.isHidden() and not window.card_new_button.isHidden()
           and window.more_button.isHidden()
           and window.card_preset_box.count() >= 1,
           (window.template_button.isHidden(), window.card_new_button.isHidden(),
            window.more_button.isHidden(), window.card_preset_box.count()))
+    check("图文镜头插入面板只留全屏图文",
+          window.insert_palette.groups == ("graphic",)
+          and any("公告" in text for text in palette_texts)
+          and not any("对白" in text for text in palette_texts),
+          palette_texts)
     window.set_workspace_mode("timing")
-    check("打轴模式切字幕视图与发布文案",
-          window.view_filter == "cue" and "字幕" in window.act_publish.text(),
-          (window.view_filter, window.act_publish.text()))
-    check("打轴模式恢复字幕模板入口",
+    palette_texts = [window.insert_palette.item(index).text()
+                     for index in range(window.insert_palette.count())]
+    check("打轴镜头切字幕视图与发布文案",
+          window.lens == "timing" and window.view_filter == "cue"
+          and "字幕" in window.act_publish.text(),
+          (window.lens, window.view_filter, window.act_publish.text()))
+    check("打轴镜头恢复字幕模板入口",
           not window.template_button.isHidden() and window.card_new_button.isHidden()
           and not window.more_button.isHidden(),
           (window.template_button.isHidden(), window.card_new_button.isHidden(),
            window.more_button.isHidden()))
-    window.arrange_filter_box.setCurrentIndex(
-        window.arrange_filter_box.findData("all"))
+    check("打轴镜头插入面板只留字幕",
+          window.insert_palette.groups == ("cue",)
+          and any("对白" in text for text in palette_texts)
+          and not any("公告" in text for text in palette_texts),
+          palette_texts)
     window.set_workspace_mode("arrange")
-    check("编排工作台显示时间线与全部",
-          window.center_stack.currentWidget() is window.arrange_page
-          and window.act_workspace_arrange.isChecked()
-          and window.arrange_filter_box.currentData() == "all"
+    check("发布镜头显示全部与冲突页签",
+          window.lens == "publish" and window.view_filter == "all"
+          and window.bottom_tabs.currentWidget() is window.conflict_page
           and "发布全部" in window.act_publish.text(),
-          (window.center_stack.currentWidget(), window.arrange_filter_box.currentData(),
-           window.act_publish.text()))
-    check("编排列表与对象表同模型",
-          window.arrange_table.model() is window.model
-          and window.arrange_table.model().rowCount() == 3,
-          (window.arrange_table.model(), window.arrange_table.model().rowCount()))
-    window.arrange_filter_box.setCurrentIndex(
-        window.arrange_filter_box.findData("card"))
-    check("编排筛选联动卡片视图",
+          (window.lens, window.view_filter,
+           window.bottom_tabs.currentWidget(), window.act_publish.text()))
+    check("对象表只有一份且与模型同源",
+          window.table.model() is window.model
+          and window.model.rowCount() == 3,
+          (window.table.model(), window.model.rowCount()))
+    window._set_view_filter("card")
+    check("发布镜头筛选联动发布文案",
           window.view_filter == "card" and window.model.rowCount() == 1
           and "图文卡" in window.act_publish.text(),
           (window.view_filter, window.model.rowCount(), window.act_publish.text()))
     window.set_workspace_mode("timing")
-    check("打轴工作台回到表格页",
-          window.center_stack.currentWidget() is window.cue_page
-          and window.view_filter == "cue", window.view_filter)
+    check("打轴镜头回到字幕筛选与列表页",
+          window.lens == "timing" and window.view_filter == "cue"
+          and window.bottom_tabs.currentWidget() is window.list_page,
+          (window.lens, window.view_filter,
+           window.bottom_tabs.currentWidget()))
     window.dirty = False
     window.close()
     application.processEvents()
@@ -3086,10 +3110,20 @@ def test_arrange_timeline():
           timeline.selected_key == ("cue_run", (12,)), timeline.selected_key)
     timeline.selected.emit("card", 0)
     check("时间线点击同步卡片选中", window.current_card == 0, window.current_card)
+    timeline.set_view(10, 40)
+    timeline.set_playhead(30)
+    before = (timeline.view_start, timeline.view_span,
+              timeline.playhead, timeline.selected_key)
+    window.set_lens("graphics")
+    after = (timeline.view_start, timeline.view_span,
+             timeline.playhead, timeline.selected_key)
+    check("切镜头保留选中/播放头/缩放", after == before, (before, after))
+    window.set_lens("publish")
     timeline.activated.emit("cue", 0)
-    check("时间线双击回到打轴",
-          window.center_stack.currentWidget() is window.cue_page and window.current == 0,
-          (window.center_stack.currentWidget(), window.current))
+    check("时间线双击回到列表编辑",
+          window.bottom_tabs.currentWidget() is window.list_page
+          and window.current == 0,
+          (window.bottom_tabs.currentWidget(), window.current))
     window.dirty = False
     window.close()
     application.processEvents()
@@ -5908,7 +5942,7 @@ def main():
     test_p0_regressions()
     test_dialog()
     test_segment_bar()
-    test_rundown_dock()
+    test_rundown_tab()
     test_insert_types()
     test_publish_options()
     test_rundown_model()

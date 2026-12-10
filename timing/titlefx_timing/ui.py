@@ -22,10 +22,11 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, 
                           QCursor, QKeySequence, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
                                QApplication,
-                               QCheckBox, QComboBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
+                               QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
-                               QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView,
+                               QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QPlainTextEdit, QPushButton,
+                               QSizePolicy, QSpinBox, QSplitter, QTableView,
                                QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
@@ -48,6 +49,20 @@ from .lanetimeline import InsertPalette, LaneTimeline
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 SPEECH_KINDS = ("sync", "live")
+
+# 镜头是时间线之上的呈现滤镜：只改强调车道、插入面板、底部默认页与发布默认值，
+# 不卸载时间线、不重建文档模型。条与图文都是 Card，按车道/模板分组。
+LENS_ORDER = ("timing", "graphics", "bars", "publish")
+LENS_LABELS = {"timing": T("打轴"), "graphics": T("图文"),
+               "bars": T("条"), "publish": T("发布")}
+LENS_FILTER = {"timing": "cue", "graphics": "card",
+               "bars": "card", "publish": "all"}
+LENS_EMPHASIS = {"timing": ("subtitle",), "graphics": ("fullscreen",),
+                 "bars": ("overlay", "aux"), "publish": ()}
+LENS_PALETTE = {"timing": ("cue",), "graphics": ("graphic",),
+                "bars": ("bar",), "publish": ()}
+LENS_BOTTOM = {"timing": "list", "graphics": "list",
+               "bars": "list", "publish": "conflict"}
 
 
 def themed_icon(*names):
@@ -416,6 +431,7 @@ class MainWindow(QMainWindow):
         self._row_of_card: dict = {}
         self._row_of_external: dict = {}
         self.view_filter = "all"
+        self.lens = "timing"
         self.workspace_mode = "timing"
         self._loading = False
         self.dirty = False
@@ -441,8 +457,8 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._cleanup_stale_cuts()
-        # 默认是打轴模式：列表先只看字幕；切「全部」或「图文」随时恢复。
-        self.view_box.setCurrentIndex(self.view_box.findData("cue"))
+        # 打轴镜头默认只看字幕；镜头只改筛选，不切页面。
+        self.set_lens("timing")
         self._install_keys()
         threading.Thread(target=segmentation.prewarm, daemon=True).start()
         self._timer = QTimer(self)
@@ -614,27 +630,33 @@ class MainWindow(QMainWindow):
         self.act_nameplate.setToolTip(T("生成人名条"))
         self.act_nameplate.toggled.connect(self._nameplate_changed)
 
-        self.act_workspace_timing = QAction(T("打轴"), self)
-        self.act_workspace_timing.setCheckable(True)
-        self.act_workspace_timing.setChecked(True)
-        self.act_workspace_timing.setToolTip(T("只显示字幕"))
-        self.act_workspace_arrange = QAction(T("编排"), self)
-        self.act_workspace_arrange.setCheckable(True)
-        self.act_workspace_arrange.setToolTip(T("横向车道时间线与列表"))
-        self.workspace_group = QActionGroup(self)
-        self.workspace_group.setExclusive(True)
-        self.workspace_group.addAction(self.act_workspace_timing)
-        self.workspace_group.addAction(self.act_workspace_arrange)
-        self.act_workspace_timing.triggered.connect(
-            lambda _checked=False: self.set_workspace_mode("timing"))
-        self.act_workspace_arrange.triggered.connect(
-            lambda _checked=False: self.set_workspace_mode("arrange"))
+        self.lens_actions = {}
+        self.lens_group = QActionGroup(self)
+        self.lens_group.setExclusive(True)
+        lens_tips = {
+            "timing": T("字幕车道与波形优先"),
+            "graphics": T("全屏图文优先"),
+            "bars": T("叠加条优先：人名条、下三分之一、角标"),
+            "publish": T("全部车道、冲突与发布检查"),
+        }
+        for lens in LENS_ORDER:
+            action = QAction(LENS_LABELS[lens], self)
+            action.setCheckable(True)
+            action.setToolTip(lens_tips[lens])
+            action.setData(lens)
+            action.triggered.connect(
+                lambda _checked=False, value=lens: self.set_lens(value))
+            self.lens_group.addAction(action)
+            self.lens_actions[lens] = action
+            bar.addAction(action)
+        self.lens_actions["timing"].setChecked(True)
+        # 兼容旧入口：打轴仍是打轴，编排映射到发布镜头。
+        self.act_workspace_timing = self.lens_actions["timing"]
+        self.act_workspace_arrange = self.lens_actions["publish"]
         self.act_publish_all = QAction(T("全部发布（字幕 + 图文卡）"), self)
         self.act_publish_all.triggered.connect(
             lambda _checked=False: self.do_publish(False, "all"))
 
-        bar.addAction(self.act_workspace_timing)
-        bar.addAction(self.act_workspace_arrange)
         bar.addSeparator()
 
         self.insert_type_button = QToolButton(self)
@@ -655,7 +677,7 @@ class MainWindow(QMainWindow):
         self.template_menu = QMenu(self.template_button)
         self.template_button.setMenu(self.template_menu)
         self.template_menu.aboutToShow.connect(self._rebuild_template_menu)
-        bar.addWidget(self.template_button)
+        self.template_action = bar.addWidget(self.template_button)
 
         # 旧下拉仍保留为隐藏的同步控件，供现有逻辑/测试读取；不再占工具栏。
         self.timing_context = QWidget(self)
@@ -677,7 +699,7 @@ class MainWindow(QMainWindow):
         self.card_preset_box.hide()
         self.card_preset_box.setToolTip(T("默认模板"))
         self._reload_card_presets()
-        bar.addWidget(self.card_new_button)
+        self.card_new_action = bar.addWidget(self.card_new_button)
         self.card_new_button.hide()
 
         spacer = QWidget(self)
@@ -697,7 +719,15 @@ class MainWindow(QMainWindow):
             more_menu.addAction(action)
         more.setMenu(more_menu)
         self.more_button = more
-        bar.addWidget(more)
+        self.more_action = bar.addWidget(more)
+        self.act_bottom_panel = QAction(T("底部面板"), self)
+        self.act_bottom_panel.setCheckable(True)
+        self.act_bottom_panel.setChecked(True)
+        self.act_bottom_panel.setShortcut(QKeySequence("Ctrl+Shift+B"))
+        self.act_bottom_panel.setToolTip(T("显示或收起列表、节目单与冲突"))
+        self.act_bottom_panel.setIcon(themed_icon("view-bottom-pane", "view-split-top-bottom"))
+        self.act_bottom_panel.toggled.connect(self._set_bottom_visible)
+        bar.addAction(self.act_bottom_panel)
 
         self.kino_label = QToolButton(self)
         self.kino_label.setText(T("○ 未连接"))
@@ -737,6 +767,7 @@ class MainWindow(QMainWindow):
         self.view_menu = view_menu = menus.addMenu(T("视图"))
         view_menu.addAction(self.preview_check)
         view_menu.addAction(self.marker_check)
+        view_menu.addAction(self.act_bottom_panel)
         self.act_rundown_window = view_menu.addAction(T("节目单…"), self.open_rundown)
         view_menu.addAction(T("显示全部列"), self._show_all_columns)
         view_menu.addSeparator()
@@ -990,12 +1021,9 @@ class MainWindow(QMainWindow):
         segment_bar.addStretch(1)
         area_box.addLayout(segment_bar)
         area_box.addWidget(self.table, 1)
-        self.cue_page = area
-        self.arrange_page = self._build_arrange_page()
-        self.center_stack = QStackedWidget(self)
-        self.center_stack.addWidget(self.cue_page)
-        self.center_stack.addWidget(self.arrange_page)
-        split.addWidget(self.center_stack)
+        self.list_page = area
+        self.timeline_page = self._build_timeline_page()
+        split.addWidget(self.timeline_page)
 
         right = QWidget(self)
         right.setMinimumWidth(320)
@@ -1089,70 +1117,151 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.latency_spin, 2, 3)
         box.addWidget(params)
         split.addWidget(right)
-        # 三栏：左属性面板（固定）/ 表格 / 预览+波形。没列全尺寸会把右栏挤成 0 宽。
+        # 三栏：左检查器（固定）/ 时间线 / 预览+波形。时间线常驻，列表移到底部页签。
         split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 3)
+        split.setStretchFactor(1, 4)
         split.setStretchFactor(2, 2)
         for index in range(3):
             split.setCollapsible(index, False)
-        split.setSizes([238, 640, 400])
-        self.setCentralWidget(split)
-        # 节目单常驻底部停靠区：编排与打轴同屏；独立窗口保留为可选入口。
-        self.rundown_panel = RundownPanel(self, self)
-        self.rundown_dock = QDockWidget(T("节目单"), self)
-        self.rundown_dock.setObjectName("rundown_dock")
-        self.rundown_dock.setWidget(self.rundown_panel)
-        self.rundown_dock.setAllowedAreas(Qt.BottomDockWidgetArea | Qt.TopDockWidgetArea)
-        self.addDockWidget(Qt.BottomDockWidgetArea, self.rundown_dock)
-        self.resizeDocks([self.rundown_dock], [220], Qt.Vertical)
-        self.rundown_dock.hide()   # 打轴优先：节目单按需展开，不再常驻挤占表格与波形
-        self.rundown_dock.visibilityChanged.connect(self._rundown_dock_visibility)
-        toggle = self.rundown_dock.toggleViewAction()
-        toggle.setText(T("节目单（主界面）"))
-        self.view_menu.insertAction(self.act_rundown_window, toggle)
+        split.setSizes([238, 700, 360])
+        self.main_split = QSplitter(Qt.Vertical, self)
+        self.main_split.addWidget(split)
+        self.bottom_tabs = self._build_bottom_tabs()
+        self.main_split.addWidget(self.bottom_tabs)
+        self.main_split.setStretchFactor(0, 4)
+        self.main_split.setStretchFactor(1, 1)
+        self.main_split.setCollapsible(0, False)
+        self.main_split.setCollapsible(1, True)
+        self.main_split.setSizes([520, 240])
+        self.setCentralWidget(self.main_split)
         self.statusBar().showMessage(T("就绪"), 5000)
 
-    def _rundown_dock_visibility(self, visible: bool) -> None:
-        if visible:
-            self.rundown_panel.reload()
+    def _build_bottom_tabs(self) -> QTabWidget:
+        """底部可折叠区：列表 / 节目单 / 冲突共用同一份文档，不复制对象表。"""
+        tabs = QTabWidget(self)
+        tabs.setDocumentMode(True)
+        tabs.addTab(self.list_page, T("列表"))
+        self.rundown_panel = RundownPanel(self, tabs)
+        tabs.addTab(self.rundown_panel, T("节目单"))
+        # 时间线与节目单共用同一个“移动后顺延”开关，避免两处状态不一致。
+        self.rundown_panel.ripple_check.setChecked(self.arrange_ripple.isChecked())
+        self.rundown_panel.ripple_check.toggled.connect(self.arrange_ripple.setChecked)
+        self.arrange_ripple.toggled.connect(self.rundown_panel.ripple_check.setChecked)
+        self.conflict_page = self._build_conflict_page()
+        tabs.addTab(self.conflict_page, T("冲突"))
+        tabs.currentChanged.connect(self._bottom_tab_changed)
+        return tabs
 
-    def _build_arrange_page(self) -> QWidget:
-        """编排工作台骨架：时间线占位 + 列表；Phase 4c 再接入真实车道。"""
+    def _build_conflict_page(self) -> QWidget:
+        page = QWidget(self)
+        box = QVBoxLayout(page)
+        box.setContentsMargins(6, 4, 6, 4)
+        bar = QHBoxLayout()
+        self.conflict_summary = QLabel("", page)
+        self.conflict_summary.setStyleSheet("color:#8a94a6;")
+        bar.addWidget(self.conflict_summary, 1)
+        refresh = QPushButton(T("重新检查"), page)
+        refresh.clicked.connect(self._refresh_conflict_tab)
+        bar.addWidget(refresh)
+        box.addLayout(bar)
+        self.conflict_text = QPlainTextEdit(page)
+        self.conflict_text.setReadOnly(True)
+        self.conflict_text.setPlaceholderText(T("没有发现冲突。"))
+        box.addWidget(self.conflict_text, 1)
+        return page
+
+    def _bottom_tab_changed(self, index: int) -> None:
+        widget = self.bottom_tabs.widget(index)
+        if widget is self.rundown_panel:
+            self.rundown_panel.reload()
+        elif widget is self.conflict_page:
+            self._refresh_conflict_tab()
+
+    def _show_bottom_tab(self, key: str) -> None:
+        if not hasattr(self, "bottom_tabs"):
+            return
+        target = {"list": self.list_page, "rundown": self.rundown_panel,
+                  "conflict": self.conflict_page}.get(key, self.list_page)
+        index = self.bottom_tabs.indexOf(target)
+        if index >= 0 and self.bottom_tabs.currentIndex() != index:
+            self.bottom_tabs.setCurrentIndex(index)
+        self._set_bottom_visible(True)
+
+    def _set_bottom_visible(self, visible: bool) -> None:
+        if not hasattr(self, "bottom_tabs"):
+            return
+        visible = bool(visible)
+        was_visible = self.bottom_tabs.isVisible()
+        self.bottom_tabs.setVisible(visible)
+        if hasattr(self, "act_bottom_panel") and self.act_bottom_panel.isChecked() != visible:
+            self.act_bottom_panel.blockSignals(True)
+            self.act_bottom_panel.setChecked(visible)
+            self.act_bottom_panel.blockSignals(False)
+        if visible and not was_visible and hasattr(self, "main_split"):
+            total = self.main_split.height()
+            if total > 0:
+                self.main_split.setSizes([max(260, total - 240), 240])
+
+    def _refresh_conflict_tab(self) -> None:
+        if not hasattr(self, "conflict_text"):
+            return
+        issues = rundown.preflight(self.document)
+        segment_problems = rundown.segment_issues(self.document)
+        lines = []
+        if segment_problems:
+            lines.append(T("段落问题："))
+            for problem in segment_problems[:12]:
+                if problem.reason == "overlap":
+                    lines.append(T("  %s 与 %s 重叠")
+                                 % (problem.first.name or T("未命名"),
+                                    problem.second.name or T("未命名")))
+                elif problem.reason == "empty":
+                    lines.append(T("  段落 %s 时长为空")
+                                 % (problem.first.name or T("未命名")))
+                else:
+                    lines.append(T("  段落 %s 范围异常")
+                                 % (problem.first.name or T("未命名")))
+        if issues:
+            lines.append(T("车道冲突："))
+            reason_labels = {"same_lane": T("同车道重叠"), "covers": T("覆盖"),
+                             "aux": T("辅助车道"), "explicit_error": T("显式错误")}
+            for issue in issues[:20]:
+                lines.append(T("  %s 与 %s：%s–%s（%s）") % (
+                    issue.first.title or T("未命名"),
+                    issue.second.title or T("未命名"),
+                    docmod.format_tc(issue.start, self.document.fps),
+                    docmod.format_tc(issue.end, self.document.fps),
+                    reason_labels.get(issue.reason, issue.reason)))
+        if not lines:
+            lines.append(T("没有发现冲突。"))
+        self.conflict_text.setPlainText("\n".join(lines))
+        count = len(issues) + len(segment_problems)
+        index = self.bottom_tabs.indexOf(self.conflict_page)
+        if index >= 0:
+            self.bottom_tabs.setTabText(
+                index, T("冲突 (%d)") % count if count else T("冲突"))
+        self.conflict_summary.setText(
+            T("%d 条车道冲突 · %d 个段落问题") % (len(issues), len(segment_problems)))
+
+    def _build_timeline_page(self) -> QWidget:
+        """时间线常驻中央：插入面板 + 四车道；列表与详情在左侧/底部。"""
         page = QWidget(self)
         box = QVBoxLayout(page)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
         bar = QHBoxLayout()
-        bar.addWidget(QLabel(T("编排视图"), page))
-        self.arrange_filter_box = QComboBox(page)
-        self.arrange_filter_box.addItem(T("全部"), "all")
-        self.arrange_filter_box.addItem(T("字幕"), "cue")
-        self.arrange_filter_box.addItem(T("图文卡"), "card")
-        self.arrange_filter_box.currentIndexChanged.connect(self._arrange_filter_changed)
-        self.arrange_filter_box.setStyleSheet(
-            "QComboBox{background:#1a1f2b;color:#c7cedb;"
-            "border:1px solid #2b3140;padding:2px 6px;}"
-            "QComboBox QAbstractItemView{background:#1a1f2b;color:#c7cedb;}")
-        bar.addWidget(self.arrange_filter_box)
-        self.arrange_view_count = QLabel("", page)
-        self.arrange_view_count.setStyleSheet("color:#8a94a6;")
-        bar.addWidget(self.arrange_view_count)
+        bar.addWidget(QLabel(T("时间线"), page))
         self.arrange_ripple = QCheckBox(T("移动后顺延"), page)
         self.arrange_ripple.setToolTip(T("拖拽或改时间时，把本段后续内容一起平移。"))
         bar.addWidget(self.arrange_ripple)
         bar.addStretch(1)
+        hint = QLabel(T("单击选中 · 双击定位 · 滚轮缩放 · Shift+滚轮平移"), page)
+        hint.setStyleSheet("color:#8a94a6;")
+        bar.addWidget(hint)
         box.addLayout(bar)
 
-        self.arrange_tabs = QTabWidget(page)
-        self.arrange_tabs.setStyleSheet(
-            "QTabWidget::pane{border:1px solid #2b3140;background:#151922;}"
-            "QTabBar::tab{background:#202530;color:#c7cedb;padding:4px 12px;"
-            "border:1px solid #2b3140;border-bottom:none;}"
-            "QTabBar::tab:selected{background:#2f3b2f;color:#e6e9ef;}")
-        timeline = QWidget(self.arrange_tabs)
-        row = QHBoxLayout(timeline)
-        row.setContentsMargins(4, 4, 4, 4)
-        self.insert_palette = InsertPalette(docmod.insert_types(), timeline)
+        row = QHBoxLayout()
+        self.insert_palette = InsertPalette(docmod.insert_types(), page)
         self.insert_palette.setFixedWidth(132)
         self.insert_palette.setStyleSheet(
             "QListWidget{background:#1a1f2b;color:#c7cedb;"
@@ -1161,7 +1270,7 @@ class MainWindow(QMainWindow):
             "QListWidget::item:selected{background:#2f3b2f;color:#e6e9ef;}")
         self.insert_palette.itemDoubleClicked.connect(self._palette_insert)
         row.addWidget(self.insert_palette)
-        lane_box = QWidget(timeline)
+        lane_box = QWidget(page)
         tl = QVBoxLayout(lane_box)
         tl.setContentsMargins(4, 0, 0, 0)
         self.lane_timeline = LaneTimeline(lane_box)
@@ -1172,35 +1281,8 @@ class MainWindow(QMainWindow):
         self.lane_timeline.insertRequested.connect(self._timeline_insert)
         self.arrange_ripple.toggled.connect(self.lane_timeline.set_ripple)
         tl.addWidget(self.lane_timeline, 1)
-        hint = QLabel(T("单击选中 · 双击定位 · 滚轮缩放 · Shift+滚轮平移"), lane_box)
-        hint.setStyleSheet("color:#8a94a6;")
-        tl.addWidget(hint)
         row.addWidget(lane_box, 1)
-        self.arrange_tabs.addTab(timeline, T("时间线"))
-
-        list_page = QWidget(self.arrange_tabs)
-        list_box = QVBoxLayout(list_page)
-        list_box.setContentsMargins(0, 0, 0, 0)
-        self.arrange_table = QTableView(list_page)
-        self.arrange_table.setModel(self.model)
-        self.arrange_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.arrange_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.arrange_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.arrange_table.verticalHeader().setVisible(False)
-        self.arrange_table.setWordWrap(False)
-        self.arrange_table.horizontalHeader().setSectionResizeMode(
-            COL_TEXT, QHeaderView.Stretch)
-        for column in range(COL_TEXT):
-            self.arrange_table.horizontalHeader().setSectionResizeMode(
-                column, QHeaderView.ResizeToContents)
-        self.arrange_table.horizontalHeader().setSectionResizeMode(
-            COL_SEGMENT, QHeaderView.ResizeToContents)
-        self.arrange_table.selectionModel().selectionChanged.connect(
-            self._arrange_selection_changed)
-        self.arrange_table.doubleClicked.connect(self._arrange_table_double_clicked)
-        list_box.addWidget(self.arrange_table, 1)
-        self.arrange_tabs.addTab(list_page, T("列表"))
-        box.addWidget(self.arrange_tabs, 1)
+        box.addLayout(row, 1)
         return page
 
     def _install_keys(self) -> None:
@@ -1625,8 +1707,9 @@ class MainWindow(QMainWindow):
         self._update_title()
         if self._rundown_dialog is not None and self._rundown_dialog.isVisible():
             self._rundown_dialog.reload()
-        if self.rundown_dock.isVisible():
+        if self.rundown_panel.isVisible():
             self.rundown_panel.reload()
+        self._refresh_conflict_tab()
 
     def _fill_kind_box(self) -> None:
         """类型下拉 = 当前语言的内容类型（导语/正文/同期声/现场声…）。"""
@@ -1657,12 +1740,6 @@ class MainWindow(QMainWindow):
 
     def _view_filter_changed(self) -> None:
         self.view_filter = str(self.view_box.currentData() or "all")
-        if hasattr(self, "arrange_filter_box"):
-            index = self.arrange_filter_box.findData(self.view_filter)
-            if index >= 0:
-                self.arrange_filter_box.blockSignals(True)
-                self.arrange_filter_box.setCurrentIndex(index)
-                self.arrange_filter_box.blockSignals(False)
         # 过滤后隐藏的对象不能再被键盘/工具栏操作：清掉“当前对象”。
         self.current = -1
         self.current_card = -1
@@ -1671,6 +1748,22 @@ class MainWindow(QMainWindow):
         self._rebuild_table()
         self._update_cue_label()
         self._update_meta()
+        self._update_publish_action()
+
+    def _set_view_filter(self, key: str) -> None:
+        """镜头切换用：改筛选但保留当前对象，可恢复选中时自动恢复行。"""
+        key = key if key in ("all", "cue", "card") else "all"
+        self.view_filter = key
+        if hasattr(self, "view_box"):
+            index = self.view_box.findData(key)
+            if index >= 0 and self.view_box.currentIndex() != index:
+                self.view_box.blockSignals(True)
+                self.view_box.setCurrentIndex(index)
+                self.view_box.blockSignals(False)
+        self._rebuild_table()
+        self._update_cue_label()
+        self._update_meta()
+        self._update_publish_action()
 
     def _ensure_view(self, kind: str) -> None:
         """要让某类对象可见时自动切视图；避免“新建完看不见”。"""
@@ -1716,29 +1809,17 @@ class MainWindow(QMainWindow):
             self.table.blockSignals(True)
             self.table.clearSelection()
             self.table.blockSignals(False)
-        if hasattr(self, "arrange_table"):
-            self.arrange_table.blockSignals(True)
-            self.arrange_table.clearSelection()
-            if target is not None:
-                self.arrange_table.selectRow(target)
-            self.arrange_table.blockSignals(False)
         counts = [T("字幕 %d") % len(self.document.cues),
                   T("卡片 %d") % len(self.document.cards)]
         if self._external:
             counts.append(T("外部 %d") % len(self._external))
         self.view_count.setText(" · ".join(counts))
-        if hasattr(self, "arrange_view_count"):
-            self.arrange_view_count.setText(" · ".join(counts))
         if hasattr(self, "lane_timeline"):
             self.lane_timeline.set_document(self.document)
 
     def _update_segment_spans(self, *_args) -> None:
         """同一段落的连续行合并“段落”列，对象表按段落成组。"""
-        views = [self.table]
-        if hasattr(self, "arrange_table"):
-            views.append(self.arrange_table)
-        for view in views:
-            view.clearSpans()
+        self.table.clearSpans()
         if not self.document.segments:
             return
         rows = self.model.rows
@@ -1746,8 +1827,7 @@ class MainWindow(QMainWindow):
         for index in range(1, len(rows) + 1):
             if index == len(rows) or rows[index].segment_id != rows[start].segment_id:
                 if index - start > 1:
-                    for view in views:
-                        view.setSpan(start, COL_SEGMENT, index - start, 1)
+                    self.table.setSpan(start, COL_SEGMENT, index - start, 1)
                 start = index
 
     def select_cue(self, index: int) -> None:
@@ -1843,46 +1923,20 @@ class MainWindow(QMainWindow):
         rows = self.table.selectionModel().selectedRows()
         self._apply_selection(rows[0].row() if rows else -1)
 
-    def _arrange_selection_changed(self) -> None:
-        rows = self.arrange_table.selectionModel().selectedRows()
-        row = rows[0].row() if rows else -1
-        self._apply_selection(row)
-        if row >= 0:
-            self.table.blockSignals(True)
-            self.table.selectRow(row)
-            self.table.blockSignals(False)
-
-    def _arrange_filter_changed(self, _index: int) -> None:
-        key = self.arrange_filter_box.currentData() or "all"
-        index = self.view_box.findData(key)
-        if index >= 0 and self.view_box.currentIndex() != index:
-            self.view_box.setCurrentIndex(index)
-        elif self.view_filter != key:
-            self.view_filter = key
-            self._rebuild_table()
-        self._update_publish_action()
-
-    def _arrange_table_double_clicked(self, index) -> None:
-        row = index.row()
-        self._apply_selection(row)
-        if not (0 <= row < len(self._rows)):
-            return
-        kind, target = self._rows[row]
-        if kind == "cue":
-            self.set_workspace_mode("timing")
-            self.select_cue(target)
-        elif kind == "card":
-            self.edit_card_from_rundown(target)
-
     def _timeline_selected(self, kind: str, index: int) -> None:
         self.select_rundown_object(kind, index, follow=False)
 
     def _timeline_activated(self, kind: str, index: int) -> None:
         if kind == "cue":
-            self.set_workspace_mode("timing")
             self.select_rundown_object(kind, index, follow=True)
+            self._show_bottom_tab("list")
+            row = self._row_of_cue.get(index)
+            if row is not None:
+                self.table.scrollTo(self.model.index(row, 0))
+            self.table.setFocus()
         elif kind == "card":
             self.edit_card_from_rundown(index)
+            self._show_bottom_tab("list")
 
     def _timeline_insert(self, type_id: str, frame: int, lane: str) -> None:
         self.insert_type(type_id, frame=frame, lane=lane)
@@ -1959,8 +2013,6 @@ class MainWindow(QMainWindow):
                 self.lane_timeline.clear_selected()
         if row >= 0:
             self.table.scrollTo(self.table.model().index(row, 0))
-            if hasattr(self, "center_stack") and self.center_stack.currentWidget() is self.arrange_page:
-                self.arrange_table.scrollTo(self.model.index(row, 0))
         self._update_cue_label()
         self._update_meta()
         target = self._cue() if self.current >= 0 else None
@@ -3181,7 +3233,7 @@ class MainWindow(QMainWindow):
         self.player.pause()
         self.card_panel.kino = self.kino
         self.card_panel.current_frame = self._now_frames
-        self.card_panel.add_card()
+        self._focus_card(self.card_panel.add_card())
 
     def add_cue(self, start: int | None = None) -> None:
         self._snapshot()
@@ -3712,7 +3764,7 @@ class MainWindow(QMainWindow):
                 self._rebuild_table()
                 self.lane_timeline.set_selected("cue", index)
             else:
-                self.set_workspace_mode("timing")
+                self.set_lens("timing")
                 self.select_cue(index)
                 self.table.setFocus()
             self.statusBar().showMessage(
@@ -3734,63 +3786,72 @@ class MainWindow(QMainWindow):
                 if from_timeline:
                     index = next((position for position, card in enumerate(self.document.cards)
                                   if int(card.id) == int(card_id)), -1)
-                    if self.view_filter != before_filter:
-                        position = self.view_box.findData(before_filter)
-                        if position >= 0:
-                            self.view_box.setCurrentIndex(position)
                     self.current, self.current_card = -1, index
-                    self._rebuild_table()
+                    if self.view_filter != before_filter:
+                        self._set_view_filter(before_filter)
+                    else:
+                        self._rebuild_table()
                     if index >= 0:
                         self.lane_timeline.set_selected("card", index)
                 else:
-                    self.set_workspace_mode("graphics")
+                    self._focus_card(card_id)
                 self.statusBar().showMessage(T("已在当前位置新建%s") % label)
+
+    def _focus_card(self, card_id) -> None:
+        """新建卡片后切到对应镜头并选中，避免“建完看不见”。"""
+        if card_id is None:
+            return
+        index = next((position for position, card in enumerate(self.document.cards)
+                      if int(card.id) == int(card_id)), -1)
+        if index < 0:
+            return
+        lane = self.document.cards[index].lane_class or "overlay"
+        self.set_lens("graphics" if lane == "fullscreen" else "bars")
+        self._select_card(index)
 
     def _new_card(self, template_id: str) -> None:
         index = self.card_preset_box.findData(template_id)
         if index >= 0:
             self.card_preset_box.setCurrentIndex(index)
-        self.card_panel.add_card(template_id or "")
+        self._focus_card(self.card_panel.add_card(template_id or ""))
 
     def _new_card_default(self, _checked: bool = False) -> None:
-        self.card_panel.add_card(self.card_preset_box.currentData() or "")
+        self._focus_card(self.card_panel.add_card(self.card_preset_box.currentData() or ""))
 
-    def set_workspace_mode(self, mode: str) -> None:
-        """工作台：打轴 / 编排；图文是编排里的卡片筛选（保留 graphics 兼容别名）。"""
-        mode = mode if mode in ("timing", "arrange", "graphics") else "timing"
-        self.workspace_mode = mode
-        arrange = mode in ("arrange", "graphics")
-        self.act_workspace_timing.setChecked(not arrange)
-        self.act_workspace_arrange.setChecked(arrange)
-        if hasattr(self, "center_stack"):
-            self.center_stack.setCurrentWidget(
-                self.arrange_page if arrange else self.cue_page)
-        self.template_button.setVisible(not arrange)
-        self.card_new_button.setVisible(arrange)
-        self.more_button.setVisible(not arrange)
-        if arrange:
-            # 进入编排默认看全部车道；图文快捷入口仍直接落到卡片筛选。
-            key = "card" if mode == "graphics" else "all"
-        else:
-            key = "cue"
-        box_index = self.arrange_filter_box.findData(key)
-        if box_index >= 0:
-            self.arrange_filter_box.blockSignals(True)
-            self.arrange_filter_box.setCurrentIndex(box_index)
-            self.arrange_filter_box.blockSignals(False)
-        index = self.view_box.findData(key)
-        if index >= 0 and self.view_filter != key:
-            self.view_box.setCurrentIndex(index)
-        elif self.view_filter != key:
-            self.view_filter = key
-            self._rebuild_table()
-        if arrange and self.view_filter == "card" and self.document.cards \
-                and self.current_card < 0:
-            self._select_card(0)
-        elif mode == "timing" and self.document.cues and self.current < 0:
-            self.select_cue(0)
+    def set_lens(self, lens: str) -> None:
+        """镜头是时间线之上的滤镜：只改强调、插入面板、底部默认页与发布默认值。"""
+        lens = lens if lens in LENS_ORDER else "timing"
+        self.lens = lens
+        self.workspace_mode = {"timing": "timing", "graphics": "graphics",
+                               "bars": "graphics", "publish": "arrange"}[lens]
+        action = getattr(self, "lens_actions", {}).get(lens)
+        if action is not None and not action.isChecked():
+            action.setChecked(True)
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_emphasis(LENS_EMPHASIS[lens])
+        if hasattr(self, "insert_palette"):
+            self.insert_palette.set_filter(LENS_PALETTE[lens])
+        self._set_view_filter(LENS_FILTER[lens])
+        card_lens = lens in ("graphics", "bars")
+        if hasattr(self, "template_button"):
+            # 工具栏里的 QWidgetAction 必须一起隐藏，否则 QToolBar 会把控件重新显示。
+            show_template = lens == "timing"
+            show_more = lens in ("timing", "publish")
+            self.template_action.setVisible(show_template)
+            self.card_new_action.setVisible(card_lens)
+            self.more_action.setVisible(show_more)
+            self.template_button.setVisible(show_template)
+            self.card_new_button.setVisible(card_lens)
+            self.more_button.setVisible(show_more)
+        if hasattr(self, "bottom_tabs"):
+            self._show_bottom_tab(LENS_BOTTOM[lens])
         self._update_publish_action()
         self.statusBar().showMessage("")
+
+    def set_workspace_mode(self, mode: str) -> None:
+        """兼容旧调用：timing→打轴，graphics→图文，arrange→发布。"""
+        self.set_lens({"timing": "timing", "graphics": "graphics",
+                       "arrange": "publish"}.get(mode, "timing"))
 
     def _update_timeline_actions(self) -> None:
         if not hasattr(self, "act_takeover"):
@@ -3807,14 +3868,23 @@ class MainWindow(QMainWindow):
     def _update_publish_action(self) -> None:
         if not hasattr(self, "act_publish"):
             return
-        if self.workspace_mode == "graphics" or (
-                self.workspace_mode == "arrange" and self.view_filter == "card"):
+        if self.lens == "publish":
+            if self.view_filter == "cue":
+                count = sum(1 for cue in self.document.cues
+                            if cue.duration() > 0 and cue.text.strip())
+                self.act_publish.setText(T("发布字幕（%d）") % count)
+                self.act_publish.setToolTip(T("仅发布字幕"))
+            elif self.view_filter == "card":
+                count = len(self.document.timed_cards())
+                self.act_publish.setText(T("发布图文卡（%d）") % count)
+                self.act_publish.setToolTip(T("仅发布图文卡"))
+            else:
+                self.act_publish.setText(T("发布全部"))
+                self.act_publish.setToolTip(T("发布字幕与图文卡"))
+        elif self.lens in ("graphics", "bars"):
             count = len(self.document.timed_cards())
             self.act_publish.setText(T("发布图文卡（%d）") % count)
             self.act_publish.setToolTip(T("仅发布图文卡"))
-        elif self.workspace_mode == "arrange" and self.view_filter != "cue":
-            self.act_publish.setText(T("发布全部"))
-            self.act_publish.setToolTip(T("发布字幕与图文卡"))
         else:
             count = sum(1 for cue in self.document.cues
                         if cue.duration() > 0 and cue.text.strip())
@@ -3848,10 +3918,10 @@ class MainWindow(QMainWindow):
                    segment: int | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
         if scope is None:
-            if self.workspace_mode == "graphics":
-                scope = "card"
-            elif self.workspace_mode == "arrange":
+            if self.lens == "publish":
                 scope = {"cue": "subtitle", "card": "card"}.get(self.view_filter, "all")
+            elif self.lens in ("graphics", "bars"):
+                scope = "card"
             else:
                 scope = "subtitle"
         if not self._connect():

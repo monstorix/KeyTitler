@@ -45,23 +45,55 @@ SEG_CURRENT = QColor("#2f3b2f")
 
 
 class InsertPalette(QListWidget):
-    """编排页左侧的类型面板；拖到时间线即在落点新建。"""
+    """编排页左侧的类型面板；拖到时间线即在落点新建。
+
+    镜头只过滤这里显示的类型，不改变“+ 新建”菜单与数据模型。
+    """
 
     def __init__(self, entries, parent=None):
         super().__init__(parent)
+        self.entries = list(entries or [])
+        self.groups: tuple = ()
         self.setDragEnabled(True)
         self.setDragDropMode(QAbstractItemView.DragOnly)
         self.setDefaultDropAction(Qt.CopyAction)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
-        last_family = None
-        for entry in entries or []:
-            family = str(entry.get("family") or "")
+        self._populate()
+
+    @staticmethod
+    def group_of(entry) -> str:
+        """cue=字幕；bar=叠加条；graphic=全屏图文。"""
+        family = str(entry.get("family") or "")
+        if family == "cue":
+            return "cue"
+        template = str(entry.get("template") or "")
+        if template in ("lower_third", "news_bar", "nameplate"):
+            return "bar"
+        if template in ("announcement", "credits", "pages"):
+            return "graphic"
+        lane = str(entry.get("lane_class") or "")
+        return "bar" if lane in ("overlay", "aux") else "graphic"
+
+    def set_filter(self, groups=None) -> None:
+        groups = tuple(groups or ())
+        if groups == self.groups:
+            return
+        self.groups = groups
+        self._populate()
+
+    def _populate(self) -> None:
+        self.clear()
+        last_group = None
+        for entry in self.entries:
+            group = self.group_of(entry)
+            if self.groups and group not in self.groups:
+                continue
             label = T(str(entry.get("label") or entry.get("id") or ""))
-            if last_family is not None and family != last_family:
+            if last_group is not None and group != last_group:
                 separator = QListWidgetItem("—")
                 separator.setFlags(Qt.NoItemFlags)
                 self.addItem(separator)
-            last_family = family
+            last_group = group
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, str(entry.get("id") or ""))
             item.setToolTip(T("拖到时间线落点新建：%s") % label)
@@ -112,6 +144,7 @@ class LaneTimeline(QWidget):
         self._snap_line = None
         self.snap_points: list = []
         self.ripple = False
+        self.emphasis: tuple = ()
         self.setMinimumHeight(180)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -174,6 +207,14 @@ class LaneTimeline(QWidget):
 
     def set_ripple(self, enabled: bool) -> None:
         self.ripple = bool(enabled)
+
+    def set_emphasis(self, lanes=None) -> None:
+        """镜头强调：空表示全部正常；其余车道淡化但不隐藏。"""
+        self.emphasis = tuple(lanes or ())
+        self.update()
+
+    def _lane_active(self, lane: str) -> bool:
+        return not self.emphasis or lane in self.emphasis
 
     def set_snap_points(self, times) -> None:
         """语音段起点（秒），由主界面从波形同步过来。"""
@@ -269,8 +310,8 @@ class LaneTimeline(QWidget):
 
     def _lane_height(self) -> int:
         top = self.SEG_H + self.RULER_H
-        # 车道保持紧凑；多出来的高度留给后续的检查器/详情区。
-        return max(26, min(44, (self.height() - top - 4) // 4))
+        # 车道随高度伸展但不过高；多出来的空间留给后续的检查器/详情区。
+        return max(26, min(64, (self.height() - top - 4) // 4))
 
     def _item_rect(self, item, start=None, end=None, lane=None) -> QRectF:
         row = LANE_INDEX.get(lane or item.lane_class, 0)
@@ -294,7 +335,9 @@ class LaneTimeline(QWidget):
         lane_h = self._lane_height()
         lane_top = self.SEG_H + self.RULER_H
         painter.setFont(self._font(9))
-        for row, (_lane, label) in enumerate(LANE_ROWS):
+        for row, (lane, label) in enumerate(LANE_ROWS):
+            active = self._lane_active(lane)
+            painter.setOpacity(1.0 if active else 0.38)
             y = lane_top + row * lane_h
             painter.fillRect(QRectF(0, y, self.width(), lane_h),
                              LANE_ALT if row % 2 else LANE_BG)
@@ -303,6 +346,7 @@ class LaneTimeline(QWidget):
             painter.setPen(MUTED)
             painter.drawText(QRectF(6, y, self.HEADER_W - 8, lane_h),
                              Qt.AlignVCenter | Qt.AlignLeft, label)
+            painter.setOpacity(1.0)
 
         for item in self.items:
             preview = self._preview if self._preview and self._preview[0] is item else None
@@ -314,11 +358,15 @@ class LaneTimeline(QWidget):
             rect.setRight(min(rect.right(), self.width() - 2))
             if rect.width() < 1:
                 continue
+            # 非强调车道淡化；选中对象始终清晰，避免“选中了却像没选”。
+            active = self._lane_active(item.lane_class) \
+                or self._key(item) == self.selected_key
+            opacity = 1.0 if active else 0.32
             if preview:
-                painter.setOpacity(0.68)
+                opacity *= 0.68
+            painter.setOpacity(opacity)
             self._paint_item(painter, item, rect)
-            if preview:
-                painter.setOpacity(1.0)
+            painter.setOpacity(1.0)
 
         px = self._x(self.playhead, left, span)
         if self.HEADER_W <= px <= self.width():
