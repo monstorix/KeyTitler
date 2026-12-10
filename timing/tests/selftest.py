@@ -2154,7 +2154,11 @@ def test_rundown_tab():
     application.processEvents()
     window._refresh_all()
     application.processEvents()
-    check("底部面板默认展开打轴列表",
+    check("底部面板默认收起", window.bottom_tabs.isHidden(),
+          window.bottom_tabs.isHidden())
+    window.act_bottom_panel.setChecked(True)
+    application.processEvents()
+    check("底部面板可展开列表",
           window.bottom_tabs.isVisible()
           and window.bottom_tabs.currentWidget() is window.list_page,
           (window.bottom_tabs.isVisible(), window.bottom_tabs.currentWidget()))
@@ -3297,6 +3301,52 @@ def test_timeline_canvas_shell():
     canvas_width = max(1, window.canvas_row.width())
     check("时间线占画布主要宽度", timeline_width >= canvas_width * 0.8,
           (timeline_width, canvas_width))
+    window.set_lens("publish")
+    application.processEvents()
+    check("切镜头不展开底部面板", window.bottom_tabs.isHidden(),
+          window.bottom_tabs.isHidden())
+    window.set_lens("timing")
+    application.processEvents()
+    height_before = window.timeline_page.height()
+    window.act_bottom_panel.setChecked(True)
+    application.processEvents()
+    check("底部面板浮层不挤压时间线",
+          window.bottom_tabs.isVisible()
+          and window.timeline_page.height() == height_before,
+          (window.bottom_tabs.isVisible(), window.timeline_page.height(),
+           height_before))
+    page_height = window.timeline_page.height()
+    check("显式打开默认半屏抽屉",
+          0.4 <= window.bottom_drawer.height() / page_height <= 0.6,
+          (window.bottom_drawer.height(), page_height))
+    window._bottom_drag_to(page_height - 8 - int(page_height * 0.42))
+    window._bottom_drag_finished()
+    application.processEvents()
+    check("拖拽可调整抽屉高度",
+          abs(window.bottom_drawer.height() - page_height * 0.42) <= 32,
+          (window.bottom_drawer.height(), page_height))
+    window._toggle_bottom_height()
+    application.processEvents()
+    check("抽屉可展开到大屏",
+          window.bottom_drawer.height() / page_height >= 0.65,
+          (window.bottom_drawer.height(), page_height))
+    check("大屏抽屉为预览让位", window.preview_pip.isHidden(),
+          window.preview_pip.isHidden())
+    window._toggle_bottom_height()
+    application.processEvents()
+    check("抽屉可回到紧凑档",
+          window.bottom_drawer.height() / page_height <= 0.4,
+          (window.bottom_drawer.height(), page_height))
+    window.act_bottom_panel.setChecked(False)
+    application.processEvents()
+    check("收起抽屉后预览恢复", not window.preview_pip.isHidden(),
+          window.preview_pip.isHidden())
+    window._show_bottom_tab("list")
+    application.processEvents()
+    check("显式重新打开至少半屏",
+          window.bottom_drawer.height() / page_height >= 0.4,
+          (window.bottom_drawer.height(), page_height))
+    window.act_bottom_panel.setChecked(False)
 
     window.document.cues = [docmod.Cue(uid=1, start=0, end=25, text="第一句")]
     window._refresh_all()
@@ -3379,6 +3429,8 @@ def test_inline_cue_edit():
     check("双击字幕浮出内联编辑框",
           editor is not None and editor.text() == "原句",
           None if editor is None else editor.text())
+    check("内联编辑不展开底部面板", window.bottom_tabs.isHidden(),
+          window.bottom_tabs.isHidden())
     editor.setText("新句")
     editor._finish(False)
     application.processEvents()

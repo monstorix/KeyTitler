@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QEventLoop, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QEventLoop, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage,
                           QCursor, QKeySequence, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
@@ -569,6 +569,81 @@ class InlineCueEdit(QLineEdit):
         self.deleteLater()
 
 
+class DrawerHandle(QWidget):
+    """底部抽屉顶部的拖拽条：拖动改高度，双击在紧凑/大屏间切换。"""
+
+    dragged = Signal(int)        # 抽屉顶边在父控件坐标系里的目标 y
+    dragFinished = Signal()
+    toggled = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(8)
+        self.setCursor(Qt.SizeVerCursor)
+        self.setToolTip(T("拖动调整高度；双击切换紧凑/大屏"))
+        self._press_y = None
+        self._start_top = 0
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#171b25"))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#4a5365"))
+        painter.drawRoundedRect(
+            QRectF(self.width() / 2 - 22, 2, 44, 3), 1.5, 1.5)
+        painter.end()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._press_y = event.globalPosition().y()
+            self._start_top = self.parentWidget().y()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._press_y is not None:
+            delta = event.globalPosition().y() - self._press_y
+            self.dragged.emit(int(self._start_top + delta))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._press_y is not None:
+            self._press_y = None
+            self.dragFinished.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.toggled.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+class BottomDrawer(QWidget):
+    """可伸缩底部抽屉：顶部拖拽条 + 列表/节目单/发布/参数页签。"""
+
+    def __init__(self, parent, tabs: QTabWidget):
+        super().__init__(parent)
+        self.setObjectName("bottom_drawer")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(
+            "#bottom_drawer{background:#14171d;border:1px solid #2b3140;border-radius:6px;}")
+        self.handle = DrawerHandle(self)
+        self.tabs = tabs
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.handle)
+        box.addWidget(tabs, 1)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -595,6 +670,8 @@ class MainWindow(QMainWindow):
         self._lens_bottom = {}
         self._lens_switching = False
         self._pip_moved = False
+        self._pip_hidden_for_drawer = False
+        self._bottom_height = None      # 用户拖过/切过之后的高度；None 表示默认半屏
         self._selection_restoring = False
         self._inline_edit = None
         self._inline_index = -1
@@ -885,9 +962,9 @@ class MainWindow(QMainWindow):
         self.more_action = bar.addWidget(more)
         self.act_bottom_panel = QAction(T("底部面板"), self)
         self.act_bottom_panel.setCheckable(True)
-        self.act_bottom_panel.setChecked(True)
+        self.act_bottom_panel.setChecked(False)
         self.act_bottom_panel.setShortcut(QKeySequence("Ctrl+Shift+B"))
-        self.act_bottom_panel.setToolTip(T("显示或收起列表、节目单与冲突"))
+        self.act_bottom_panel.setToolTip(T("显示或收起列表、节目单、发布与参数"))
         self.act_bottom_panel.setIcon(themed_icon("view-bottom-pane", "view-split-top-bottom"))
         self.act_bottom_panel.toggled.connect(self._set_bottom_visible)
         bar.addAction(self.act_bottom_panel)
@@ -1269,22 +1346,20 @@ class MainWindow(QMainWindow):
         row_box.setSpacing(0)
         row_box.addWidget(self.rail)
         row_box.addWidget(self.canvas_split, 1)
-        self.main_split = QSplitter(Qt.Vertical, self)
-        self.main_split.addWidget(self.canvas_row)
         self.bottom_tabs = self._build_bottom_tabs()
-        self.main_split.addWidget(self.bottom_tabs)
-        self.main_split.setStretchFactor(0, 4)
-        self.main_split.setStretchFactor(1, 1)
-        self.main_split.setCollapsible(0, False)
-        self.main_split.setCollapsible(1, True)
-        self.main_split.setSizes([560, 200])
-        self.setCentralWidget(self.main_split)
+        self.bottom_drawer = BottomDrawer(self.timeline_page, self.bottom_tabs)
+        self.bottom_drawer.handle.dragged.connect(self._bottom_drag_to)
+        self.bottom_drawer.handle.dragFinished.connect(self._bottom_drag_finished)
+        self.bottom_drawer.handle.toggled.connect(self._toggle_bottom_height)
+        self.setCentralWidget(self.canvas_row)
+        self._set_bottom_visible(False)
         self.statusBar().showMessage(T("就绪"), 5000)
         QTimer.singleShot(0, self._place_preview_pip)
+        QTimer.singleShot(0, self._place_bottom_panel)
 
     def _build_bottom_tabs(self) -> QTabWidget:
-        """底部可折叠区：列表 / 节目单 / 发布 / 参数，共用同一份文档。"""
-        tabs = QTabWidget(self)
+        """底部浮层：列表 / 节目单 / 发布 / 参数，叠在时间线上而非挤压其高度。"""
+        tabs = QTabWidget(self.timeline_page)
         tabs.setDocumentMode(True)
         tabs.addTab(self.list_page, T("列表"))
         self.rundown_panel = RundownPanel(self, tabs)
@@ -1297,6 +1372,24 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.conflict_page, T("发布"))
         self.params_page = self._build_params_page()
         tabs.addTab(self.params_page, T("参数"))
+        corner = QWidget(tabs)
+        corner_box = QHBoxLayout(corner)
+        corner_box.setContentsMargins(0, 0, 4, 0)
+        corner_box.setSpacing(2)
+        expand = QToolButton(corner)
+        expand.setText(T("展开"))
+        expand.setAutoRaise(True)
+        expand.setToolTip(T("展开或还原底部面板"))
+        expand.clicked.connect(self._toggle_bottom_height)
+        self.bottom_expand = expand
+        corner_box.addWidget(expand)
+        close = QToolButton(corner)
+        close.setText("×")
+        close.setAutoRaise(True)
+        close.setToolTip(T("收起底部面板"))
+        close.clicked.connect(lambda: self._set_bottom_visible(False))
+        corner_box.addWidget(close)
+        tabs.setCornerWidget(corner, Qt.TopRightCorner)
         tabs.currentChanged.connect(self._bottom_tab_changed)
         return tabs
 
@@ -1435,6 +1528,21 @@ class MainWindow(QMainWindow):
             return "params"
         return "list"
 
+    def _select_bottom_tab(self, key: str) -> None:
+        """只切换页签，不展开底部面板；镜头切换不再挤压时间线。"""
+        if not hasattr(self, "bottom_tabs"):
+            return
+        target = {"list": self.list_page, "rundown": self.rundown_panel,
+                  "conflict": self.conflict_page, "params": self.params_page}.get(
+                      key, self.list_page)
+        index = self.bottom_tabs.indexOf(target)
+        if index >= 0 and self.bottom_tabs.currentIndex() != index:
+            self._lens_switching = True
+            try:
+                self.bottom_tabs.setCurrentIndex(index)
+            finally:
+                self._lens_switching = False
+
     def _show_bottom_tab(self, key: str) -> None:
         if not hasattr(self, "bottom_tabs"):
             return
@@ -1444,22 +1552,107 @@ class MainWindow(QMainWindow):
         index = self.bottom_tabs.indexOf(target)
         if index >= 0 and self.bottom_tabs.currentIndex() != index:
             self.bottom_tabs.setCurrentIndex(index)
+        was_hidden = self.bottom_drawer.isHidden()
         self._set_bottom_visible(True)
+        parent = self.bottom_drawer.parentWidget()
+        if was_hidden and parent is not None:
+            low, high = self._bottom_limits()
+            half = parent.height() // 2
+            if self.bottom_drawer.height() < half:
+                self._bottom_height = max(low, min(high, half))
+                self._place_bottom_panel()
+                self._place_preview_pip()
 
     def _set_bottom_visible(self, visible: bool) -> None:
-        if not hasattr(self, "bottom_tabs"):
+        if not hasattr(self, "bottom_drawer"):
             return
         visible = bool(visible)
-        was_visible = self.bottom_tabs.isVisible()
+        self.bottom_drawer.setVisible(visible)
         self.bottom_tabs.setVisible(visible)
         if hasattr(self, "act_bottom_panel") and self.act_bottom_panel.isChecked() != visible:
             self.act_bottom_panel.blockSignals(True)
             self.act_bottom_panel.setChecked(visible)
             self.act_bottom_panel.blockSignals(False)
-        if visible and not was_visible and hasattr(self, "main_split"):
-            total = self.main_split.height()
-            if total > 0:
-                self.main_split.setSizes([max(260, total - 240), 240])
+        if visible:
+            self._place_bottom_panel()
+            self.bottom_drawer.raise_()
+        self._place_preview_pip()
+
+    def _bottom_limits(self) -> tuple[int, int]:
+        """抽屉高度的下限/上限：上限给时间线留出传输条与波形。"""
+        parent = self.bottom_drawer.parentWidget() if hasattr(self, "bottom_drawer") else None
+        if parent is None:
+            return 200, 300
+        max_height = max(200, parent.height() - 140)
+        return min(200, max_height), max_height
+
+    def _place_bottom_panel(self) -> None:
+        if not hasattr(self, "bottom_drawer"):
+            return
+        parent = self.bottom_drawer.parentWidget()
+        if parent is None:
+            return
+        low, high = self._bottom_limits()
+        desired = self._bottom_height
+        if desired is None:
+            desired = parent.height() // 2
+        height = max(low, min(high, int(desired)))
+        width = max(320, parent.width() - 16)
+        self.bottom_drawer.setGeometry(
+            8, max(8, parent.height() - height - 8), width, height)
+        self._sync_bottom_expand()
+
+    def _sync_bottom_expand(self) -> None:
+        """角上的展开按钮在大屏档显示“还原”。"""
+        if not hasattr(self, "bottom_expand"):
+            return
+        parent = self.bottom_drawer.parentWidget()
+        tall = parent is not None \
+            and self.bottom_drawer.height() >= int(parent.height() * 0.65)
+        self.bottom_expand.setText(T("还原") if tall else T("展开"))
+
+    def _bottom_drag_to(self, top: int) -> None:
+        """跟随拖拽条调整高度；拖动中不吸附，松手再吸附到档位。"""
+        if self.bottom_drawer.isHidden():
+            return
+        parent = self.bottom_drawer.parentWidget()
+        if parent is None:
+            return
+        low, high = self._bottom_limits()
+        height = max(low, min(high, parent.height() - 8 - int(top)))
+        self._bottom_height = height
+        self._place_bottom_panel()
+        self._place_preview_pip()
+
+    def _bottom_drag_finished(self) -> None:
+        """松手吸附到 1/3、1/2、4/5 三档中最近的一档。"""
+        if self.bottom_drawer.isHidden():
+            return
+        parent = self.bottom_drawer.parentWidget()
+        if parent is None:
+            return
+        low, high = self._bottom_limits()
+        current = self.bottom_drawer.height()
+        candidates = [int(parent.height() * ratio) for ratio in (1 / 3, 0.5, 0.8)]
+        nearest = min(candidates, key=lambda value: abs(value - current))
+        if abs(nearest - current) <= 28:
+            self._bottom_height = max(low, min(high, nearest))
+        self._place_bottom_panel()
+        self._place_preview_pip()
+
+    def _toggle_bottom_height(self) -> None:
+        """在紧凑（1/3）与大屏（4/5）之间切换。"""
+        if not hasattr(self, "bottom_drawer") or self.bottom_drawer.isHidden():
+            return
+        parent = self.bottom_drawer.parentWidget()
+        if parent is None:
+            return
+        low, high = self._bottom_limits()
+        tall = int(parent.height() * 0.8)
+        compact = int(parent.height() / 3)
+        target = compact if self.bottom_drawer.height() >= int(parent.height() * 0.65) else tall
+        self._bottom_height = max(low, min(high, target))
+        self._place_bottom_panel()
         self._place_preview_pip()
 
     def _set_palette_visible(self, visible: bool) -> None:
@@ -1501,6 +1694,8 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "preview_pip"):
             return
         visible = bool(visible)
+        if not visible:
+            self._pip_hidden_for_drawer = False
         self.preview_pip.setVisible(visible)
         if visible:
             self._place_preview_pip()
@@ -1525,14 +1720,26 @@ class MainWindow(QMainWindow):
         self._place_preview_pip()
 
     def _place_preview_pip(self) -> None:
-        """悬浮预览默认贴时间线右上角；拖动后只做边界夹取。"""
+        """悬浮预览默认贴时间线右下角；抽屉展开时让到抽屉上方。"""
         if not hasattr(self, "preview_pip") or not hasattr(self, "timeline_page"):
             return
         parent = self.preview_pip.parentWidget()
         if parent is None:
             return
+        bottom = parent.height()
+        if hasattr(self, "bottom_drawer") and self.bottom_drawer.isVisible():
+            bottom = self.bottom_drawer.y()
+        if bottom - self.preview_pip.height() - 12 < 8:
+            if not self.preview_pip.isHidden():
+                self._pip_hidden_for_drawer = True
+                self.preview_pip.hide()
+        elif getattr(self, "_pip_hidden_for_drawer", False):
+            self._pip_hidden_for_drawer = False
+            if not hasattr(self, "act_preview_pip") or self.act_preview_pip.isChecked():
+                self.preview_pip.show()
+                self.preview_pip.raise_()
         max_x = max(8, parent.width() - self.preview_pip.width() - 12)
-        max_y = max(8, parent.height() - self.preview_pip.height() - 12)
+        max_y = max(8, bottom - self.preview_pip.height() - 12)
         if not getattr(self, "_pip_moved", False):
             self.preview_pip.move(max_x, max_y)
         else:
@@ -1540,6 +1747,7 @@ class MainWindow(QMainWindow):
                 min(max(8, self.preview_pip.x()), max_x),
                 min(max(8, self.preview_pip.y()), max_y))
         self._place_palette()
+        self._place_bottom_panel()
 
     def _place_palette(self) -> None:
         if not hasattr(self, "insert_palette") or self.insert_palette.isHidden():
@@ -2442,7 +2650,6 @@ class MainWindow(QMainWindow):
             self.table.setFocus()
         elif kind == "card":
             self.edit_card_from_rundown(index)
-            self._show_bottom_tab("list")
 
     def _timeline_inline_edit(self, kind: str, index: int, rect) -> None:
         """单句字幕块双击：在块上浮出单行编辑框；多句 run 仍走底部列表。"""
@@ -2451,7 +2658,6 @@ class MainWindow(QMainWindow):
         self._close_inline_edit(commit=True)
         cue = self.document.cues[index]
         self.select_rundown_object("cue", index, follow=False)
-        self._show_bottom_tab("list")
         editor = InlineCueEdit(cue.text.replace("\n", " "), self.lane_timeline)
         line = rect.toRect() if hasattr(rect, "toRect") else rect
         max_width = max(80, self.lane_timeline.width() - LaneTimeline.HEADER_W - 8)
@@ -4423,12 +4629,8 @@ class MainWindow(QMainWindow):
             self.card_new_button.setVisible(card_lens)
             self.more_button.setVisible(show_more)
         if hasattr(self, "bottom_tabs"):
-            self._lens_switching = True
-            try:
-                self._show_bottom_tab(
-                    self._lens_bottom.get(lens, LENS_BOTTOM[lens]))
-            finally:
-                self._lens_switching = False
+            self._select_bottom_tab(
+                self._lens_bottom.get(lens, LENS_BOTTOM[lens]))
         self._update_publish_action()
         self.statusBar().showMessage("")
 
