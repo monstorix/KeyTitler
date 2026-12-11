@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **999** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1005** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   999 项无界面自检（FakeKino）
+  tests/selftest.py                   1005 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -197,7 +197,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 999 项，全绿才提交
+python3 -B tests/selftest.py           # 1005 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -356,7 +356,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 999 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 1005 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -365,7 +365,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-10 · Phase 5/6/7 单壳、时间线画布与底部浮层）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉完成；`cd timing && python3 -B tests/selftest.py` 999 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）完成；`cd timing && python3 -B tests/selftest.py` 1005 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -455,9 +455,16 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   140px”之间拖动，松手吸附到 1/3、1/2、4/5 三档；显式打开默认半屏；双击拖拽条或
   角上「展开 / 还原」按钮在紧凑/大屏间切换；抽屉高过半屏时悬浮预览自动上移，放不下则暂时隐藏，
   收起或回到紧凑档后恢复；自检 992→999。
+- 同日 Phase 7c（宿主兼容预检，Kinoklip 1.16.8）：识别 Single File（`.kinoklip`）工程与
+  离线媒体，「获取时间轴声音」前阻断并提示改存 Linked / 重链素材；`session.info` 的
+  `unsaved` 进入宿主上下文，未保存工程发布前二次确认；同步对话框在声音不可用时禁用
+  声音选项；自检 999→1005。
 - 同日 UI 研判结论：主界面从「打轴 / 编排」两页切换收敛为「一个时间线 + 四镜头滤镜」；
   图文与条仍是 Card（按 lane/template 分组），不新增数据模型。
 - 关键入口：
+  - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
+  - `timing/titlefx_timing/hostctx.py`：`parse` 的 `unsaved`；
+  - `timing/titlefx_timing/timeline_sync.py`：`_update_summary` 的声音可用性门禁；
   - `timing/titlefx_timing/rundowndlg.py`：`FramesDialog`、`set_entry_time`、
     `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`、
     `RundownDialog`（独立窗口外壳）、`ConflictDialog.move_entry / change_lane /
@@ -486,7 +493,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   1. UI 手动复验：在节目单冲突面板实际点「改时间/换车道/确认覆盖」后发布，确认宿主剪辑、
      轨道占用与撤销步数；本轮已用等价文档动作 + 真机发布覆盖主链路；
   2. 可选：冲突面板补 ID/车道列、保存前提示段落重叠（当前只阻断发布）；
-  3. Phase 7b 已完成（底部抽屉可拖拽、三档吸附、默认半屏、预览自动让位）；
-     下一步：真机手动复验发布检查页与抽屉拖拽手感，补 `lane_slots` 设置界面，
-     可选补保存前重叠提示与更多空状态。
+  3. Phase 7c 已完成（Single File/离线媒体/未保存工程预检）；
+     下一步：真机验证 Single File 阻断与 Linked 改存流程，修多时间线 fps/duration，
+     补 `lane_slots` 设置界面，可选补保存前重叠提示与更多空状态。
 - 注意：不要凭本文件认定提交状态，接续前先看 `git status` 与 `git log`。

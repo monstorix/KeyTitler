@@ -19,6 +19,7 @@ import subprocess
 import wave
 from dataclasses import dataclass, field
 
+from .i18n import T
 from .kino import KinoError
 
 try:
@@ -58,6 +59,8 @@ class Timeline:
     solo: set = field(default_factory=set)
     timelines: int = 0      # 工程里有几条时间线（>1 时提醒：clip.list 只看当前活动的那条）
     path: str = ""          # 工程文件路径（用来给文档取默认名字）
+    single_file: bool = False   # Kinoklip 1.16.8 的 .kinoklip 单文件工程：媒体在容器里
+    offline: list = field(default_factory=list)  # 时间线用到、但宿主标为离线的媒体路径
 
     def usable(self) -> list:
         """去掉静音轨/未独奏轨/关掉的片段。"""
@@ -80,6 +83,21 @@ def read(kino) -> Timeline:
     if durations:
         timeline.frames = durations[0]
 
+    media_items = kino.media_list() or []
+    media_paths = {}
+    offline_paths = set()
+    for item in media_items:
+        path = str(item.get("path") or "")
+        if not path:
+            continue
+        media_paths[str(item.get("id"))] = path
+        if item.get("offline"):
+            offline_paths.add(path)
+    # 单文件工程的媒体在 ".kinoklip" 容器里，路径只是宿主内部的虚拟路径。
+    timeline.single_file = (str(timeline.path).lower().endswith(".kinoklip")
+                            or any(".kinoklip/" in path.replace("\\", "/").lower()
+                                   for path in media_paths.values()))
+
     video_tracks = []
     for track in kino.track_list():
         name = track.get("track")
@@ -94,11 +112,6 @@ def read(kino) -> Timeline:
             timeline.muted.add(name)
         if track.get("solo"):
             timeline.solo.add(name)
-
-    paths = {}
-    for item in kino.media_list():
-        if item.get("path"):
-            paths[str(item.get("id"))] = item["path"]
 
     # 标题候选也在这里预读：同步对话框不再单独发 track/clip 命令。
     for track in video_tracks:
@@ -117,9 +130,11 @@ def read(kino) -> Timeline:
         track = clip.get("track") or ""
         if not track.startswith("A"):
             continue
-        media = paths.get(str(clip.get("mediaId")))
+        media = media_paths.get(str(clip.get("mediaId")))
         if not media:
             continue
+        if media in offline_paths:
+            timeline.offline.append(media)
         timeline.spans.append(Span(
             track=track,
             start=int(clip.get("start") or 0),
@@ -132,7 +147,31 @@ def read(kino) -> Timeline:
             enabled=bool(clip.get("enabled", True)),
             media=media))
         timeline.frames = max(timeline.frames, timeline.spans[-1].start + timeline.spans[-1].duration)
+    timeline.offline = sorted(set(timeline.offline))
     return timeline
+
+
+def compat_problem(cut: Timeline) -> str:
+    """打轴前的宿主兼容检查；返回给用户看的阻断原因，空串表示可用。"""
+    if cut.single_file:
+        return T("这是 Single File（.kinoklip）工程：媒体装在工程容器里，打轴台读不到音频。\n\n"
+                 "请在 Kinoklip 的 File > Project Settings > Project storage 改为 Linked，"
+                 "另存后再「获取时间轴声音」；或先把工程解包成本地文件。")
+    missing = []
+    for span in cut.spans:
+        if not span.media:
+            continue
+        if span.media in cut.offline or not os.path.isfile(span.media):
+            name = os.path.basename(span.media) or span.media
+            if name not in missing:
+                missing.append(name)
+    if not missing:
+        return ""
+    shown = "、".join(missing[:5])
+    more = T(" 等 %d 个") % len(missing) if len(missing) > 5 else ""
+    return T("时间线有 %d 段音频的媒体离线或找不到：%s%s。\n\n"
+             "请在 Kinoklip 里重新链接素材后再「获取时间轴声音」。") % (
+                 len(missing), shown, more)
 
 
 def decode_span(span: Span, fps: float, rate: int = MIX_RATE):

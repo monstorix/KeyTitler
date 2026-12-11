@@ -44,6 +44,7 @@ def parse(data) -> dict:
         "project": str(data.get("name") or ""),
         "timeline": str(data.get("activeTimelineName") or ""),
         "fps": float(data.get("fps") or 0.0),
+        "unsaved": bool(data.get("unsaved")),
         "frame": int(playhead.get("frame") or 0),
         "timecode": str(playhead.get("timecode") or ""),
         "selection": clips,

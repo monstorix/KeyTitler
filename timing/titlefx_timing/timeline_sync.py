@@ -139,9 +139,12 @@ class TimelineSyncDialog(QDialog):
             % (self.cut.path or T("未命名"), fps,
                docmod.format_tc(max(0, self.cut.frames), fps),
                len(spans), len(self.rows), marked, len(self.rows) - marked))
+        problem = timeline.compat_problem(self.cut)
+        if problem:
+            self.summary.setText(self.summary.text() + "\n" + problem)
         self.audio_check.setText(T("声音与波形（%d 段可用音频）") % len(spans))
-        self.audio_check.setChecked(bool(spans))
-        self.audio_check.setEnabled(bool(spans))
+        self.audio_check.setChecked(bool(spans) and not problem)
+        self.audio_check.setEnabled(bool(spans) and not problem)
         self.title_check.setText(T("接管标题（%d 条未记录）") % len(self.rows))
         self.title_check.setEnabled(bool(self.rows))
         if not spans and self.rows:

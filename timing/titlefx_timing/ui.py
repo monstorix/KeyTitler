@@ -2106,6 +2106,12 @@ class MainWindow(QMainWindow):
             except KinoError as error:
                 QMessageBox.critical(self, T("读不了工程"), error.message)
                 return False
+        problem = timeline.compat_problem(cut)
+        if problem:
+            self.statusBar().showMessage(problem)
+            if not quiet:
+                QMessageBox.warning(self, T("工程无法打轴"), problem)
+            return False
         spans = cut.usable()
         if not spans:
             self.statusBar().showMessage(T("粗剪里没有可用的音频片段（静音、关掉或没有声轨）"))
@@ -4135,6 +4141,8 @@ class MainWindow(QMainWindow):
         text = T("宿主 %s") % (context.get("timecode") or "—")
         if count:
             text += T(" · 选中 %d") % count
+        if context.get("unsaved"):
+            text += T(" · 未保存")
         self.host_label.setText(text)
         lines = [T("工程 %s") % (context.get("project") or T("（未保存）")),
                  T("时间线 %s") % (context.get("timeline") or "—"),
@@ -4143,6 +4151,8 @@ class MainWindow(QMainWindow):
                  T("撤销 %d/%d %s") % (context.get("undo_index") or 0,
                                       context.get("undo_count") or 0,
                                       context.get("undo_text") or "")]
+        if context.get("unsaved"):
+            lines.append(T("工程尚未保存"))
         for item in context.get("selection") or []:
             lines.append("%s · %s" % (item.get("name") or item.get("id"), item.get("track") or ""))
         self.host_label.setToolTip("\n".join(lines))
@@ -4712,6 +4722,15 @@ class MainWindow(QMainWindow):
                 scope = "subtitle"
         if not self._connect():
             return
+        context = self.host_ctx or {}
+        if hostctx.is_live(context) and context.get("unsaved"):
+            answer = QMessageBox.question(
+                self, T("工程尚未保存"),
+                T("Kinoklip 当前工程还没有保存。发布会写入宿主，但关闭后不会保留。\n\n"
+                  "建议先在 Kinoklip 里保存工程。仍要继续发布吗？"),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
         if self.host_fps and abs(self.host_fps - self.document.fps) > 1e-6:
             # 帧命令以工程帧率为单位；文档来自旧工程/导入时可能不一致。
             # 此时直接发会把 25fps 的句子按 50fps 播，长度差一倍。

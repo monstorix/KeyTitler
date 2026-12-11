@@ -1014,6 +1014,12 @@
   "收起底部面板": "Collapse the bottom panel",
   "展开": "Expand",
   "还原": "Restore",
+  "工程无法打轴": "The project cannot be cued",
+  "工程尚未保存": "The project is not saved",
+  " 等 %d 个": " and %d more",
+  "这是 Single File（.kinoklip）工程：媒体装在工程容器里，打轴台读不到音频。\n\n请在 Kinoklip 的 File > Project Settings > Project storage 改为 Linked，另存后再「获取时间轴声音」；或先把工程解包成本地文件。": "This is a Single File (.kinoklip) project: its media is stored inside the project container, so the cueing desk cannot read the audio.\n\nIn Kinoklip, change File > Project Settings > Project storage to Linked and save a copy, then use “Get Timeline Audio” again; or unpack the project into local files first.",
+  "时间线有 %d 段音频的媒体离线或找不到：%s%s。\n\n请在 Kinoklip 里重新链接素材后再「获取时间轴声音」。": "%d timeline audio clips point to media that is offline or missing: %s%s.\n\nRelink the media in Kinoklip, then use “Get Timeline Audio” again.",
+  "Kinoklip 当前工程还没有保存。发布会写入宿主，但关闭后不会保留。\n\n建议先在 Kinoklip 里保存工程。仍要继续发布吗？": "The open Kinoklip project has not been saved. Publishing writes to the host, but the result is lost when it closes.\n\nSave the project in Kinoklip first. Publish anyway?",
   "展开或还原底部面板": "Expand or restore the bottom panel",
   "拖动调整高度；双击切换紧凑/大屏": "Drag to resize; double-click to toggle compact/full"
 }

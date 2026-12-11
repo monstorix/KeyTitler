@@ -3783,7 +3783,8 @@ def test_host_context_and_style():
     print("宿主上下文与样式读回")
     context = hostctx.parse({
         "mode": "live", "name": "工程", "activeTimelineName": "主时间线",
-        "fps": 25.0, "playhead": {"frame": 125, "timecode": "00:00:05:00"},
+        "fps": 25.0, "unsaved": True,
+        "playhead": {"frame": 125, "timecode": "00:00:05:00"},
         "selection": {"clips": [{"id": 7, "name": "titlefx:cues", "track": "V2",
                                  "start": 100, "end": 150}],
                       "currentClip": 7, "tracks": ["V2"]},
@@ -3792,6 +3793,7 @@ def test_host_context_and_style():
           context)
     check("上下文读取选择", hostctx.selected_ids(context) == [7], context)
     check("上下文读取撤销位置", context["undo_index"] == 3 and context["undo_count"] == 5, context)
+    check("上下文读取未保存", context["unsaved"] is True, context)
     check("文件模式不冒充 live", not hostctx.is_live(hostctx.parse({"mode": "file"})))
 
     kino = FakeKino(tracks=("V1", "V2"))
@@ -3856,6 +3858,44 @@ def test_timeline_read():
     cut.solo.clear()
     span.enabled = False
     check("关掉的片段不要", not cut.usable())
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4") as handle:
+        ready = FakeKino(
+            tracks=("V1",),
+            info={"fps": 25.0, "name": "本地", "path": "/tmp/工程.kkproj",
+                  "timelines": [{"active": True, "durationFrames": 100}]},
+            media=[{"id": "m1", "kind": "file", "path": handle.name}],
+            clips={"A1": [{"id": 8, "track": "A1", "start": 0, "duration": 25,
+                           "mediaId": "m1", "enabled": True}]})
+        local = timeline.read(ready)
+        check("本地工程可打轴", not timeline.compat_problem(local),
+              timeline.compat_problem(local))
+
+    embedded = FakeKino(
+        tracks=("V1",),
+        info={"fps": 25.0, "name": "单文件", "path": "/tmp/工程.kinoklip",
+              "timelines": [{"active": True, "durationFrames": 100}]},
+        media=[{"id": "m1", "kind": "file",
+                "path": "/tmp/工程.kinoklip/media/采访.mp4"}],
+        clips={"A1": [{"id": 9, "track": "A1", "start": 0, "duration": 25,
+                       "mediaId": "m1", "enabled": True}]})
+    single = timeline.read(embedded)
+    check("识别单文件工程", single.single_file, single.single_file)
+    check("单文件工程阻断打轴", bool(timeline.compat_problem(single)),
+          timeline.compat_problem(single))
+
+    offline = FakeKino(
+        tracks=("V1",),
+        info={"fps": 25.0, "name": "离线", "path": "/tmp/工程.kkproj",
+              "timelines": [{"active": True, "durationFrames": 100}]},
+        media=[{"id": "m1", "kind": "file", "path": "/tmp/找不到的采访.mp4",
+                "offline": True}],
+        clips={"A1": [{"id": 10, "track": "A1", "start": 0, "duration": 25,
+                       "mediaId": "m1", "enabled": True}]})
+    missing = timeline.read(offline)
+    check("记录离线音频", missing.offline == ["/tmp/找不到的采访.mp4"], missing.offline)
+    check("离线媒体阻断打轴", bool(timeline.compat_problem(missing)),
+          timeline.compat_problem(missing))
 
 
 def test_timeline_mix():
