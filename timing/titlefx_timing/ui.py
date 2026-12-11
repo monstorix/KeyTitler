@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton,
-                               QSizePolicy, QSpinBox, QSplitter, QTableView,
+                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView,
                                QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
@@ -55,6 +55,10 @@ SPEECH_KINDS = ("sync", "live")
 LENS_ORDER = ("timing", "graphics", "bars", "publish")
 LENS_LABELS = {"timing": T("打轴"), "graphics": T("图文"),
                "bars": T("条"), "publish": T("发布")}
+# 主界面任务轨只有三个任务；“卡片”保留全屏/叠加两个子镜头。
+TASK_ORDER = ("timing", "cards", "publish")
+TASK_LABELS = {"timing": T("打轴"), "cards": T("卡片"), "publish": T("发布")}
+LENS_ALIASES = {"cards": "graphics"}
 LENS_FILTER = {"timing": "cue", "graphics": "card",
                "bars": "card", "publish": "all"}
 LENS_EMPHASIS = {"timing": ("subtitle",), "graphics": ("fullscreen",),
@@ -63,6 +67,8 @@ LENS_PALETTE = {"timing": ("cue",), "graphics": ("graphic",),
                 "bars": ("bar",), "publish": ()}
 LENS_BOTTOM = {"timing": "list", "graphics": "list",
                "bars": "list", "publish": "conflict"}
+LENS_PUBLISH = {"timing": "subtitle", "graphics": "card",
+                "bars": "card", "publish": "all"}
 
 
 def themed_icon(*names):
@@ -669,6 +675,7 @@ class MainWindow(QMainWindow):
         self._syncing_view = False
         self._lens_bottom = {}
         self._lens_switching = False
+        self._card_lens = "graphics"
         self._pip_moved = False
         self._pip_hidden_for_drawer = False
         self._bottom_height = None      # 用户拖过/切过之后的高度；None 表示默认半屏
@@ -892,6 +899,8 @@ class MainWindow(QMainWindow):
             self.lens_group.addAction(action)
             self.lens_actions[lens] = action
         self.lens_actions["timing"].setChecked(True)
+        self.lens_actions["graphics"].setText(T("全屏图文"))
+        self.lens_actions["bars"].setText(T("叠加条"))
         # 兼容旧入口：打轴仍是打轴，编排映射到发布镜头。
         self.act_workspace_timing = self.lens_actions["timing"]
         self.act_workspace_arrange = self.lens_actions["publish"]
@@ -964,7 +973,7 @@ class MainWindow(QMainWindow):
         self.act_bottom_panel.setCheckable(True)
         self.act_bottom_panel.setChecked(False)
         self.act_bottom_panel.setShortcut(QKeySequence("Ctrl+Shift+B"))
-        self.act_bottom_panel.setToolTip(T("显示或收起列表、节目单、发布与参数"))
+        self.act_bottom_panel.setToolTip(T("显示或收起节目单与发布面板"))
         self.act_bottom_panel.setIcon(themed_icon("view-bottom-pane", "view-split-top-bottom"))
         self.act_bottom_panel.toggled.connect(self._set_bottom_visible)
         bar.addAction(self.act_bottom_panel)
@@ -1014,11 +1023,10 @@ class MainWindow(QMainWindow):
         # ---- 菜单栏：分组归位，工具栏只留高频（左侧读、右侧发） ----
         menus = self.menuBar()
         file_menu = menus.addMenu(T("文件"))
-        file_menu.addAction(self.act_timeline)
+        file_menu.addAction(self.act_sync)
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_fetch_doc)
-        file_menu.addAction(self.act_takeover)
         file_menu.addAction(T("对账当前稿件"), lambda: self.check_manuscript(False))
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
@@ -1047,16 +1055,19 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.act_preview_reset)
         view_menu.addSeparator()
         self.tab_actions = {}
-        for key, label, shortcut in (("list", T("列表页签"), "Ctrl+1"),
-                                     ("rundown", T("节目单页签"), "Ctrl+2"),
-                                     ("conflict", T("发布页签"), "Ctrl+3"),
-                                     ("params", T("参数页签"), "Ctrl+4")):
+        for key, label, shortcut in (("list", T("节目单 · 对象"), "Ctrl+1"),
+                                     ("rundown", T("节目单 · 段落"), "Ctrl+2"),
+                                     ("conflict", T("发布页签"), "Ctrl+3")):
             action = QAction(label, self)
             action.setShortcut(QKeySequence(shortcut))
             action.triggered.connect(
                 lambda _checked=False, value=key: self._show_bottom_tab(value))
             self.tab_actions[key] = action
             view_menu.addAction(action)
+        self.act_document_settings = QAction(T("文档设置…"), self)
+        self.act_document_settings.setShortcut(QKeySequence("Ctrl+4"))
+        self.act_document_settings.triggered.connect(self.open_document_settings)
+        view_menu.addAction(self.act_document_settings)
         self.act_rundown_window = view_menu.addAction(T("节目单…"), self.open_rundown)
         view_menu.addAction(T("显示全部列"), self._show_all_columns)
         view_menu.addSeparator()
@@ -1358,20 +1369,49 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._place_bottom_panel)
 
     def _build_bottom_tabs(self) -> QTabWidget:
-        """底部浮层：列表 / 节目单 / 发布 / 参数，叠在时间线上而非挤压其高度。"""
+        """底部浮层：节目单（对象/段落）与发布，叠在时间线上而非挤压其高度。"""
         tabs = QTabWidget(self.timeline_page)
         tabs.setDocumentMode(True)
-        tabs.addTab(self.list_page, T("列表"))
+        self.program_page = QWidget(tabs)
+        program_box = QVBoxLayout(self.program_page)
+        program_box.setContentsMargins(0, 0, 0, 0)
+        program_box.setSpacing(0)
+        mode_bar = QHBoxLayout()
+        mode_bar.setContentsMargins(6, 3, 6, 3)
+        mode_bar.setSpacing(4)
+        self.program_object_button = QToolButton(self.program_page)
+        self.program_object_button.setText(T("对象"))
+        self.program_object_button.setCheckable(True)
+        self.program_object_button.setAutoRaise(True)
+        self.program_object_button.setToolTip(T("按时间排序的字幕句与卡片"))
+        self.program_object_button.clicked.connect(
+            lambda _checked=False: self._program_view_changed("list"))
+        self.program_segment_button = QToolButton(self.program_page)
+        self.program_segment_button.setText(T("段落"))
+        self.program_segment_button.setCheckable(True)
+        self.program_segment_button.setAutoRaise(True)
+        self.program_segment_button.setToolTip(T("按段落分组的节目单与冲突"))
+        self.program_segment_button.clicked.connect(
+            lambda _checked=False: self._program_view_changed("rundown"))
+        mode_bar.addWidget(self.program_object_button)
+        mode_bar.addWidget(self.program_segment_button)
+        mode_bar.addStretch(1)
+        program_box.addLayout(mode_bar)
+        self.program_stack = QStackedWidget(self.program_page)
+        self.program_stack.addWidget(self.list_page)
         self.rundown_panel = RundownPanel(self, tabs)
-        tabs.addTab(self.rundown_panel, T("节目单"))
+        self.program_stack.addWidget(self.rundown_panel)
+        program_box.addWidget(self.program_stack, 1)
+        tabs.addTab(self.program_page, T("节目单"))
         # 时间线与节目单共用同一个“移动后顺延”开关，避免两处状态不一致。
         self.rundown_panel.ripple_check.setChecked(self.arrange_ripple.isChecked())
         self.rundown_panel.ripple_check.toggled.connect(self.arrange_ripple.setChecked)
         self.arrange_ripple.toggled.connect(self.rundown_panel.ripple_check.setChecked)
         self.conflict_page = self._build_conflict_page()
         tabs.addTab(self.conflict_page, T("发布"))
+        # 参数页不再进底部抽屉，作为独立“文档设置”对话框的内容保留。
         self.params_page = self._build_params_page()
-        tabs.addTab(self.params_page, T("参数"))
+        self._update_program_buttons()
         corner = QWidget(tabs)
         corner_box = QHBoxLayout(corner)
         corner_box.setContentsMargins(0, 0, 4, 0)
@@ -1393,6 +1433,27 @@ class MainWindow(QMainWindow):
         tabs.currentChanged.connect(self._bottom_tab_changed)
         return tabs
 
+    def _update_program_buttons(self) -> None:
+        if not hasattr(self, "program_stack"):
+            return
+        segment = self.program_stack.currentWidget() is self.rundown_panel
+        self.program_object_button.setChecked(not segment)
+        self.program_segment_button.setChecked(segment)
+
+    def _set_program_mode(self, key: str, remember: bool = True) -> None:
+        if not hasattr(self, "program_stack"):
+            return
+        segment = key == "rundown"
+        self.program_stack.setCurrentIndex(1 if segment else 0)
+        self._update_program_buttons()
+        if remember and not self._lens_switching:
+            self._lens_bottom[self.lens] = "rundown" if segment else "list"
+
+    def _program_view_changed(self, key: str) -> None:
+        self._set_program_mode(key, remember=True)
+        if key == "rundown":
+            self.rundown_panel.reload()
+
     def _build_rail(self) -> QWidget:
         """左侧工具轨：镜头 + 类型/检查器/预览；不再占 250px 表单栏。"""
         rail = QWidget(self)
@@ -1405,11 +1466,28 @@ class MainWindow(QMainWindow):
         box = QVBoxLayout(rail)
         box.setContentsMargins(4, 6, 4, 6)
         box.setSpacing(4)
-        for lens in LENS_ORDER:
-            button = QToolButton(rail)
-            button.setDefaultAction(self.lens_actions[lens])
-            button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-            button.setFixedSize(48, 40)
+        self.task_buttons = {}
+        for task in TASK_ORDER:
+            if task == "cards":
+                button = QToolButton(rail)
+                button.setText(TASK_LABELS[task])
+                button.setCheckable(True)
+                button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+                button.setFixedSize(48, 40)
+                button.setPopupMode(QToolButton.MenuButtonPopup)
+                menu = QMenu(button)
+                menu.addAction(self.lens_actions["graphics"])
+                menu.addAction(self.lens_actions["bars"])
+                button.setMenu(menu)
+                button.clicked.connect(lambda _checked=False: self.set_lens(self._card_lens))
+                self.card_task_button = button
+            else:
+                lens = "timing" if task == "timing" else "publish"
+                button = QToolButton(rail)
+                button.setDefaultAction(self.lens_actions[lens])
+                button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+                button.setFixedSize(48, 40)
+            self.task_buttons[task] = button
             box.addWidget(button)
         box.addWidget(self._divider())
         for action in (self.act_palette_visible, self.act_inspector_visible,
@@ -1421,6 +1499,24 @@ class MainWindow(QMainWindow):
             box.addWidget(button)
         box.addStretch(1)
         return rail
+
+    def open_document_settings(self) -> None:
+        """文档级参数（偏移/块句/字数/车道/延迟）不再占底部抽屉。"""
+        dialog = getattr(self, "_document_settings_dialog", None)
+        if dialog is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle(T("文档设置"))
+            box = QVBoxLayout(dialog)
+            box.setContentsMargins(8, 8, 8, 8)
+            box.setSpacing(6)
+            box.addWidget(self.params_page)
+            close = QPushButton(T("关闭"), dialog)
+            close.clicked.connect(dialog.accept)
+            box.addWidget(close, 0, Qt.AlignRight)
+            self._document_settings_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _build_params_page(self) -> QWidget:
         page = QWidget(self)
@@ -1494,13 +1590,22 @@ class MainWindow(QMainWindow):
         self.conflict_summary = QLabel("", page)
         self.conflict_summary.setStyleSheet("color:#8a94a6;")
         bar.addWidget(self.conflict_summary, 1)
+        bar.addWidget(QLabel(T("范围"), page))
+        self.publish_scope_box = QComboBox(page)
+        for label, key in ((T("字幕"), "subtitle"), (T("卡片"), "card"),
+                           (T("全部"), "all")):
+            self.publish_scope_box.addItem(label, key)
+        self.publish_scope_box.setCurrentIndex(self.publish_scope_box.findData("all"))
+        self.publish_scope_box.setToolTip(T("发布范围：字幕、卡片或全部"))
+        self.publish_scope_box.currentIndexChanged.connect(
+            lambda _index: self._update_publish_action())
+        bar.addWidget(self.publish_scope_box)
         refresh = QPushButton(T("重新检查"), page)
         refresh.clicked.connect(self._refresh_conflict_tab)
         bar.addWidget(refresh)
         self.publish_all_button = QPushButton(T("发布全部"), page)
         self.publish_all_button.setToolTip(T("发布全部字幕与图文卡"))
-        self.publish_all_button.clicked.connect(
-            lambda _checked=False: self.do_publish(False, "all"))
+        self.publish_all_button.clicked.connect(self._publish_scope_all)
         bar.addWidget(self.publish_all_button)
         box.addLayout(bar)
         self.conflict_text = QPlainTextEdit(page)
@@ -1512,46 +1617,51 @@ class MainWindow(QMainWindow):
 
     def _bottom_tab_changed(self, index: int) -> None:
         widget = self.bottom_tabs.widget(index)
-        if widget is not None and not self._lens_switching:
-            self._lens_bottom[self.lens] = self._bottom_key(widget)
-        if widget is self.rundown_panel:
-            self.rundown_panel.reload()
+        if widget is self.program_page:
+            if self.program_stack.currentWidget() is self.rundown_panel:
+                self.rundown_panel.reload()
+            if not self._lens_switching:
+                self._lens_bottom[self.lens] = self._bottom_key(widget)
         elif widget is self.conflict_page:
             self._refresh_conflict_tab()
 
     def _bottom_key(self, widget) -> str:
-        if widget is self.rundown_panel:
-            return "rundown"
+        if widget is self.program_page:
+            return "rundown" if self.program_stack.currentWidget() is self.rundown_panel \
+                else "list"
         if widget is self.conflict_page:
             return "conflict"
-        if widget is self.params_page:
-            return "params"
         return "list"
+
+    def _select_bottom_target(self, key: str, remember: bool = False) -> None:
+        if key == "params":
+            self.open_document_settings()
+            return
+        if key in ("list", "rundown"):
+            self._set_program_mode(key, remember=remember)
+            if key == "rundown":
+                self.rundown_panel.reload()
+            target = self.program_page
+        else:
+            target = self.conflict_page
+        index = self.bottom_tabs.indexOf(target)
+        if index >= 0 and self.bottom_tabs.currentIndex() != index:
+            self.bottom_tabs.setCurrentIndex(index)
 
     def _select_bottom_tab(self, key: str) -> None:
         """只切换页签，不展开底部面板；镜头切换不再挤压时间线。"""
         if not hasattr(self, "bottom_tabs"):
             return
-        target = {"list": self.list_page, "rundown": self.rundown_panel,
-                  "conflict": self.conflict_page, "params": self.params_page}.get(
-                      key, self.list_page)
-        index = self.bottom_tabs.indexOf(target)
-        if index >= 0 and self.bottom_tabs.currentIndex() != index:
-            self._lens_switching = True
-            try:
-                self.bottom_tabs.setCurrentIndex(index)
-            finally:
-                self._lens_switching = False
+        self._lens_switching = True
+        try:
+            self._select_bottom_target(key, remember=False)
+        finally:
+            self._lens_switching = False
 
     def _show_bottom_tab(self, key: str) -> None:
         if not hasattr(self, "bottom_tabs"):
             return
-        target = {"list": self.list_page, "rundown": self.rundown_panel,
-                  "conflict": self.conflict_page, "params": self.params_page}.get(
-                      key, self.list_page)
-        index = self.bottom_tabs.indexOf(target)
-        if index >= 0 and self.bottom_tabs.currentIndex() != index:
-            self.bottom_tabs.setCurrentIndex(index)
+        self._select_bottom_target(key, remember=True)
         was_hidden = self.bottom_drawer.isHidden()
         self._set_bottom_visible(True)
         parent = self.bottom_drawer.parentWidget()
@@ -4615,13 +4725,17 @@ class MainWindow(QMainWindow):
 
     def set_lens(self, lens: str) -> None:
         """镜头是时间线之上的滤镜：只改强调、插入面板、底部默认页与发布默认值。"""
+        lens = LENS_ALIASES.get(lens, lens)
         lens = lens if lens in LENS_ORDER else "timing"
         self.lens = lens
+        if lens in ("graphics", "bars"):
+            self._card_lens = lens
         self.workspace_mode = {"timing": "timing", "graphics": "graphics",
                                "bars": "graphics", "publish": "arrange"}[lens]
         action = getattr(self, "lens_actions", {}).get(lens)
         if action is not None and not action.isChecked():
             action.setChecked(True)
+        self._update_task_buttons()
         if hasattr(self, "lane_timeline"):
             self.lane_timeline.set_emphasis(LENS_EMPHASIS[lens])
         if hasattr(self, "insert_palette"):
@@ -4638,11 +4752,23 @@ class MainWindow(QMainWindow):
             self.template_button.setVisible(show_template)
             self.card_new_button.setVisible(card_lens)
             self.more_button.setVisible(show_more)
+        if hasattr(self, "publish_scope_box"):
+            self._set_publish_scope(LENS_PUBLISH[lens])
         if hasattr(self, "bottom_tabs"):
             self._select_bottom_tab(
                 self._lens_bottom.get(lens, LENS_BOTTOM[lens]))
         self._update_publish_action()
         self.statusBar().showMessage("")
+
+    def _update_task_buttons(self) -> None:
+        if not hasattr(self, "task_buttons"):
+            return
+        self.task_buttons["timing"].setChecked(self.lens == "timing")
+        self.task_buttons["cards"].setChecked(self.lens in ("graphics", "bars"))
+        self.task_buttons["publish"].setChecked(self.lens == "publish")
+        if hasattr(self, "card_task_button"):
+            label = T("全屏图文") if self._card_lens == "graphics" else T("叠加条")
+            self.card_task_button.setToolTip(T("卡片：%s（Alt+2 / Alt+3 切换）") % label)
 
     def set_workspace_mode(self, mode: str) -> None:
         """兼容旧调用：timing→打轴，graphics→图文，arrange→发布。"""
@@ -4661,31 +4787,40 @@ class MainWindow(QMainWindow):
             self.act_takeover.setToolTip(
                 T("获取时间线声音后，扫描画面轨以上未记录的标题，勾选后接管为字幕句/图文卡"))
 
+    def _set_publish_scope(self, key: str) -> None:
+        if not hasattr(self, "publish_scope_box"):
+            return
+        index = self.publish_scope_box.findData(key)
+        if index >= 0 and self.publish_scope_box.currentIndex() != index:
+            self.publish_scope_box.blockSignals(True)
+            self.publish_scope_box.setCurrentIndex(index)
+            self.publish_scope_box.blockSignals(False)
+
+    def _publish_scope_all(self) -> None:
+        self._set_publish_scope("all")
+        self.do_publish(False, "all")
+
     def _update_publish_action(self) -> None:
         if not hasattr(self, "act_publish"):
             return
-        if self.lens == "publish":
-            if self.view_filter == "cue":
-                count = sum(1 for cue in self.document.cues
-                            if cue.duration() > 0 and cue.text.strip())
-                self.act_publish.setText(T("发布字幕（%d）") % count)
-                self.act_publish.setToolTip(T("仅发布字幕"))
-            elif self.view_filter == "card":
-                count = len(self.document.timed_cards())
-                self.act_publish.setText(T("发布图文卡（%d）") % count)
-                self.act_publish.setToolTip(T("仅发布图文卡"))
-            else:
-                self.act_publish.setText(T("发布全部"))
-                self.act_publish.setToolTip(T("发布字幕与图文卡"))
-        elif self.lens in ("graphics", "bars"):
-            count = len(self.document.timed_cards())
-            self.act_publish.setText(T("发布图文卡（%d）") % count)
-            self.act_publish.setToolTip(T("仅发布图文卡"))
-        else:
+        scope = None
+        if hasattr(self, "publish_scope_box"):
+            scope = str(self.publish_scope_box.currentData() or "all")
+        if scope is None:
+            scope = "all" if self.lens == "publish" else (
+                "card" if self.lens in ("graphics", "bars") else "subtitle")
+        if scope == "subtitle":
             count = sum(1 for cue in self.document.cues
                         if cue.duration() > 0 and cue.text.strip())
             self.act_publish.setText(T("发布字幕（%d）") % count)
             self.act_publish.setToolTip(T("仅发布字幕"))
+        elif scope == "card":
+            count = len(self.document.timed_cards())
+            self.act_publish.setText(T("发布卡片（%d）") % count)
+            self.act_publish.setToolTip(T("仅发布图文卡与条"))
+        else:
+            self.act_publish.setText(T("发布全部"))
+            self.act_publish.setToolTip(T("发布字幕与图文卡"))
 
     def _conflict_text(self, issues, title: str = "") -> str:
         lines = [title] if title else []
@@ -4714,7 +4849,9 @@ class MainWindow(QMainWindow):
                    segment: int | None = None) -> None:
         self.document.ensure_defaults(self.document.style)
         if scope is None:
-            if self.lens == "publish":
+            if hasattr(self, "publish_scope_box"):
+                scope = str(self.publish_scope_box.currentData() or "all")
+            elif self.lens == "publish":
                 scope = {"cue": "subtitle", "card": "card"}.get(self.view_filter, "all")
             elif self.lens in ("graphics", "bars"):
                 scope = "card"

@@ -2160,14 +2160,17 @@ def test_rundown_tab():
     application.processEvents()
     check("底部面板可展开列表",
           window.bottom_tabs.isVisible()
-          and window.bottom_tabs.currentWidget() is window.list_page,
-          (window.bottom_tabs.isVisible(), window.bottom_tabs.currentWidget()))
+          and window.bottom_tabs.currentWidget() is window.program_page
+          and window.program_stack.currentWidget() is window.list_page,
+          (window.bottom_tabs.isVisible(), window.bottom_tabs.currentWidget(),
+           window.program_stack.currentWidget()))
     window._show_bottom_tab("rundown")
     application.processEvents()
     check("节目单在底部页签可展开",
-          window.bottom_tabs.currentWidget() is window.rundown_panel
+          window.bottom_tabs.currentWidget() is window.program_page
+          and window.program_stack.currentWidget() is window.rundown_panel
           and window.rundown_panel.isVisible(),
-          window.bottom_tabs.currentWidget())
+          (window.bottom_tabs.currentWidget(), window.program_stack.currentWidget()))
     titles = [window.rundown_panel.tree.topLevelItem(index).text(0)
               for index in range(window.rundown_panel.tree.topLevelItemCount())]
     check("停靠节目单按段落分组", len(titles) == 3
@@ -3011,6 +3014,18 @@ def test_view_filter_and_card_band():
           window.sync_button.text() == "从时间线同步"
           and window.act_sync in window.sync_menu.actions(),
           (window.sync_button.text(), window.sync_menu.actions()))
+    check("任务轨收敛为打轴/卡片/发布",
+          list(window.task_buttons) == ["timing", "cards", "publish"]
+          and window.task_buttons["cards"].menu() is not None
+          and any(action is window.lens_actions["graphics"]
+                  for action in window.task_buttons["cards"].menu().actions())
+          and any(action is window.lens_actions["bars"]
+                  for action in window.task_buttons["cards"].menu().actions()),
+          list(window.task_buttons))
+    file_actions = [action.text() for action in window.menuBar().actions()[0].menu().actions()]
+    check("文件菜单只留一个同步入口",
+          "从时间线同步…" in file_actions and "获取时间轴声音…" not in file_actions,
+          file_actions)
     window._external = [{"start": 0, "duration": 10, "name": "宿主标题", "track": "V2"}]
     window._update_timeline_actions()
     check("接管入口联动候选数", "（1）" in window.act_takeover.text(),
@@ -3029,7 +3044,7 @@ def test_view_filter_and_card_band():
                      for index in range(window.insert_palette.count())]
     check("图文镜头切卡片视图与发布文案",
           window.lens == "graphics" and window.view_filter == "card"
-          and "图文卡" in window.act_publish.text(),
+          and "卡片" in window.act_publish.text(),
           (window.lens, window.view_filter, window.act_publish.text()))
     check("图文镜头显示卡片入口、隐藏字幕模板",
           window.template_button.isHidden() and not window.card_new_button.isHidden()
@@ -3084,17 +3099,19 @@ def test_view_filter_and_card_band():
           window.table.model() is window.model
           and window.model.rowCount() == 3,
           (window.table.model(), window.model.rowCount()))
-    window._set_view_filter("card")
-    check("发布镜头筛选联动发布文案",
-          window.view_filter == "card" and window.model.rowCount() == 1
-          and "图文卡" in window.act_publish.text(),
+    window.publish_scope_box.setCurrentIndex(
+        window.publish_scope_box.findData("card"))
+    check("发布范围显式联动发布文案",
+          window.view_filter == "all" and window.model.rowCount() == 3
+          and "卡片" in window.act_publish.text(),
           (window.view_filter, window.model.rowCount(), window.act_publish.text()))
     window.set_workspace_mode("timing")
-    check("打轴镜头回到字幕筛选与列表页",
+    check("打轴镜头回到字幕筛选与节目单对象页",
           window.lens == "timing" and window.view_filter == "cue"
-          and window.bottom_tabs.currentWidget() is window.list_page,
+          and window.bottom_tabs.currentWidget() is window.program_page
+          and window.program_stack.currentWidget() is window.list_page,
           (window.lens, window.view_filter,
-           window.bottom_tabs.currentWidget()))
+           window.bottom_tabs.currentWidget(), window.program_stack.currentWidget()))
     window.dirty = False
     window.close()
     application.processEvents()
@@ -3145,16 +3162,19 @@ def test_arrange_timeline():
     window.set_lens("publish")
     timeline.activated.emit("cue", 0)
     check("时间线双击回到列表编辑",
-          window.bottom_tabs.currentWidget() is window.list_page
+          window.bottom_tabs.currentWidget() is window.program_page
+          and window.program_stack.currentWidget() is window.list_page
           and window.current == 0,
-          (window.bottom_tabs.currentWidget(), window.current))
+          (window.bottom_tabs.currentWidget(), window.program_stack.currentWidget(),
+           window.current))
     window.set_lens("timing")
     window._show_bottom_tab("rundown")
     window.set_lens("graphics")
     window.set_lens("timing")
     check("镜头记住上次底部页签",
-          window.bottom_tabs.currentWidget() is window.rundown_panel,
-          window.bottom_tabs.currentWidget())
+          window.bottom_tabs.currentWidget() is window.program_page
+          and window.program_stack.currentWidget() is window.rundown_panel,
+          (window.bottom_tabs.currentWidget(), window.program_stack.currentWidget()))
     window._show_bottom_tab("list")
     window.show()
     application.processEvents()
@@ -3293,10 +3313,16 @@ def test_timeline_canvas_shell():
           window.insert_palette.isHidden())
     check("悬浮预览默认显示", not window.preview_pip.isHidden(),
           window.preview_pip.isHidden())
-    check("底部页签含参数页",
-          window.bottom_tabs.count() == 4
-          and window.bottom_tabs.indexOf(window.params_page) == 3,
-          (window.bottom_tabs.count(), window.bottom_tabs.indexOf(window.params_page)))
+    check("底部页签为节目单与发布",
+          window.bottom_tabs.count() == 2
+          and window.bottom_tabs.indexOf(window.program_page) == 0
+          and window.bottom_tabs.indexOf(window.conflict_page) == 1
+          and window.bottom_tabs.indexOf(window.params_page) == -1
+          and window.act_document_settings.shortcut().toString() == "Ctrl+4",
+          (window.bottom_tabs.count(), window.bottom_tabs.indexOf(window.program_page),
+           window.bottom_tabs.indexOf(window.conflict_page),
+           window.bottom_tabs.indexOf(window.params_page),
+           window.act_document_settings.shortcut().toString()))
     timeline_width = window.timeline_page.width()
     canvas_width = max(1, window.canvas_row.width())
     check("时间线占画布主要宽度", timeline_width >= canvas_width * 0.8,

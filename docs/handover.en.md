@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1005** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1007** items, all green).
 
 ## 1. What the project is
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   1005 headless self-tests (FakeKino)
+  tests/selftest.py                   1007 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -200,7 +200,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1005 items, all green before committing
+python3 -B tests/selftest.py           # 1007 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -348,7 +348,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 1005 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 1007 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -357,7 +357,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-10 · Phase 5/6/7 shell, timeline canvas and bottom overlay)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), and host compatibility preflight (1.16.8) are complete; `cd timing && python3 -B tests/selftest.py` passes 1005 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), and U1 (three-task consolidation) are complete; `cd timing && python3 -B tests/selftest.py` passes 1007 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -389,9 +389,11 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Phase 7a (2026-12-10, bottom panel overlay): the bottom panel starts collapsed; switching lenses and inline cue editing no longer open it automatically; List / Rundown / Publish / Params become an overlay inside the timeline page, so opening it does not change the timeline height and only covers the empty area below the lanes; a × in the top-right collapses it; double-clicking a multi-cue run still opens the list explicitly. Self-tests 988→992.
 - Phase 7b (2026-12-10, resizable bottom drawer): a drag handle is added at the top; the height can be dragged between about 200px and "timeline page height − 140px" and snaps to 1/3, 1/2, or 4/5 on release; explicit opens default to half height; double-clicking the handle or the Expand / Restore corner button toggles compact/full; when the drawer passes half height the floating preview moves above it, and is temporarily hidden if there is no room, then restored when the drawer closes or returns to compact. Self-tests 992→999.
 - Phase 7c (2026-12-11, host compatibility preflight, Kinoklip 1.16.8): Single File (`.kinoklip`) projects and offline media are detected before "Get Timeline Audio" and blocked with a message to save as Linked or relink; `session.info`'s `unsaved` joins the host context and an unsaved project asks for confirmation before publishing; the sync dialog disables its audio option when the timeline audio is unavailable. Self-tests 999→1005.
+- U1 (2026-12-11, three-task consolidation): the rail goes from four lens buttons (Cueing / Graphic / Bar / Publish) to three tasks (Cueing / Cards / Publish); the Cards button keeps a submenu for Full-screen graphic / Overlay bar. The bottom drawer goes from List / Rundown / Publish / Params to Rundown (Objects / Segments) and Publish; document parameters move to a "Document Settings" dialog (`Ctrl+4`). The publish page gains an explicit scope (Subtitles / Cards / All); a lens only sets the default and publishing uses the scope control. The File menu keeps one "Sync from Timeline…" entry. Self-tests 1005→1007.
 - UI direction: moved from the "Cueing / Arrangement" page switch to "one timeline + four lens filters"; Graphics and Bars are still Card objects (grouped by lane/template), with no new data model.
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
+  - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `open_document_settings / act_document_settings`;
   - `timing/titlefx_timing/hostctx.py`: `parse` and its `unsaved` field;
   - `timing/titlefx_timing/timeline_sync.py`: `_update_summary` audio availability gate;
   - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`, `RundownDialog` (standalone window shell), `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownPanel._apply_filter / _expanded_changed`;
@@ -403,5 +405,5 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - Suggested next steps:
   1. Manual UI re-check: click fix time / change lane / confirm cover in the rundown conflict panel, then publish and check host clips, track occupancy, and undo step count; this round already covered the main path with equivalent document actions plus real publishes;
   2. Optional: add ID/lane columns to the conflict panel and warn about segment overlaps on save (currently only publishing is blocked);
-  3. Phase 7c is complete (Single File, offline media and unsaved-project preflight); next: verify the Single File block and the save-as-Linked path on a real host, fix multi-timeline fps/duration, add a lane_slots settings UI, and optionally a save-time overlap warning plus more empty states.
+  3. U1 is complete (three tasks, merged rundown, document settings, explicit publish scope); next: re-check the three tasks and publish scope on a real host, do U2 state visibility (context strip, lens/filter rules), then add a lane_slots settings UI and a save-time overlap warning.
 - Note: do not trust this file for commit status; check `git status` and `git log` first.
