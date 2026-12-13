@@ -925,7 +925,7 @@ class RundownPanel(QWidget):
             return item.title
         text = item.title or (T("待打轴") if item.placeholder else "")
         if len(item.refs) > 1:
-            text = "%s（%d 句）" % (text, len(item.refs))
+            text = T("%s（%d 句）") % (text, len(item.refs))
         return text
 
     def _update_summary(self) -> None:

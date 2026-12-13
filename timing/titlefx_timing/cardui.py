@@ -186,6 +186,8 @@ class CardDialog(QDialog):
         self.hint_label.setStyleSheet("color:#8a94a6;")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText(T("保存"))
+        buttons.button(QDialogButtonBox.Cancel).setText(T("取消"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 

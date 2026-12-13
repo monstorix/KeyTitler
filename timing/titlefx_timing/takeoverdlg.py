@@ -82,6 +82,8 @@ class TakeoverDialog(QDialog):
         outer.addWidget(hint)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        buttons.button(QDialogButtonBox.Ok).setText(T("接管"))
+        buttons.button(QDialogButtonBox.Cancel).setText(T("取消"))
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)

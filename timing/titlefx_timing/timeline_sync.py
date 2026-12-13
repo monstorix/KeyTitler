@@ -98,6 +98,8 @@ class TimelineSyncDialog(QDialog):
         outer.addWidget(hint)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        buttons.button(QDialogButtonBox.Ok).setText(T("开始同步"))
+        buttons.button(QDialogButtonBox.Cancel).setText(T("取消"))
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)

@@ -2124,7 +2124,24 @@ def test_main_menu():
           and window.shortcut_tree.topLevelItemCount() >= 12,
           (window.act_shortcuts.shortcut().toString(),
            window.shortcut_tree.topLevelItemCount()))
-    window._shortcut_dialog.close()
+    from PySide6.QtWidgets import QDialogButtonBox
+    shortcut_box = window._shortcut_dialog.findChild(QDialogButtonBox)
+    window.open_document_settings()
+    application.processEvents()
+    settings_box = window._document_settings_dialog.findChild(QDialogButtonBox)
+    check("非模态对话框统一用标准关闭按钮",
+          shortcut_box is not None and settings_box is not None
+          and shortcut_box.button(QDialogButtonBox.Close).text() == "关闭"
+          and settings_box.button(QDialogButtonBox.Close).text() == "关闭",
+          (shortcut_box, settings_box))
+    shortcut_box.button(QDialogButtonBox.Close).click()
+    settings_box.button(QDialogButtonBox.Close).click()
+    application.processEvents()
+    check("非模态对话框关闭按钮生效",
+          window._shortcut_dialog.isHidden()
+          and window._document_settings_dialog.isHidden(),
+          (window._shortcut_dialog.isHidden(),
+           window._document_settings_dialog.isHidden()))
     window.dirty = False
     window.close()
     application.processEvents()
@@ -3382,6 +3399,20 @@ def test_timeline_canvas_shell():
     window.show()
     application.processEvents()
     check("左侧工具轨保持窄栏", window.rail.width() == 56, window.rail.width())
+    check("参数页默认隐藏，不覆盖菜单栏", window.params_page.isHidden(),
+          window.params_page.isVisible())
+    window.open_document_settings()
+    application.processEvents()
+    from PySide6.QtWidgets import QDialogButtonBox
+    settings_box = window._document_settings_dialog.findChild(QDialogButtonBox)
+    check("文档设置打开后参数页在对话框内",
+          window.params_page.isVisible()
+          and window.params_page.window() is window._document_settings_dialog,
+          (window.params_page.isVisible(), window.params_page.window()))
+    settings_box.button(QDialogButtonBox.Close).click()
+    application.processEvents()
+    check("文档设置关闭后参数页随窗隐藏", not window.params_page.isVisible(),
+          window.params_page.isVisible())
     check("检查器默认收起", window.inspector_panel.isHidden(),
           window.inspector_panel.isHidden())
     check("类型面板默认收起", window.insert_palette.isHidden(),

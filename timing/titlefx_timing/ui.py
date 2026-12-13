@@ -22,7 +22,8 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, 
                           QCursor, QKeySequence, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox,
                                QApplication,
-                               QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
+                               QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                               QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton,
@@ -50,6 +51,65 @@ from .lanetimeline import InsertPalette, LaneTimeline
 
 KIND_LABELS = {"vo": T("正文"), "sync": T("同期声"), "live": T("现场声")}
 SPEECH_KINDS = ("sync", "live")
+
+# 主窗口内的深色面板共用一套控件配色；对话框沿用系统浅色，避免两套主题互相污染。
+DARK_PAGE_QSS = (
+    "QLabel{color:#c7cedb;}"
+    "QCheckBox{color:#c7cedb;}"
+    "QLineEdit,QComboBox,QSpinBox{background:#10141b;color:#e6e9ef;"
+    "border:1px solid #2b3140;border-radius:3px;padding:2px 4px;}"
+    "QComboBox QAbstractItemView{background:#10141b;color:#e6e9ef;"
+    "selection-background-color:#1f6f4a;}"
+    "QPushButton{background:#1a1f2b;color:#d7dde8;border:1px solid #2b3140;"
+    "border-radius:3px;padding:2px 6px;}"
+    "QPushButton:hover{background:#232a38;}"
+    "QToolButton{color:#c7cedb;background:transparent;border:1px solid transparent;"
+    "border-radius:3px;padding:2px 6px;}"
+    "QToolButton:hover{background:#232a38;}"
+    "QToolButton::menu-button{background:transparent;border:0;width:14px;}"
+    "QToolButton::menu-button:hover{background:#2b3140;}"
+    "QTableView,QTreeWidget,QTableWidget{background:#0d1117;color:#d7dde8;"
+    "border:1px solid #232a36;gridline-color:#232a36;"
+    "alternate-background-color:#121821;selection-background-color:#1f6f4a;"
+    "selection-color:#eafff4;}"
+    "QHeaderView::section{background:#171e29;color:#8a94a6;border:0;padding:3px;}"
+    "QScrollBar:vertical{background:#0d1117;width:10px;margin:0;}"
+    "QScrollBar::handle:vertical{background:#2b3140;border-radius:4px;min-height:20px;}"
+    "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+    "QScrollBar:horizontal{background:#0d1117;height:10px;margin:0;}"
+    "QScrollBar::handle:horizontal{background:#2b3140;border-radius:4px;min-width:20px;}"
+    "QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0;}"
+    "QTabWidget::pane{border:0;background:#14171d;}"
+    "QTabBar::tab{background:#1a1f2b;color:#8a94a6;padding:3px 10px;"
+    "border:1px solid #232a36;border-bottom:0;}"
+    "QTabBar::tab:selected{background:#14171d;color:#e6e9ef;}"
+)
+
+DARK_MENU_QSS = (
+    "QMenu{background:#14171d;color:#d7dde8;border:1px solid #2b3140;}"
+    "QMenu::item{padding:4px 18px;}"
+    "QMenu::item:selected{background:#1f6f4a;color:#eafff4;}"
+    "QMenu::separator{height:1px;background:#2b3140;margin:4px 8px;}"
+)
+
+DARK_CHROME_QSS = (
+    DARK_MENU_QSS +
+    "QMenuBar{background:#14171d;color:#c7cedb;}"
+    "QMenuBar::item{background:transparent;padding:3px 8px;}"
+    "QMenuBar::item:selected{background:#232a38;color:#e6e9ef;}"
+    "QToolBar{background-color:#14171d;border:0;border-bottom:1px solid #232a36;"
+    "spacing:3px;}"
+    "QToolButton{color:#c7cedb;background:transparent;"
+    "border:1px solid transparent;border-radius:3px;padding:2px 4px;}"
+    "QToolButton:hover{background:#232a38;}"
+    "QToolButton:checked{background:#2f3b2f;color:#e6e9ef;"
+    "border-color:#4f8a5f;}"
+    "QToolButton::menu-button{background:transparent;border:0;width:14px;}"
+    "QToolBar::separator{background:#2b3140;width:1px;margin:4px;}"
+    "QStatusBar{background:#14171d;color:#8a94a6;border-top:1px solid #232a36;}"
+    "QStatusBar QLabel{color:#8a94a6;}"
+    "QStatusBar QToolButton{color:#c7cedb;background:transparent;border:0;}"
+)
 
 # 镜头是时间线之上的呈现滤镜：只改强调车道、插入面板、底部默认页与发布默认值，
 # 不卸载时间线、不重建文档模型。条与图文都是 Card，按车道/模板分组。
@@ -734,6 +794,9 @@ class MainWindow(QMainWindow):
         bar.setMovable(False)
         bar.setIconSize(QSize(16, 16))
         bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        bar.setAttribute(Qt.WA_StyledBackground, True)
+        bar.setAutoFillBackground(True)
+        bar.setStyleSheet(DARK_CHROME_QSS)
         self.addToolBar(bar)
         self.act_timeline = QAction(T("获取时间轴声音…"), self)
         self.act_timeline.setToolTip(T("取时间线音频"))
@@ -934,8 +997,11 @@ class MainWindow(QMainWindow):
         # 旧下拉仍保留为隐藏的同步控件，供现有逻辑/测试读取；不再占工具栏。
         self.timing_context = QWidget(self)
         self.timing_context.hide()
+        context_row = QHBoxLayout(self.timing_context)
+        context_row.setContentsMargins(0, 0, 0, 0)
+        context_row.setSpacing(4)
         for widget in (self.style_box, self.style_edit, self.style_library, self.mode_box):
-            widget.setParent(self.timing_context)
+            context_row.addWidget(widget)
             widget.hide()
 
         self.card_new_button = QToolButton(self)
@@ -949,6 +1015,7 @@ class MainWindow(QMainWindow):
         self.card_new_menu.aboutToShow.connect(self._rebuild_card_new_menu)
         self.card_preset_box = QComboBox(self.timing_context)
         self.card_preset_box.hide()
+        context_row.addWidget(self.card_preset_box)
         self.card_preset_box.setToolTip(T("默认模板"))
         self._reload_card_presets()
         self.card_new_action = bar.addWidget(self.card_new_button)
@@ -1022,9 +1089,13 @@ class MainWindow(QMainWindow):
         self.host_label = QLabel(T("宿主 —"), self)
         self.host_label.setToolTip(T("Kinoklip 当前播放头、选中对象与撤销位置"))
         self.statusBar().addPermanentWidget(self.host_label)
+        self.statusBar().setAttribute(Qt.WA_StyledBackground, True)
+        self.statusBar().setStyleSheet(DARK_CHROME_QSS)
 
         # ---- 菜单栏：分组归位，工具栏只留高频（左侧读、右侧发） ----
         menus = self.menuBar()
+        menus.setAttribute(Qt.WA_StyledBackground, True)
+        menus.setStyleSheet(DARK_CHROME_QSS)
         file_menu = menus.addMenu(T("文件"))
         file_menu.addAction(self.act_sync)
         file_menu.addAction(self.act_media)
@@ -1147,6 +1218,17 @@ class MainWindow(QMainWindow):
 
         left = QWidget(self)
         self.inspector_panel = left
+        left.setObjectName("inspector_panel")
+        left.setAttribute(Qt.WA_StyledBackground, True)
+        left.setStyleSheet(
+            DARK_PAGE_QSS +
+            "QWidget#inspector_panel{background:#14171d;border-left:1px solid #232a36;}"
+            "QWidget#inspector_panel QGroupBox{color:#c7cedb;background:transparent;"
+            "border:1px solid #232a36;border-radius:4px;margin-top:8px;padding-top:4px;}"
+            "QWidget#inspector_panel QGroupBox::title{subcontrol-origin:margin;"
+            "left:6px;padding:0 3px;}"
+            "QWidget#inspector_panel QToolButton{color:#c7cedb;background:transparent;"
+            "border:0;}")
         left.setMinimumWidth(260)
         left.setMaximumWidth(380)
         panel = QVBoxLayout(left)
@@ -1320,7 +1402,7 @@ class MainWindow(QMainWindow):
         self.card_add = QPushButton(T("+ 图文卡"), area)
         self.card_add.setToolTip(T("新建图文卡"))
         self.card_add.clicked.connect(self.card_panel.add_card)
-        self.card_add_now = QPushButton(T("当前帧卡"), area)
+        self.card_add_now = QPushButton(T("当前帧图文卡"), area)
         self.card_add_now.setToolTip(T("在当前帧新建图文卡"))
         self.card_add_now.clicked.connect(self.new_card_at_current)
         self.card_edit = QPushButton(T("编辑图文卡"), area)
@@ -1351,11 +1433,11 @@ class MainWindow(QMainWindow):
         area_box.addLayout(segment_bar)
         area_box.addWidget(self.table, 1)
         self.empty_hint = QLabel(
-            T("还没有内容：按 N 新建字幕，或用“新建图文”加卡。"),
+            T("还没有内容：按 Ctrl+N 新建字幕，或用“新建图文”加卡。"),
             self.table.viewport())
         self.empty_hint.setAlignment(Qt.AlignCenter)
         self.empty_hint.setWordWrap(True)
-        self.empty_hint.setStyleSheet("color:#6b7689;font-size:12px;padding:12px;")
+        self.empty_hint.setStyleSheet("color:#8a94a6;font-size:12px;padding:12px;")
         self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.empty_hint.hide()
         self.table.viewport().installEventFilter(self)
@@ -1434,8 +1516,21 @@ class MainWindow(QMainWindow):
         self.arrange_ripple.toggled.connect(self.rundown_panel.ripple_check.setChecked)
         self.conflict_page = self._build_conflict_page()
         tabs.addTab(self.conflict_page, T("发布"))
+        for page, name in ((self.program_page, "program_page"),
+                           (self.conflict_page, "conflict_page")):
+            page.setObjectName(name)
+            page.setAttribute(Qt.WA_StyledBackground, True)
+            page.setStyleSheet(
+                DARK_PAGE_QSS + "QWidget#%s{background:#14171d;}" % name)
+        tabs.setStyleSheet(
+            "QTabWidget::pane{border:0;background:#14171d;}"
+            "QTabBar::tab{background:#1a1f2b;color:#8a94a6;padding:3px 10px;"
+            "border:1px solid #232a36;border-bottom:0;}"
+            "QTabBar::tab:selected{background:#14171d;color:#e6e9ef;}")
         # 参数页不再进底部抽屉，作为独立“文档设置”对话框的内容保留。
         self.params_page = self._build_params_page()
+        # 对话框打开前它没有布局归属；不隐藏会浮在菜单栏/工具栏上。
+        self.params_page.hide()
         self._update_program_buttons()
         corner = QWidget(tabs)
         corner_box = QHBoxLayout(corner)
@@ -1483,12 +1578,18 @@ class MainWindow(QMainWindow):
     def _build_rail(self) -> QWidget:
         """左侧工具轨：镜头 + 类型/检查器/预览；不再占 250px 表单栏。"""
         rail = QWidget(self)
+        rail.setObjectName("rail")
+        rail.setAttribute(Qt.WA_StyledBackground, True)
         rail.setFixedWidth(56)
         rail.setStyleSheet(
-            "QToolButton{color:#c7cedb;font-size:11px;border:1px solid transparent;"
-            "border-radius:4px;padding:2px;}"
+            "QWidget#rail{background:#14171d;border-right:1px solid #232a36;}"
+            "QToolButton{color:#c7cedb;font-size:11px;background:transparent;"
+            "border:1px solid transparent;border-radius:4px;padding:2px;}"
             "QToolButton:hover{background:#232a38;}"
-            "QToolButton:checked{background:#2f3b2f;color:#e6e9ef;border-color:#4f8a5f;}")
+            "QToolButton:checked{background:#2f3b2f;color:#e6e9ef;border-color:#4f8a5f;}"
+            "QToolButton::menu-button{background:transparent;border:0;width:14px;}"
+            "QToolButton::menu-button:hover{background:#2b3140;}"
+            "QFrame{color:#2b3140;}")
         box = QVBoxLayout(rail)
         box.setContentsMargins(4, 6, 4, 6)
         box.setSpacing(4)
@@ -1515,7 +1616,10 @@ class MainWindow(QMainWindow):
                 button.setFixedSize(48, 40)
             self.task_buttons[task] = button
             box.addWidget(button)
-        box.addWidget(self._divider())
+        divider = QFrame(rail)
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background:#2b3140;border:0;")
+        box.addWidget(divider)
         for action in (self.act_palette_visible, self.act_inspector_visible,
                        self.act_preview_pip):
             button = QToolButton(rail)
@@ -1532,13 +1636,16 @@ class MainWindow(QMainWindow):
         if dialog is None:
             dialog = QDialog(self)
             dialog.setWindowTitle(T("文档设置"))
+            dialog.setMinimumWidth(380)
             box = QVBoxLayout(dialog)
             box.setContentsMargins(8, 8, 8, 8)
             box.setSpacing(6)
             box.addWidget(self.params_page)
-            close = QPushButton(T("关闭"), dialog)
-            close.clicked.connect(dialog.accept)
-            box.addWidget(close, 0, Qt.AlignRight)
+            self.params_page.show()
+            buttons = QDialogButtonBox(QDialogButtonBox.Close, dialog)
+            buttons.button(QDialogButtonBox.Close).setText(T("关闭"))
+            buttons.rejected.connect(dialog.reject)
+            box.addWidget(buttons)
             self._document_settings_dialog = dialog
         dialog.show()
         dialog.raise_()
@@ -2186,6 +2293,10 @@ class MainWindow(QMainWindow):
     def _build_timeline_page(self) -> QWidget:
         """时间线常驻中央：插入面板 + 四车道；列表与详情在左侧/底部。"""
         page = QWidget(self)
+        page.setObjectName("timeline_page")
+        page.setAttribute(Qt.WA_StyledBackground, True)
+        page.setStyleSheet(
+            DARK_PAGE_QSS + "QWidget#timeline_page{background:#14171d;}")
         box = QVBoxLayout(page)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
@@ -3402,8 +3513,8 @@ class MainWindow(QMainWindow):
 
     def _divider(self) -> QFrame:
         line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setFrameShadow(QFrame.Sunken)
+        line.setFixedHeight(1)
+        line.setStyleSheet("background:#2b3140;border:0;")
         return line
 
     def _nudge_button(self, value) -> None:
@@ -3826,17 +3937,15 @@ class MainWindow(QMainWindow):
             self.shortcut_tree.setRootIsDecorated(False)
             self.shortcut_tree.setAlternatingRowColors(True)
             self.shortcut_tree.setUniformRowHeights(True)
+            self.shortcut_tree.setSelectionMode(QAbstractItemView.NoSelection)
+            self.shortcut_tree.setFocusPolicy(Qt.NoFocus)
             self.shortcut_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
             self.shortcut_tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-            self.shortcut_tree.setStyleSheet(
-                "QTreeWidget{background:#0d1117;color:#d7dde8;"
-                "border:1px solid #232a36;alternate-background-color:#121821;}"
-                "QHeaderView::section{background:#171e29;color:#8a94a6;"
-                "border:0;padding:3px;}")
             box.addWidget(self.shortcut_tree, 1)
-            close = QPushButton(T("关闭"), dialog)
-            close.clicked.connect(dialog.accept)
-            box.addWidget(close, 0, Qt.AlignRight)
+            buttons = QDialogButtonBox(QDialogButtonBox.Close, dialog)
+            buttons.button(QDialogButtonBox.Close).setText(T("关闭"))
+            buttons.rejected.connect(dialog.reject)
+            box.addWidget(buttons)
             dialog.resize(420, 520)
             self._shortcut_dialog = dialog
         self._fill_shortcuts()
@@ -3878,6 +3987,8 @@ class MainWindow(QMainWindow):
             item = QTreeWidgetItem([label, shortcut])
             item.setFlags(Qt.ItemIsEnabled)
             tree.addTopLevelItem(item)
+        tree.clearSelection()
+        tree.setCurrentItem(None)
 
     def show_about(self) -> None:
         QMessageBox.about(
@@ -4894,7 +5005,8 @@ class MainWindow(QMainWindow):
             if row["overflow"]:
                 text += T("（溢出 %d）") % row["overflow"]
             parts.append(text)
-        self.slot_summary.setText(T("共 %d 个槽位 · %s") % (total, " · ".join(parts)))
+        self.slot_summary.setText(
+            "\n".join(parts + [T("共 %d 个槽位") % total]))
         self.slot_summary.setStyleSheet(
             "color:#ff8a80;" if overflow else "color:#8a94a6;")
 
@@ -5571,6 +5683,7 @@ def main() -> int:
     i18n.set_language(settings.load().get("ui_language"))
     app = QApplication(sys.argv)
     app.setApplicationName("keytitler-timing")
+    app.setStyleSheet(DARK_MENU_QSS)
     i18n.install(app)
     window = MainWindow()
     window.show()
