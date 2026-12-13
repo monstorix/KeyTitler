@@ -761,6 +761,7 @@ class MainWindow(QMainWindow):
         self._preview_timer.timeout.connect(self._do_preview)
         self._meta_loading = False
         self._card_meta_loading = False
+        self._shown_player_error = ""
         self.host_ctx = {}
         self.host_fps = 0.0
         self._host_failures = 0
@@ -1717,8 +1718,10 @@ class MainWindow(QMainWindow):
         grid.addWidget(QLabel(T("车道")), 2, 0)
         grid.addWidget(self.lanes_spin, 2, 1)
 
-        self.latency_spin = spin(-500, 500, T("起播延迟校准：人耳听偏早就把这个调大"),
-                                 self._latency_changed)
+        self.latency_spin = spin(
+            -500, 500,
+            T("起播延迟校准（仅 ffplay 兜底时生效；QtMultimedia 直接用播放器位置）"),
+            self._latency_changed)
         self.latency_spin.setSuffix(" ms")
         grid.addWidget(QLabel(T("延迟")), 2, 2)
         grid.addWidget(self.latency_spin, 2, 3)
@@ -3171,19 +3174,30 @@ class MainWindow(QMainWindow):
             T("连续打轴：空格播放 · I/O 入出点 · 回车断句 · Shift+回车留白 · F2 改字"),
             8000)
 
+    def _cue_list_height(self) -> int:
+        """连续打轴默认展开高度：至少 320px 或 45%，同时给时间线留出空间。"""
+        parent = self.bottom_drawer.parentWidget() if hasattr(self, "bottom_drawer") else None
+        if parent is None:
+            return 320
+        low, high = self._bottom_limits()
+        return max(low, min(high, max(320, int(parent.height() * 0.45))))
+
     def _show_cue_list_compact(self) -> None:
-        """把“节目单 · 对象”按需展开到 1/3 高度，保持时间线可见。"""
+        """把“节目单 · 对象”按需展开到足够高度，保持时间线可见。"""
         if not hasattr(self, "bottom_drawer"):
             return
         self._pending_bottom = None
         self._select_bottom_target("list", remember=True)
+        target = self._cue_list_height()
         if self.bottom_drawer.isHidden():
-            parent = self.bottom_drawer.parentWidget()
-            low, high = self._bottom_limits()
-            if parent is not None:
-                self._bottom_height = max(low, min(high, parent.height() // 3))
+            self._bottom_height = target
             self._set_bottom_visible(True)
         else:
+            # 已经展开但太矮（比如上次手动拖小）时，双击仍要给出够用的列表。
+            if self.bottom_drawer.height() < target:
+                self._bottom_height = target
+                self._place_bottom_panel()
+                self._place_preview_pip()
             self.bottom_drawer.raise_()
 
     def edit_current_text(self) -> None:
@@ -4431,6 +4445,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ 视口
     def _tick(self) -> None:
         position = self.player.position() or 0.0
+        # 播放器起不来时（ffplay 缺失/媒体打不开）别让走带无声停住。
+        if self.player.error:
+            if self.player.error != self._shown_player_error:
+                self._shown_player_error = self.player.error
+                self.statusBar().showMessage(self.player.error, 8000)
+        else:
+            self._shown_player_error = ""
         self.wave.set_playhead(position)
         fps = max(self.document.fps, 1e-6)
         frames = int(round(position * fps))

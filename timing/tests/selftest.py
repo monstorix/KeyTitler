@@ -3567,6 +3567,10 @@ def test_inline_cue_edit():
     check("连续打轴给出键盘提示",
           "连续打轴" in window.statusBar().currentMessage(),
           window.statusBar().currentMessage())
+    expected = window._cue_list_height()
+    check("连续打轴列表默认高度够用",
+          window.bottom_drawer.height() >= expected - 1,
+          (window.bottom_drawer.height(), expected))
     window._set_bottom_visible(False)
     window.select_cue(0)
     window.edit_current_text()
@@ -6281,6 +6285,7 @@ def test_player_stop_and_limit():
             raise subprocess.TimeoutExpired("ffplay", timeout)
 
     player = audio.Player()
+    player._engine = None            # 这里只验证 ffplay 兜底分支
     process = SlowProcess()
     player._process = process
     begin = time.monotonic()
@@ -6295,6 +6300,64 @@ def test_player_stop_and_limit():
     player._process = SlowProcess()
     player._process.ret = 0          # 已经自然退出
     check("播完停在结束处而不是跳回 0", player.position() == 12.0, player.position())
+
+
+def test_player_engine():
+    print("播放器引擎")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.audio import Player
+
+    path = "/tmp/titlefx_player_engine.wav"
+    with wave.open(path, "w") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(b"\x00\x00" * 16000 * 2)
+
+    def pump(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            application.processEvents()
+            time.sleep(0.02)
+
+    missing = Player()
+    missing.set_source("/tmp/titlefx-no-such-media.wav")
+    check("媒体文件缺失时立即报错",
+          missing.play(0.0) is False and "找不到媒体文件" in missing.error,
+          missing.error)
+
+    player = Player()
+    check("优先用 QtMultimedia 引擎", player.engine_name == "qt", player.engine_name)
+    if player.engine_name != "qt":
+        os.unlink(path)
+        return
+    player.set_source(path)
+    check("起播成功", player.play(0.2) is True, player.error)
+    pump(0.5)
+    position = player.position() or 0.0
+    check("播放头随音频前进", player.playing and position >= 0.15, position)
+    player.pause()
+    held = player.position() or 0.0
+    pump(0.3)
+    check("暂停后位置不再前进",
+          not player.playing and abs((player.position() or 0.0) - held) < 0.05,
+          held)
+    player.play_segment(0.5, 0.3)
+    end = time.monotonic() + 1.2
+    while time.monotonic() < end:
+        application.processEvents()
+        player.position()          # UI 的 _tick 也会轮询；这里显式驱动
+        time.sleep(0.02)
+    player.pause()
+    check("分段播放到出点自动停",
+          abs((player.position() or 0.0) - 0.8) < 0.06, player.position())
+    os.unlink(path)
 
 
 def test_perf_guards():
@@ -6533,6 +6596,7 @@ def main():
     test_composition_plate()
     test_main_menu()
     test_player_stop_and_limit()
+    test_player_engine()
     test_perf_guards()
     test_gap_hold()
     test_waveform_view()

@@ -54,7 +54,8 @@ cd KeyTitler/timing    # 解压 keytitler-timing.zip 的话就是 cd timing
 python3 -m titlefx_timing
 ```
 
-依赖：Python 3.10+、PySide6、numpy、FFmpeg（`ffmpeg` / `ffprobe` / `ffplay` 在 PATH 里）。
+依赖：Python 3.10+、PySide6、numpy、FFmpeg（`ffmpeg` / `ffprobe` 用于解码与波形）；
+试听用 PySide6 自带的 QtMultimedia（Qt 自带 FFmpeg 后端），`ffplay` 只作兜底。
 获取时间轴声音与发布都需要 Kinoklip 开着窗口，并在 Preferences > System 里打开 **Local Control**。
 
 ## 第一次用

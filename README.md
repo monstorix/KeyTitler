@@ -80,7 +80,8 @@ cd KeyTitler
 
 菜单里搜「KeyTitler」双击即开，终端也能用 `keytitler-timing`（旧命令 `titlefx-timing` 保留为别名）。
 
-- 依赖：`python3` + `PySide6` + `numpy`（`jieba` 可选，装了断句更准）；`ffmpeg/ffplay` 用于波形与试听。
+- 依赖：`python3` + `PySide6` + `numpy`（`jieba` 可选，装了断句更准）；`ffmpeg` 用于波形/解码，
+  试听走 PySide6 自带的 QtMultimedia（不再依赖 `ffplay`，没有时自动退回）。
 - 装什么：`~/.local/share/titlefx/{timing,io.github.monstorix.keytitler}`、`~/.local/bin/keytitler-timing`、
   桌面项 `~/.local/share/applications/keytitler.desktop`、图标。
 - 更新：覆盖 `~/.local/share/titlefx/timing` 即可，菜单项不用重装。
@@ -152,7 +153,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zi
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1044 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1051 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 

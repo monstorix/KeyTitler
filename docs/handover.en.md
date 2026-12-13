@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1044** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1051** items, all green).
 
 ## 1. What the project is
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   1044 headless self-tests (FakeKino)
+  tests/selftest.py                   1051 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -200,7 +200,7 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1044 items, all green before committing
+python3 -B tests/selftest.py           # 1051 items, all green before committing
 cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -348,7 +348,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 1044 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 1051 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -357,7 +357,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-10 · Phase 5/6/7 shell, timeline canvas and bottom overlay)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), U1 (three-task consolidation), U2 (state visibility), U3 (publish review workspace), U4 (editing consistency), U5 (visual and shortcut consolidation), the graphic lane slot settings, the UI consistency pass, the Qt widget consistency refactor, the continuous cueing entry, and the default-cue-length/timeline-drag work are complete; `cd timing && python3 -B tests/selftest.py` passes 1044 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), U1 (three-task consolidation), U2 (state visibility), U3 (publish review workspace), U4 (editing consistency), U5 (visual and shortcut consolidation), the graphic lane slot settings, the UI consistency pass, the Qt widget consistency refactor, the continuous cueing entry, the default-cue-length/timeline-drag work, and the playback engine plus list height are complete; `cd timing && python3 -B tests/selftest.py` passes 1051 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -398,7 +398,8 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - 2026-12-13, UI consistency pass: all remaining untranslated strings were added (including English fallbacks and the rundown merged-line hint); the shortcut sheet now uses the same light standard dialog style as the others and is read-only; Document Settings and the shortcut sheet share the standard close button; the card dialog's primary action is "Save", and timeline sync / takeover use explicit "Start sync" / "Take over" labels; the list's "current-frame card" label becomes "current-frame graphic card"; empty states share the "Nothing here yet: …" pattern, and the empty-list hint now shows the correct Ctrl+N shortcut. Self-tests 1020→1022.
 - 2026-12-13, Qt widget consistency refactor: the "parameter widgets overlapping the menu bar" issue was caused by the Document Settings params page being created but never hidden, so it floated at (0,0) as a direct MainWindow child. It is now hidden by default, moved into the settings dialog on first open, and shown explicitly. The left rail gains a dark background, divider and menu-button styling; the menu bar, toolbar, status bar, transport strip, inspector, rundown/publish pages and object table now share `DARK_CHROME_QSS / DARK_PAGE_QSS`, context menus use `DARK_MENU_QSS`, and dialogs stay light. 3 layout regression checks were added. Self-tests 1022→1025.
 - 2026-12-13, continuous cueing entry: double-clicking a subtitle row or timeline block no longer edits text directly; it selects and locates the cue, expands "Rundown · Objects" to one-third height on demand, gives focus to the object table and enters I/O/Enter continuous cueing. Text editing moves to `F2` or the context menu "Edit text…". The object table no longer starts cell editing on double-click. Card and external rows keep their existing double-click behavior. Self-tests 1025→1029.
-- 2026-12-13, default cue length and timeline dragging: new blank cues (including Enter stepping) default to 3 s instead of roughly 1 s (`Document.cue_default_seconds`, saved with the document). Document Settings gains "New cue length" (0.5–10 s, converted to frames by the current fps), and the inspector gains start/end frame spinners for direct timing edits. Timeline hit areas extend horizontally and prefer the selected block; blocks narrower than 18 px split into left/right halves for in/out trimming, `Alt+drag` moves the whole block, and selected/hovered blocks draw resize handles with an operation hint. `F` zooms the timeline to the current block so long-video trims are precise. Self-tests 1029→1044.
+- 2026-12-13, default cue length and timeline dragging: new blank cues (including Enter stepping) default to 3 s instead of roughly 1 s (`Document.cue_default_seconds`, saved with the document). Document Settings gains "New cue length" (0.5–10 s, converted to frames by the current fps), and the inspector gains start/end frame spinners for direct timing edits. Timeline hit areas extend horizontally and prefer the selected block; blocks narrower than 18 px split into left/right halves for in/out trimming, `Alt+drag` moves the whole block, and selected/hovered blocks draw resize handles with an operation hint. `F` zooms the timeline to the current block so long-video trims are precise. Self-tests 1029→1051.
+- 2026-12-13, playback engine and continuous-cueing list height: audition/transport now uses PySide6 QtMultimedia (Qt's bundled FFmpeg backend, no system `ffplay` dependency) and reads the player position directly; without QtMultimedia or a QApplication it falls back to `ffplay` plus a monotonic clock. If the system `ffplay` exits immediately, its last stderr line is shown in the status bar, and a missing media file is reported at once instead of silently stopping the playhead. Double-clicking into continuous cueing now opens "Rundown · Objects" at 45% or at least 320 px, and grows an already-open but too-short drawer. Self-tests 1051.
 - UI direction: moved from the "Cueing / Arrangement" page switch to "one timeline + four lens filters"; Graphics and Bars are still Card objects (grouped by lane/template), with no new data model.
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
