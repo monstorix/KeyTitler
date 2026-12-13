@@ -2117,6 +2117,14 @@ def test_main_menu():
     application.processEvents()
     check("下拉切换会改文档样式",
           window.document.style == window.style_box.currentData(), window.document.style)
+    window.show_shortcuts()
+    application.processEvents()
+    check("帮助菜单有快捷键表",
+          window.act_shortcuts.shortcut().toString() == "Ctrl+/"
+          and window.shortcut_tree.topLevelItemCount() >= 12,
+          (window.act_shortcuts.shortcut().toString(),
+           window.shortcut_tree.topLevelItemCount()))
+    window._shortcut_dialog.close()
     window.dirty = False
     window.close()
     application.processEvents()
@@ -2970,6 +2978,10 @@ def test_view_filter_and_card_band():
     check("发布页签空状态",
           "还没有内容" in tree_text(window.review_tree),
           tree_text(window.review_tree))
+    check("空文档显示列表空状态",
+          not window.empty_hint.isHidden()
+          and "还没有内容" in window.empty_hint.text(),
+          (window.empty_hint.isHidden(), window.empty_hint.text()))
     window.document.cues = [docmod.Cue(start=0, end=25, text="第一句"),
                             docmod.Cue(start=30, end=55, text="第二句")]
     window.document.cards = [docmod.Card(id=1, kind="static", start=10, end=100,
@@ -2977,6 +2989,7 @@ def test_view_filter_and_card_band():
                                          fields={"name": "李四", "title": "记者"},
                                          lane_class="overlay")]
     window._refresh_all()
+    check("有内容后隐藏列表空状态", window.empty_hint.isHidden())
     check("统一表用 model/view 渲染",
           window.table.model() is window.model and window.model.rowCount() == 2,
           (window.table.model(), window.model))

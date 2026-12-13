@@ -1138,6 +1138,11 @@ class MainWindow(QMainWindow):
         publish_menu.addAction(T("检查宿主改动…"), self.check_host)
 
         help_menu = menus.addMenu(T("帮助"))
+        self.act_shortcuts = QAction(T("快捷键…"), self)
+        self.act_shortcuts.setShortcut(QKeySequence("Ctrl+/"))
+        self.act_shortcuts.setToolTip(T("查看键盘快捷键"))
+        self.act_shortcuts.triggered.connect(self.show_shortcuts)
+        help_menu.addAction(self.act_shortcuts)
         help_menu.addAction(T("关于 KeyTitler"), self.show_about)
 
         left = QWidget(self)
@@ -1345,6 +1350,15 @@ class MainWindow(QMainWindow):
         segment_bar.addStretch(1)
         area_box.addLayout(segment_bar)
         area_box.addWidget(self.table, 1)
+        self.empty_hint = QLabel(
+            T("还没有内容：按 N 新建字幕，或用“新建图文”加卡。"),
+            self.table.viewport())
+        self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setWordWrap(True)
+        self.empty_hint.setStyleSheet("color:#6b7689;font-size:12px;padding:12px;")
+        self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.empty_hint.hide()
+        self.table.viewport().installEventFilter(self)
         self.list_page = area
         self.timeline_page = self._build_timeline_page()
         self.rail = self._build_rail()
@@ -1391,6 +1405,9 @@ class MainWindow(QMainWindow):
         self.program_object_button.setCheckable(True)
         self.program_object_button.setAutoRaise(True)
         self.program_object_button.setToolTip(T("按时间排序的字幕句与卡片"))
+        self.program_object_button.setStyleSheet(
+            "QToolButton{color:#8a94a6;padding:2px 8px;}"
+            "QToolButton:checked{color:#5cf5a8;border-bottom:2px solid #5cf5a8;}")
         self.program_object_button.clicked.connect(
             lambda _checked=False: self._program_view_changed("list"))
         self.program_segment_button = QToolButton(self.program_page)
@@ -1398,6 +1415,7 @@ class MainWindow(QMainWindow):
         self.program_segment_button.setCheckable(True)
         self.program_segment_button.setAutoRaise(True)
         self.program_segment_button.setToolTip(T("按段落分组的节目单与冲突"))
+        self.program_segment_button.setStyleSheet(self.program_object_button.styleSheet())
         self.program_segment_button.clicked.connect(
             lambda _checked=False: self._program_view_changed("rundown"))
         mode_bar.addWidget(self.program_object_button)
@@ -2164,7 +2182,9 @@ class MainWindow(QMainWindow):
         self.play_button.setToolTip(T("空格 播放 · I/O 入出点 · 回车 步进 · Z 定位"))
         box.addLayout(bar)
         self.context_label = QLabel("", page)
-        self.context_label.setStyleSheet("color:#8a94a6;font-size:11px;")
+        self.context_label.setStyleSheet(
+            "color:#8a94a6;font-size:11px;border-bottom:1px solid #1c2430;"
+            "padding-bottom:2px;")
         self.context_label.setWordWrap(False)
         self.context_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.context_label.setToolTip(T("文档、宿主、时间线、段落、选中与发布范围"))
@@ -2784,8 +2804,27 @@ class MainWindow(QMainWindow):
         if self._external:
             counts.append(T("外部 %d") % len(self._external))
         self.view_count.setText(" · ".join(counts))
+        self._sync_empty_hint()
         if hasattr(self, "lane_timeline"):
             self.lane_timeline.set_document(self.document)
+
+    def _sync_empty_hint(self) -> None:
+        """文档完全没有内容时，在空表中央给一句下一步提示。"""
+        if not hasattr(self, "empty_hint"):
+            return
+        empty = not self.document.cues and not self.document.cards \
+            and not self._external
+        if not empty:
+            self.empty_hint.hide()
+            return
+        self._place_empty_hint()
+        self.empty_hint.show()
+        self.empty_hint.raise_()
+
+    def _place_empty_hint(self) -> None:
+        if not hasattr(self, "empty_hint"):
+            return
+        self.empty_hint.setGeometry(self.table.viewport().rect())
 
     def _update_segment_spans(self, *_args) -> None:
         """同一段落的连续行合并“段落”列，对象表按段落成组。"""
@@ -3735,6 +3774,73 @@ class MainWindow(QMainWindow):
         else:
             docmod.save_card_template(target, full, name)
         return target
+
+    def show_shortcuts(self, _checked: bool = False) -> None:
+        dialog = getattr(self, "_shortcut_dialog", None)
+        if dialog is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle(T("快捷键"))
+            box = QVBoxLayout(dialog)
+            box.setContentsMargins(8, 8, 8, 8)
+            box.setSpacing(6)
+            self.shortcut_tree = QTreeWidget(dialog)
+            self.shortcut_tree.setColumnCount(2)
+            self.shortcut_tree.setHeaderLabels([T("操作"), T("快捷键")])
+            self.shortcut_tree.setRootIsDecorated(False)
+            self.shortcut_tree.setAlternatingRowColors(True)
+            self.shortcut_tree.setUniformRowHeights(True)
+            self.shortcut_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+            self.shortcut_tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+            self.shortcut_tree.setStyleSheet(
+                "QTreeWidget{background:#0d1117;color:#d7dde8;"
+                "border:1px solid #232a36;alternate-background-color:#121821;}"
+                "QHeaderView::section{background:#171e29;color:#8a94a6;"
+                "border:0;padding:3px;}")
+            box.addWidget(self.shortcut_tree, 1)
+            close = QPushButton(T("关闭"), dialog)
+            close.clicked.connect(dialog.accept)
+            box.addWidget(close, 0, Qt.AlignRight)
+            dialog.resize(420, 520)
+            self._shortcut_dialog = dialog
+        self._fill_shortcuts()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _fill_shortcuts(self) -> None:
+        tree = self.shortcut_tree
+        tree.clear()
+        rows = [
+            (T("播放 / 暂停"), "Space"),
+            (T("设入点 / 出点"), "I / O"),
+            (T("定位播放头"), "Z"),
+            (T("新建字幕句"), "Ctrl+N"),
+            (T("时间线全览"), T("双击波形")),
+            (T("时间线缩放"), T("Shift+滚轮")),
+        ]
+        actions = [self.act_save, self.act_undo, self.act_redo,
+                   self.act_publish, self.act_export, self.act_check,
+                   self.act_bottom_panel, self.act_focus_mode,
+                   self.act_palette_visible, self.act_inspector_visible,
+                   self.act_preview_pip, self.act_document_settings,
+                   self.act_shortcuts]
+        for lens in LENS_ORDER:
+            actions.append(self.lens_actions[lens])
+        actions.extend(self.tab_actions[key]
+                       for key in ("list", "rundown", "conflict"))
+        for action in actions:
+            shortcut = action.shortcut().toString()
+            if shortcut:
+                rows.append((action.text().replace("&", ""), shortcut))
+        seen = set()
+        for label, shortcut in rows:
+            key = (label, shortcut)
+            if key in seen:
+                continue
+            seen.add(key)
+            item = QTreeWidgetItem([label, shortcut])
+            item.setFlags(Qt.ItemIsEnabled)
+            tree.addTopLevelItem(item)
 
     def show_about(self) -> None:
         QMessageBox.about(
@@ -5287,6 +5393,10 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 键盘
     def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Resize and hasattr(self, "table") \
+                and obj is self.table.viewport():
+            self._place_empty_hint()
+            return super().eventFilter(obj, event)
         if event.type() != QEvent.KeyPress:
             return super().eventFilter(obj, event)
         # 只处理“主窗口自己”的按键：对话框、输入框、表格、画布都不抢。
