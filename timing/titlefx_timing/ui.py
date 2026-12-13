@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton,
                                QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView,
-                               QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
+                               QTabWidget, QToolBar, QToolButton, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
 from . import hostctx, i18n, settings
@@ -1600,8 +1601,7 @@ class MainWindow(QMainWindow):
             self.publish_scope_box.addItem(label, key)
         self.publish_scope_box.setCurrentIndex(self.publish_scope_box.findData("all"))
         self.publish_scope_box.setToolTip(T("发布范围：字幕、卡片或全部"))
-        self.publish_scope_box.currentIndexChanged.connect(
-            lambda _index: self._update_publish_action())
+        self.publish_scope_box.currentIndexChanged.connect(self._publish_scope_changed)
         bar.addWidget(self.publish_scope_box)
         refresh = QPushButton(T("重新检查"), page)
         refresh.clicked.connect(self._refresh_conflict_tab)
@@ -1611,11 +1611,26 @@ class MainWindow(QMainWindow):
         self.publish_all_button.clicked.connect(self._publish_scope_all)
         bar.addWidget(self.publish_all_button)
         box.addLayout(bar)
-        self.conflict_text = QPlainTextEdit(page)
-        self.conflict_text.setReadOnly(True)
-        self.conflict_text.setPlaceholderText(T("没有发现冲突。"))
-        self.conflict_text.setFont(QFont("monospace", 10))
-        box.addWidget(self.conflict_text, 1)
+        self.review_tree = QTreeWidget(page)
+        self.review_tree.setColumnCount(3)
+        self.review_tree.setHeaderLabels([T("项目"), T("详情"), T("状态")])
+        self.review_tree.setRootIsDecorated(True)
+        self.review_tree.setUniformRowHeights(True)
+        self.review_tree.setAlternatingRowColors(True)
+        self.review_tree.setIndentation(14)
+        self.review_tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.review_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.review_tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.review_tree.header().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.review_tree.itemClicked.connect(self._review_item_clicked)
+        self.review_tree.itemDoubleClicked.connect(self._review_item_activated)
+        self.review_tree.setStyleSheet(
+            "QTreeWidget{background:#0d1117;color:#d7dde8;border:1px solid #232a36;"
+            "alternate-background-color:#121821;}"
+            "QTreeWidget::item:selected{background:#1f6f4a;color:#eafff4;}"
+            "QHeaderView::section{background:#171e29;color:#8a94a6;"
+            "border:0;padding:3px;}")
+        box.addWidget(self.review_tree, 1)
         return page
 
     def _bottom_tab_changed(self, index: int) -> None:
@@ -1895,10 +1910,12 @@ class MainWindow(QMainWindow):
                 self._set_bottom_visible(True)
 
     def _refresh_conflict_tab(self) -> None:
-        if not hasattr(self, "conflict_text"):
+        if not hasattr(self, "review_tree"):
             return
         entries = rundown.items(self.document)
-        issues = rundown.preflight(self.document, entries)
+        scope = str(self.publish_scope_box.currentData() or "all") \
+            if hasattr(self, "publish_scope_box") else "all"
+        issues = rundown.preflight(self.document, entries, scope=scope)
         segment_problems = rundown.segment_issues(self.document)
         cues = list(self.document.cues)
         cards = list(self.document.cards)
@@ -1906,88 +1923,211 @@ class MainWindow(QMainWindow):
         timed_cards = list(self.document.timed_cards())
         published_cues = sum(1 for cue in cues if cue.clip > 0 or cue.layer > 0)
         published_cards = sum(1 for card in cards if card.clip_ids or card.sig)
-        lines = []
+        self._review_issues = issues
+        self._review_segment_problems = segment_problems
+        tree = self.review_tree
+        tree.clear()
         if not cues and not cards:
-            lines.append(T("还没有内容：先在时间线上新建字幕或图文。"))
-        else:
-            lines.append(T("发布概览"))
-            lines.append(T("  字幕 %d 句 · 已打 %d · 待打 %d · 已发布 %d")
-                         % (len(cues), len(timed_cues), len(cues) - len(timed_cues),
-                            published_cues))
-            lines.append(T("  图文 %d 张 · 有时长 %d · 待定 %d · 已发布 %d")
-                         % (len(cards), len(timed_cards), len(cards) - len(timed_cards),
-                            published_cards))
-            lines.append(T("  冲突 %d 条 · 提示 %d 条 · 段落问题 %d 个")
-                         % (sum(1 for issue in issues if issue.level == "error"),
-                            sum(1 for issue in issues if issue.level != "error"),
-                            len(segment_problems)))
-            lines.append("")
-            lines.append(T("段落"))
-            for row in rundown.segment_summary(self.document, entries, issues):
-                name = row["name"] or T("未归属")
-                state = []
-                if row["errors"]:
-                    state.append(T("%d 冲突") % row["errors"])
-                if row["warnings"]:
-                    state.append(T("%d 提示") % row["warnings"])
-                if row["placeholder"]:
-                    state.append(T("%d 待打轴") % row["placeholder"])
-                if row["unpublished"]:
-                    state.append(T("%d 未发布") % row["unpublished"])
-                if not state:
-                    state.append(T("OK"))
-                lines.append(T("  %s  字幕 %d · 图文 %d · %s")
-                             % (name, row["cues"], row["cards"], " / ".join(state)))
-            lines.append("")
-            lines.append(T("轨道容量（并发峰值 / 槽位）"))
+            tree.addTopLevelItem(QTreeWidgetItem(
+                [T("还没有内容：先在时间线上新建字幕或图文。"), "", ""]))
+            self.conflict_summary.setText(T("还没有内容"))
+            if hasattr(self, "publish_all_button"):
+                self.publish_all_button.setEnabled(False)
+            self._set_review_tab_count(0)
+            return
+        overview = self._review_section(T("概览"))
+        self._review_child(
+            overview, T("字幕"),
+            T("已打 %d · 待打 %d · 已发布 %d")
+            % (len(timed_cues), len(cues) - len(timed_cues), published_cues),
+            T("%d 句") % len(cues))
+        self._review_child(
+            overview, T("图文"),
+            T("有时长 %d · 待定 %d · 已发布 %d")
+            % (len(timed_cards), len(cards) - len(timed_cards), published_cards),
+            T("%d 张") % len(cards))
+        self._review_child(
+            overview, T("检查"),
+            T("冲突 %d 条 · 提示 %d 条 · 段落问题 %d 个")
+            % (sum(1 for issue in issues if issue.level == "error"),
+               sum(1 for issue in issues if issue.level != "error"),
+               len(segment_problems)),
+            T("需处理") if issues or segment_problems else T("OK"),
+            level="error" if any(issue.level == "error" for issue in issues) else (
+                "warning" if issues or segment_problems else ""))
+
+        segments = rundown.segment_summary(self.document, entries, issues)
+        segment_section = self._review_section(T("段落"))
+        for row in segments:
+            state = []
+            if row["errors"]:
+                state.append(T("%d 冲突") % row["errors"])
+            if row["warnings"]:
+                state.append(T("%d 提示") % row["warnings"])
+            if row["placeholder"]:
+                state.append(T("%d 待打轴") % row["placeholder"])
+            if row["unpublished"]:
+                state.append(T("%d 未发布") % row["unpublished"])
+            if not state:
+                state.append(T("OK"))
+            segment_id = int(row["id"])
+            item = self._review_child(
+                segment_section, row["name"] or T("未归属"),
+                T("字幕 %d · 图文 %d") % (row["cues"], row["cards"]),
+                " / ".join(state), data=("segment", segment_id),
+                level="error" if row["errors"] else ("warning" if row["warnings"] else ""))
+            item.setToolTip(1, T("点击定位到段落起点，双击打开节目单段落"))
+
+        capacity = rundown.lane_capacity(self.document)
+        if capacity:
+            lane_section = self._review_section(T("轨道容量（并发峰值 / 槽位）"))
             lane_labels = {"overlay": T("叠加"), "fullscreen": T("全屏"),
                            "aux": T("辅助")}
-            for row in rundown.lane_capacity(self.document):
+            for row in capacity:
                 state = T("溢出 %d") % row["overflow"] if row["overflow"] else T("OK")
-                lines.append(T("  %s  峰值 %d / 槽位 %d · %s")
-                             % (lane_labels.get(row["lane"], row["lane"]),
-                                row["peak"], row["slots"], state))
+                self._review_child(
+                    lane_section, lane_labels.get(row["lane"], row["lane"]),
+                    T("峰值 %d / 槽位 %d") % (row["peak"], row["slots"]),
+                    state, level="error" if row["overflow"] else "")
+
         if segment_problems:
-            lines.append("")
-            lines.append(T("段落问题："))
-            for problem in segment_problems[:12]:
+            problem_section = self._review_section(T("段落问题"))
+            for index, problem in enumerate(segment_problems):
                 if problem.reason == "overlap":
-                    lines.append(T("  %s 与 %s 重叠")
-                                 % (problem.first.name or T("未命名"),
-                                    problem.second.name or T("未命名")))
+                    detail = T("%s 与 %s 重叠") % (
+                        problem.first.name or T("未命名"),
+                        problem.second.name or T("未命名"))
+                    level = "error"
                 elif problem.reason == "empty":
-                    lines.append(T("  段落 %s 时长为空")
-                                 % (problem.first.name or T("未命名")))
+                    detail = T("段落 %s 时长为空") % (
+                        problem.first.name or T("未命名"))
+                    level = "warning"
                 else:
-                    lines.append(T("  段落 %s 范围异常")
-                                 % (problem.first.name or T("未命名")))
-        if issues:
-            lines.append("")
-            lines.append(T("冲突明细："))
-            reason_labels = {"same_lane": T("同车道重叠"), "covers": T("覆盖"),
-                             "aux": T("辅助车道"), "explicit_error": T("显式错误")}
-            for issue in issues[:20]:
-                lines.append(T("  %s 与 %s：%s–%s（%s）") % (
-                    issue.first.title or T("未命名"),
-                    issue.second.title or T("未命名"),
-                    docmod.format_tc(issue.start, self.document.fps),
-                    docmod.format_tc(issue.end, self.document.fps),
-                    reason_labels.get(issue.reason, issue.reason)))
-        self.conflict_text.setPlainText("\n".join(lines))
+                    detail = T("段落 %s 范围异常") % (
+                        problem.first.name or T("未命名"))
+                    level = "warning"
+                self._review_child(problem_section, T("段落问题"), detail,
+                                   T("冲突") if level == "error" else T("提示"),
+                                   data=("segment_issue", index), level=level)
+
+        issue_section = self._review_section(T("冲突明细"))
+        if not issues:
+            self._review_child(issue_section, T("没有发现冲突。"), "", "", level="")
+        reason_labels = {"same_lane": T("同车道重叠"), "covers": T("覆盖"),
+                         "aux": T("辅助车道"), "explicit_error": T("显式错误")}
+        for index, issue in enumerate(issues):
+            self._review_child(
+                issue_section,
+                T("%s ↔ %s") % (issue.first.title or T("未命名"),
+                                issue.second.title or T("未命名")),
+                T("%s–%s · %s") % (docmod.format_tc(issue.start, self.document.fps),
+                                   docmod.format_tc(issue.end, self.document.fps),
+                                   reason_labels.get(issue.reason, issue.reason)),
+                T("冲突") if issue.level == "error" else T("提示"),
+                data=("issue", index),
+                level="error" if issue.level == "error" else "warning")
         conflict_count = len(issues) + len(segment_problems)
+        self._set_review_tab_count(conflict_count)
+        self.conflict_summary.setText(
+            T("字幕已发布 %d/%d · 图文已发布 %d/%d · 冲突 %d")
+            % (published_cues, len(cues), published_cards, len(cards),
+               len(issues)))
+        if hasattr(self, "publish_all_button"):
+            self.publish_all_button.setEnabled(bool(cues or cards))
+
+    def _set_review_tab_count(self, count: int) -> None:
         index = self.bottom_tabs.indexOf(self.conflict_page)
         if index >= 0:
             self.bottom_tabs.setTabText(
-                index, T("发布 (%d)") % conflict_count if conflict_count else T("发布"))
-        if not cues and not cards:
-            self.conflict_summary.setText(T("还没有内容"))
+                index, T("发布 (%d)") % count if count else T("发布"))
+
+    def _review_section(self, title: str) -> QTreeWidgetItem:
+        item = QTreeWidgetItem([title, "", ""])
+        font = item.font(0)
+        font.setBold(True)
+        item.setFont(0, font)
+        item.setFirstColumnSpanned(True)
+        self.review_tree.addTopLevelItem(item)
+        item.setExpanded(True)
+        return item
+
+    def _review_child(self, parent, label: str, detail: str = "", status: str = "",
+                      data=None, level: str = "") -> QTreeWidgetItem:
+        item = QTreeWidgetItem([label, detail, status])
+        if data is not None:
+            item.setData(0, Qt.UserRole, data)
+            item.setToolTip(0, T("点击定位，双击打开"))
+        if level == "error":
+            item.setForeground(2, QBrush(QColor("#ff6b6b")))
+        elif level == "warning":
+            item.setForeground(2, QBrush(QColor("#e6b450")))
+        parent.addChild(item)
+        return item
+
+    def _review_item_clicked(self, item: QTreeWidgetItem, column: int) -> None:
+        data = item.data(0, Qt.UserRole)
+        if data:
+            self._review_focus(data, activate=False)
+
+    def _review_item_activated(self, item: QTreeWidgetItem, column: int) -> None:
+        data = item.data(0, Qt.UserRole)
+        if data:
+            self._review_focus(data, activate=True)
+
+    def _review_focus(self, data, activate: bool) -> None:
+        kind, value = data
+        if kind == "segment":
+            segment = next((item for item in (self.document.segments or [])
+                            if int(item.id) == int(value)), None)
+            if segment is None:
+                return
+            self._seek_frame(segment.start)
+            index = self.segment_box.findData(int(segment.id))
+            if index >= 0:
+                self.segment_box.setCurrentIndex(index)
+            if activate:
+                self._show_bottom_tab("rundown")
+            return
+        if kind == "segment_issue":
+            if not 0 <= int(value) < len(self._review_segment_problems):
+                return
+            problem = self._review_segment_problems[int(value)]
+            segment = getattr(problem, "first", None)
+            if segment is not None:
+                self._seek_frame(segment.start)
+                index = self.segment_box.findData(int(segment.id))
+                if index >= 0:
+                    self.segment_box.setCurrentIndex(index)
+            if activate:
+                self._show_bottom_tab("rundown")
+            return
+        if kind != "issue" or not 0 <= int(value) < len(self._review_issues):
+            return
+        issue = self._review_issues[int(value)]
+        self._seek_frame(issue.start)
+        target = issue.first
+        if not target.refs:
+            return
+        if target.kind == "card":
+            card_id = int(target.refs[0])
+            index = next((i for i, card in enumerate(self.document.cards)
+                          if int(card.id) == card_id), -1)
+            if index >= 0:
+                self._select_card(index)
+                if activate:
+                    self.edit_card_from_rundown(index)
         else:
-            self.conflict_summary.setText(
-                T("字幕已发布 %d/%d · 图文已发布 %d/%d · 冲突 %d")
-                % (published_cues, len(cues), published_cards, len(cards),
-                   len(issues)))
-        if hasattr(self, "publish_all_button"):
-            self.publish_all_button.setEnabled(bool(cues or cards))
+            uid = int(target.refs[0])
+            index = next((i for i, cue in enumerate(self.document.cues)
+                          if int(cue.uid) == uid), -1)
+            if index >= 0:
+                self.select_cue(index)
+                if activate:
+                    self._show_bottom_tab("list")
+                    row = self._row_of_cue.get(index)
+                    if row is not None:
+                        self.table.scrollTo(self.model.index(row, 0))
+                        self.table.setFocus()
 
     def _build_timeline_page(self) -> QWidget:
         """时间线常驻中央：插入面板 + 四车道；列表与详情在左侧/底部。"""
@@ -4840,6 +4980,8 @@ class MainWindow(QMainWindow):
             self.more_button.setVisible(show_more)
         if hasattr(self, "publish_scope_box"):
             self._set_publish_scope(LENS_PUBLISH[lens])
+            if hasattr(self, "conflict_page"):
+                self._refresh_conflict_tab()
         if hasattr(self, "bottom_tabs"):
             key = self._lens_bottom.get(lens, LENS_BOTTOM[lens])
             if not self.bottom_tabs.isHidden():
@@ -4890,6 +5032,10 @@ class MainWindow(QMainWindow):
     def _publish_scope_all(self) -> None:
         self._set_publish_scope("all")
         self.do_publish(False, "all")
+
+    def _publish_scope_changed(self, _index: int = -1) -> None:
+        self._update_publish_action()
+        self._refresh_conflict_tab()
 
     def _update_publish_action(self) -> None:
         if not hasattr(self, "act_publish"):

@@ -47,6 +47,37 @@ def table_text(window, row, column):
     return str(model.data(model.index(row, column)) or "")
 
 
+def tree_text(tree):
+    """发布审阅树转成文本，便于断言结构而不是具体像素。"""
+    lines = []
+
+    def walk(item, depth=0):
+        cells = [item.text(column) for column in range(tree.columnCount())]
+        lines.append("  " * depth + " | ".join(cells))
+        for index in range(item.childCount()):
+            walk(item.child(index), depth + 1)
+
+    for index in range(tree.topLevelItemCount()):
+        walk(tree.topLevelItem(index))
+    return "\n".join(lines)
+
+
+def tree_data(tree):
+    """收集发布审阅树里可点击行的定位数据（Qt.UserRole）。"""
+    values = []
+
+    def walk(item):
+        data = item.data(0, 0x0100)
+        if data:
+            values.append(data)
+        for index in range(item.childCount()):
+            walk(item.child(index))
+
+    for index in range(tree.topLevelItemCount()):
+        walk(tree.topLevelItem(index))
+    return values
+
+
 class FakeKino:
     """记录命令，模拟 title.add / title.layer_add 的返回值。"""
 
@@ -2937,13 +2968,14 @@ def test_view_filter_and_card_band():
 
     window = MainWindow()
     check("发布页签空状态",
-          "还没有内容" in window.conflict_text.toPlainText(),
-          window.conflict_text.toPlainText())
+          "还没有内容" in tree_text(window.review_tree),
+          tree_text(window.review_tree))
     window.document.cues = [docmod.Cue(start=0, end=25, text="第一句"),
                             docmod.Cue(start=30, end=55, text="第二句")]
     window.document.cards = [docmod.Card(id=1, kind="static", start=10, end=100,
                                          template="lower_third",
-                                         fields={"name": "李四", "title": "记者"})]
+                                         fields={"name": "李四", "title": "记者"},
+                                         lane_class="overlay")]
     window._refresh_all()
     check("统一表用 model/view 渲染",
           window.table.model() is window.model and window.model.rowCount() == 2,
@@ -3086,11 +3118,15 @@ def test_view_filter_and_card_band():
     check("展开抽屉后落到发布页",
           window.bottom_tabs.currentWidget() is window.conflict_page,
           window.bottom_tabs.currentWidget())
-    report = window.conflict_text.toPlainText()
+    report = tree_text(window.review_tree)
     check("发布页签汇总段落、容量与冲突",
-          "发布概览" in report and "段落" in report
-          and "轨道容量" in report and "冲突" in report,
+          "概览" in report and "段落" in report
+          and "轨道容量" in report and "冲突明细" in report,
           report[:240])
+    data = tree_data(window.review_tree)
+    check("发布审阅段落行带定位数据",
+          any(kind == "segment" for kind, _value in data),
+          data)
     check("发布页签标题带计数",
           window.bottom_tabs.tabText(
               window.bottom_tabs.indexOf(window.conflict_page)).startswith("发布"),
@@ -3121,6 +3157,15 @@ def test_view_filter_and_card_band():
           and window.program_stack.currentWidget() is window.list_page,
           (window.lens, window.view_filter,
            window.bottom_tabs.currentWidget(), window.program_stack.currentWidget()))
+    window.document.cards.append(docmod.Card(
+        id=2, kind="static", start=20, end=80, template="lower_third",
+        fields={"name": "王"}, lane_class="overlay"))
+    window._set_publish_scope("all")
+    window._refresh_all()
+    data = tree_data(window.review_tree)
+    check("发布审阅冲突行带定位数据",
+          any(kind == "issue" for kind, _value in data),
+          data)
     window.dirty = False
     window.close()
     application.processEvents()
