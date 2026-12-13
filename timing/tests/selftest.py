@@ -3548,17 +3548,34 @@ def test_inline_cue_edit():
     window.set_lens("timing")
     window.show()
     application.processEvents()
+    from PySide6.QtWidgets import QAbstractItemView
+    check("对象表双击不再直接改单元格",
+          not (window.table.editTriggers() & QAbstractItemView.DoubleClicked),
+          window.table.editTriggers())
     item = next(item for item in window.lane_timeline.items if item.kind == "cue_run")
     center = window.lane_timeline._item_rect(item).center()
     event = QMouseEvent(QEvent.MouseButtonDblClick, QPointF(center),
                         Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
     window.lane_timeline.mouseDoubleClickEvent(event)
-    check("双击单句块进入内联编辑", window._inline_edit is not None,
+    check("双击单句块进入连续打轴",
+          window._inline_edit is None and window.current == 0
+          and not window.bottom_tabs.isHidden()
+          and window.bottom_tabs.currentWidget() is window.program_page
+          and window.program_stack.currentWidget() is window.list_page,
+          (window._inline_edit, window.current, window.bottom_tabs.isHidden(),
+           window.bottom_tabs.currentWidget(), window.program_stack.currentWidget()))
+    check("连续打轴给出键盘提示",
+          "连续打轴" in window.statusBar().currentMessage(),
+          window.statusBar().currentMessage())
+    window._set_bottom_visible(False)
+    window.select_cue(0)
+    window.edit_current_text()
+    check("F2 在时间线内联改字", window._inline_edit is not None,
           window._inline_edit)
     window._close_inline_edit()
     window._timeline_inline_edit("cue", 0, QRectF(100, 60, 200, 30))
     editor = window._inline_edit
-    check("双击字幕浮出内联编辑框",
+    check("F2 改字浮出内联编辑框",
           editor is not None and editor.text() == "原句",
           None if editor is None else editor.text())
     check("内联编辑不展开底部面板", window.bottom_tabs.isHidden(),
@@ -3581,9 +3598,114 @@ def test_inline_cue_edit():
     check("Esc 取消内联编辑",
           window.document.cues[0].text == "原句" and window._inline_edit is None,
           window.document.cues[0].text)
+    window._set_bottom_visible(False)
+    window._table_double_clicked(window.model.index(0, 0))
+    check("双击对象表字幕行进入连续打轴",
+          not window.bottom_tabs.isHidden() and window.current == 0
+          and window.program_stack.currentWidget() is window.list_page,
+          (window.bottom_tabs.isHidden(), window.current,
+           window.program_stack.currentWidget()))
     window.dirty = False
     window.close()
     application.processEvents()
+
+
+def test_cue_default_length():
+    print("新句默认时长与时间线拖动")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.lanetimeline import LaneTimeline
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    document = docmod.Document(fps=25)
+    check("文档默认新句 3 秒", document.cue_default_seconds == 3.0,
+          document.cue_default_seconds)
+
+    window = MainWindow()
+    window.document.fps = 25.0
+    window.document.cues = []
+    window._refresh_all()
+    check("25fps 下默认新句 75 帧", window.default_len == 75, window.default_len)
+    check("文档设置回填新句时长", abs(window.cue_len_spin.value() - 3.0) < 1e-6,
+          window.cue_len_spin.value())
+    window.cue_len_spin.setValue(2.0)
+    check("改新句时长落文档并按 fps 换算",
+          window.document.cue_default_seconds == 2.0 and window.default_len == 50,
+          (window.document.cue_default_seconds, window.default_len))
+    window.add_cue(0)
+    check("新建句沿用默认时长", window.document.cues[0].duration() == 50,
+          window.document.cues[0].duration())
+    window.select_cue(0)
+    window.cue_start_spin.setValue(10)
+    window.cue_end_spin.setValue(60)
+    check("检查器起止帧直接改时值",
+          (window.document.cues[0].start, window.document.cues[0].end) == (10, 60),
+          (window.document.cues[0].start, window.document.cues[0].end))
+    window.zoom_to_selection()
+    check("F 缩放到当前句", window.lane_timeline.view_span > 0,
+          window.lane_timeline.view_span)
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+    path = "/tmp/titlefx_timing_selftest_len.titlefx.json"
+    document.cue_default_seconds = 4.5
+    document.save(path)
+    restored = docmod.Document.load(path)
+    os.unlink(path)
+    check("新句时长往返", restored.cue_default_seconds == 4.5,
+          restored.cue_default_seconds)
+
+    # 长视频（1 小时）里 1 秒字幕只有一像素宽：命中区、窄块半区与 Alt 移动
+    lane_doc = docmod.Document(fps=25)
+    lane_doc.cues = [docmod.Cue(uid=1, start=0, end=25, text="一句")]
+    timeline = LaneTimeline()
+    timeline.resize(1200, 220)
+    timeline.set_document(lane_doc)
+    timeline.set_media_duration(3600.0)
+    rect = timeline.item_rect("cue", 0)
+    check("长视频里 1 秒块按最小宽度绘制", rect is not None and rect.width() <= 4.0,
+          rect)
+    y = rect.center().y()
+    check("窄块命中区外扩",
+          timeline._item_at(QPointF(rect.left() - 4, y)) is not None
+          and timeline._item_at(QPointF(rect.left() - 60, y)) is None,
+          rect)
+    item = next(item for item in timeline.items if item.kind == "cue_run")
+    check("窄块左半区改入点",
+          timeline._drag_mode(item, QPointF(rect.left() + 1, y)) == "trim_start")
+    check("窄块右半区改出点",
+          timeline._drag_mode(item, QPointF(rect.right() - 1, y)) == "trim_end")
+    check("Alt+拖动整体移动",
+          timeline._drag_mode(item, QPointF(rect.left() + 1, y),
+                              Qt.AltModifier) == "move")
+
+    edited = []
+    timeline.edited.connect(lambda *args: edited.append(args))
+    x = rect.left() + 1
+    timeline.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPointF(x, y),
+                                         Qt.LeftButton, Qt.LeftButton,
+                                         Qt.NoModifier))
+    timeline.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPointF(x + 60, y),
+                                        Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+    timeline.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease,
+                                           QPointF(x + 60, y), Qt.LeftButton,
+                                           Qt.NoButton, Qt.NoModifier))
+    check("拖窄块左半区改入点生效",
+          bool(edited) and edited[0][1] == 24 and edited[0][2] == 25, edited)
+    timeline.zoom_to(0, 25)
+    zoomed = timeline.item_rect("cue", 0)
+    check("缩放到窄块后宽度足够拖边缘",
+          abs(timeline._span() - 200.0) < 1e-6 and zoomed is not None
+          and zoomed.width() > 100,
+          (timeline._span(), zoomed))
 
 
 def test_object_table_model():
@@ -6459,6 +6581,7 @@ def main():
     test_timeline_edit()
     test_timeline_canvas_shell()
     test_inline_cue_edit()
+    test_cue_default_length()
     test_object_table_model()
     test_w2_current_frame()
     test_lanes()

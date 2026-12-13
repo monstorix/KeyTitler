@@ -265,6 +265,7 @@ class Document:
     qc_line_chars: int = 20         # 单行字数上限
     qc_max_lines: int = 2
     cue_max_chars: int = 18         # 导入稿件时每句最多多少字（长句按分句符/连词补切）
+    cue_default_seconds: float = 3.0  # 新建空句的默认时长（秒）
     clean_punctuation: bool = True  # 上屏时去标点（播出习惯）；文档里保留
     style_override: dict = field(default_factory=dict)   # 文档级样式覆盖（对话框改的项）
     nameplate: bool = False         # 同期声/现场声旁边加“姓名条”
@@ -319,6 +320,7 @@ class Document:
                 "snap_lead": self.snap_lead, "snap_window_ms": self.snap_window_ms,
                 "qc_cps": self.qc_cps, "qc_line_chars": self.qc_line_chars,
                 "qc_max_lines": self.qc_max_lines, "cue_max_chars": self.cue_max_chars,
+                "cue_default_seconds": self.cue_default_seconds,
                 "clean_punctuation": self.clean_punctuation,
                 "style_override": dict(self.style_override),
                 "nameplate": self.nameplate, "nameplate_track": self.nameplate_track,
@@ -386,6 +388,8 @@ class Document:
         # 不再一律写死 18。
         doc.cue_max_chars = int(data.get("cue_max_chars")
                                 or cue_max_for_language(doc.language))
+        doc.cue_default_seconds = min(
+            10.0, max(0.5, float(data.get("cue_default_seconds") or 3.0)))
         doc.clean_punctuation = bool(data.get("clean_punctuation", True))
         doc.style_override = dict(data.get("style_override") or {})
         doc.nameplate = bool(data.get("nameplate", False))

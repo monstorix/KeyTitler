@@ -116,12 +116,14 @@ class LaneTimeline(QWidget):
     edited = Signal(object, int, int, str, bool)   # item, start, end, lane, ripple
     insertRequested = Signal(str, int, str)        # type_id, frame, lane
     viewChanged = Signal(float, float)             # 视窗起点/跨度（帧）
-    inlineEditRequested = Signal(str, int, object)  # cue/card, 下标, QRectF
 
     HEADER_W = 56
     SEG_H = 22
     RULER_H = 22
     MIN_SPAN = 25
+    HIT_PAD = 5.0        # 命中区左右外扩：微小块也抓得住
+    EDGE_PX = 6.0        # 块够宽时，边缘多少像素内算改时长
+    TINY_W = 18.0        # 窄于这个宽度的块改用左右半区判入/出点
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -298,6 +300,13 @@ class LaneTimeline(QWidget):
                 return "cue", index
         return "", -1
 
+    def item_rect(self, kind: str, index: int):
+        """返回指定对象在当前视图中的块矩形；找不到返回 None。"""
+        for item in self.items:
+            if self._object_of(item) == (kind, index):
+                return self._item_rect(item)
+        return None
+
     # ------------------------------------------------------------------ 坐标
     def _span(self) -> float:
         if self.total <= 0:
@@ -469,6 +478,9 @@ class LaneTimeline(QWidget):
         painter.setPen(pen)
         painter.setBrush(QBrush(fill))
         painter.drawRoundedRect(rect, 4, 4)
+        # 选中/悬停时画出左右缩放手柄：窄块也知道“两端可以拖”。
+        if (selected or item is self._hover) and self._can_trim(item):
+            self._paint_handles(painter, rect)
         if rect.width() <= 22:
             return
         label = item.title or (T("待打轴") if placeholder else "")
@@ -485,6 +497,23 @@ class LaneTimeline(QWidget):
         painter.setPen(MUTED if (suppressed or placeholder) else TEXT)
         painter.drawText(rect.adjusted(4, 0, -4, 0),
                          Qt.AlignVCenter | Qt.AlignLeft, text)
+
+    @staticmethod
+    def _paint_handles(painter: QPainter, rect: QRectF) -> None:
+        """左右两端各画一条短竖条，窄块也看得见可拖的边缘。"""
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(BRAND))
+        bar_h = max(4.0, rect.height() - 8.0)
+        top = rect.top() + (rect.height() - bar_h) / 2
+        width = 3.0
+        painter.drawRoundedRect(QRectF(rect.left() + 1, top, width, bar_h), 1, 1)
+        painter.drawRoundedRect(
+            QRectF(rect.right() - width - 1, top, width, bar_h), 1, 1)
+
+    @staticmethod
+    def _can_trim(item) -> bool:
+        """只有单句 cue 和 card 能单独改两端；多句 run 只能整体移动。"""
+        return item.kind == "card" or (item.kind == "cue_run" and len(item.refs) == 1)
 
     def _is_suppressed(self, item) -> bool:
         if item.kind == "card":
@@ -525,14 +554,24 @@ class LaneTimeline(QWidget):
         if not 0 <= row < len(LANE_ROWS):
             return None
         lane = LANE_ROWS[row][0]
-        found = None
+        found = []
         for item in self.items:
             if item.lane_class != lane:
                 continue
             rect = self._item_rect(item)
-            if rect.left() <= position.x() <= max(rect.left() + 3, rect.right()):
-                found = item
-        return found
+            # 块很窄时命中区向外扩，避免长视频里 1–3 秒的字幕完全点不到。
+            left = rect.left() - self.HIT_PAD
+            right = max(rect.right(), rect.left() + 3) + self.HIT_PAD
+            if not (left <= position.x() <= right):
+                continue
+            selected = self._key(item) == self.selected_key
+            found.append((0 if selected else 1,
+                          abs(position.x() - rect.center().x()), item))
+        if not found:
+            return None
+        # 选中项优先；同一位置重叠时取离块中心最近的。
+        found.sort(key=lambda entry: (entry[0], entry[1]))
+        return found[0][2]
 
     def _lane_at(self, y: float) -> str:
         row = int((y - self.SEG_H - self.RULER_H) // self._lane_height())
@@ -540,15 +579,20 @@ class LaneTimeline(QWidget):
             return LANE_ROWS[row][0]
         return ""
 
-    def _drag_mode(self, item, position) -> str:
-        if item.kind != "card" and not (item.kind == "cue_run" and len(item.refs) == 1):
+    def _drag_mode(self, item, position, modifiers=Qt.NoModifier) -> str:
+        if modifiers & Qt.AltModifier or not self._can_trim(item):
             return "move"
         rect = self._item_rect(item)
-        if abs(position.x() - rect.left()) <= 5:
+        if rect.width() > self.TINY_W:
+            if position.x() - rect.left() <= self.EDGE_PX:
+                return "trim_start"
+            if rect.right() - position.x() <= self.EDGE_PX:
+                return "trim_end"
+            return "move"
+        # 微小块没有可抓的边缘：左半区改入点、右半区改出点；整体移动按 Alt 拖。
+        if position.x() <= rect.center().x():
             return "trim_start"
-        if abs(position.x() - rect.right()) <= 5:
-            return "trim_end"
-        return "move"
+        return "trim_end"
 
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.LeftButton:
@@ -569,7 +613,8 @@ class LaneTimeline(QWidget):
                 self.set_selected(kind, index)
                 self.selected.emit(kind, index)
                 self._snap_line = None
-                self._drag = {"item": item, "mode": self._drag_mode(item, position),
+                self._drag = {"item": item,
+                              "mode": self._drag_mode(item, position, event.modifiers()),
                               "origin_x": position.x(), "moved": False}
             return
         self.seeked.emit(int(self._frame_at(position.x())))
@@ -583,9 +628,6 @@ class LaneTimeline(QWidget):
             return
         kind, index = self._object_of(item)
         if kind and index >= 0:
-            if item.kind == "cue_run" and len(item.refs) == 1:
-                self.inlineEditRequested.emit(kind, index, self._item_rect(item))
-                return
             self.activated.emit(kind, index)
 
     def _update_drag(self, position) -> None:
@@ -649,20 +691,22 @@ class LaneTimeline(QWidget):
             return
         item = self._item_at(event.position())
         if item is not None:
-            mode = self._drag_mode(item, event.position())
+            mode = self._drag_mode(item, event.position(), event.modifiers())
             self.setCursor(Qt.SizeHorCursor if mode != "move" else Qt.PointingHandCursor)
         else:
             self.setCursor(Qt.ArrowCursor)
         if item is not self._hover:
             self._hover = item
+            self.update()
             if item is None:
                 QToolTip.hideText()
             else:
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
-                    "%s\n%s – %s" % (item.title,
-                                     self._tc_frame(item.start),
-                                     self._tc_frame(item.end)),
+                    "%s\n%s – %s\n%s" % (item.title,
+                                         self._tc_frame(item.start),
+                                         self._tc_frame(item.end),
+                                         T("拖动两端改时长 · Alt+拖动整体移动")),
                     self)
         super().mouseMoveEvent(event)
 
@@ -746,6 +790,16 @@ class LaneTimeline(QWidget):
         self.view_start, self.view_span = 0.0, 0.0
         self.update()
         self.viewChanged.emit(0.0, float(self.total))
+
+    def zoom_to(self, frame: int, duration: int = 0) -> None:
+        """缩放到某一帧附近；长视频里的窄块先放大，拖边缘才有分辨率。"""
+        if self.total <= 0:
+            return
+        length = max(1, int(duration))
+        span = max(float(self.fps) * 4.0, length * 8.0, float(self.MIN_SPAN))
+        span = min(span, float(self.total))
+        center = float(frame) + length / 2.0
+        self.set_view(center - span / 2.0, span)
 
     def _tc_frame(self, frame: int) -> str:
         return self._tc(int(round(max(0, int(frame)) / self.fps)))

@@ -1149,5 +1149,16 @@
   "还没有内容：先在时间线上新建字幕或图文。": "Nothing here yet: create a subtitle or graphic on the timeline first.",
   "重新检查": "Check again",
   "重置预览位置": "Reset preview position",
-  "隐藏预览": "Hide preview"
+  "隐藏预览": "Hide preview",
+  "连续打轴": "Continuous cueing",
+  "连续打轴：空格播放 · I/O 入出点 · 回车断句 · Shift+回车留白 · F2 改字": "Continuous cueing: Space to play · I/O for in/out · Enter to break · Shift+Enter to hold · F2 to edit text",
+  "改文字…": "Edit text…",
+  "双击字幕进入连续打轴；F2 改文字": "Double-click a subtitle to start continuous cueing; F2 edits text",
+  "新句时长": "New cue length",
+  "新建/回车步进时空句的默认时长；长视频里 1 秒太短，默认 3 秒": "Default length for a new or auto-advanced blank cue; 1s is too short in long videos, so the default is 3s",
+  "回车/新建沿用此时长；时间线上拖动两端可随时改": "Enter/New uses this length; drag either end on the timeline to adjust",
+  "新句默认 %.1f 秒（%d 帧）": "New cue default %.1f s (%d frames)",
+  "拖动两端改时长 · Alt+拖动整体移动": "Drag either end to change length · Alt+drag to move",
+  "缩放到选中块": "Zoom to selected block",
+  "已缩放到当前对象": "Zoomed to the current object"
 }

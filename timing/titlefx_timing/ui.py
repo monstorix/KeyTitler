@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFrame, QLabel,
                                QInputDialog, QLineEdit, QMainWindow, QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton,
+                               QPlainTextEdit, QPushButton, QDoubleSpinBox,
                                QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableView,
                                QTabWidget, QToolBar, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -747,7 +747,8 @@ class MainWindow(QMainWindow):
         self._inline_index = -1
         self._loading = False
         self.dirty = False
-        self.default_len = 40        # 新开一行的默认时长（帧）
+        self.default_len = max(1, int(round(self.document.cue_default_seconds
+                                            * self.document.fps)))  # 新开一行的默认时长（帧）
         self.frame_count = 0         # 时间线长度（预览夹取用）
         self._undo: list = []        # 快照（cues 的深拷贝）
         self._redo: list = []
@@ -1280,6 +1281,16 @@ class MainWindow(QMainWindow):
             self.motion_box.addItem(label, value)
         self.motion_box.currentIndexChanged.connect(self._meta_changed)
         form.addRow(T("动效"), self.motion_box)
+        self.cue_start_spin = QSpinBox()
+        self.cue_start_spin.setRange(0, 10_000_000)
+        self.cue_start_spin.setSuffix(T(" 帧"))
+        self.cue_start_spin.valueChanged.connect(self._meta_changed)
+        form.addRow(T("开始"), self.cue_start_spin)
+        self.cue_end_spin = QSpinBox()
+        self.cue_end_spin.setRange(0, 10_000_000)
+        self.cue_end_spin.setSuffix(T(" 帧"))
+        self.cue_end_spin.valueChanged.connect(self._meta_changed)
+        form.addRow(T("结束"), self.cue_end_spin)
         panel.addWidget(self.cue_inspector)
 
         self.card_inspector = QGroupBox(T("图文卡"), left)
@@ -1360,8 +1371,8 @@ class MainWindow(QMainWindow):
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.DoubleClicked
-                                   | QAbstractItemView.EditKeyPressed)
+        self.table.setEditTriggers(QAbstractItemView.EditKeyPressed)
+        self.table.setToolTip(T("双击字幕进入连续打轴；F2 改文字"))
         self.table.verticalHeader().setVisible(False)
         self.table.setWordWrap(False)
         self.table.horizontalHeader().setSectionResizeMode(COL_TEXT, QHeaderView.Stretch)
@@ -1711,6 +1722,22 @@ class MainWindow(QMainWindow):
         self.latency_spin.setSuffix(" ms")
         grid.addWidget(QLabel(T("延迟")), 2, 2)
         grid.addWidget(self.latency_spin, 2, 3)
+
+        self.cue_len_spin = QDoubleSpinBox()
+        self.cue_len_spin.setRange(0.5, 10.0)
+        self.cue_len_spin.setSingleStep(0.5)
+        self.cue_len_spin.setDecimals(1)
+        self.cue_len_spin.setSuffix(T(" 秒"))
+        self.cue_len_spin.setMinimumWidth(70)
+        self.cue_len_spin.setToolTip(
+            T("新建/回车步进时空句的默认时长；长视频里 1 秒太短，默认 3 秒"))
+        self.cue_len_spin.valueChanged.connect(self._cue_len_changed)
+        grid.addWidget(QLabel(T("新句时长")), 3, 0)
+        grid.addWidget(self.cue_len_spin, 3, 1)
+        hint = QLabel(T("回车/新建沿用此时长；时间线上拖动两端可随时改"), page)
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a94a6;")
+        grid.addWidget(hint, 3, 2, 1, 2)
         box.addWidget(params)
 
         lanes = QGroupBox(T("图文车道槽位"), page)
@@ -2369,7 +2396,6 @@ class MainWindow(QMainWindow):
         self.lane_timeline.seeked.connect(self._seek_frame)
         self.lane_timeline.edited.connect(self._timeline_edited)
         self.lane_timeline.insertRequested.connect(self._timeline_insert)
-        self.lane_timeline.inlineEditRequested.connect(self._timeline_inline_edit)
         self.lane_timeline.viewChanged.connect(self._timeline_view_changed)
         self.arrange_ripple.toggled.connect(self.lane_timeline.set_ripple)
         tl.addWidget(self.lane_timeline, 1)
@@ -2794,6 +2820,10 @@ class MainWindow(QMainWindow):
             self.slot_fullscreen_spin.setValue(int(slots.get("fullscreen") or 0))
             self._update_slot_summary()
             self.latency_spin.setValue(self.document.latency_ms)
+            self.cue_len_spin.setValue(float(self.document.cue_default_seconds))
+            # 换文档/改 fps 后帧数要按当前 fps 重算；不依赖信号，直接同步。
+            self.default_len = max(1, int(round(self.document.cue_default_seconds
+                                                * self.document.fps)))
             self.marker_check.setChecked(self.document.markers)
             self.save_check.setChecked(self.document.save_after)
             self.punct_check.setChecked(self.document.clean_punctuation)
@@ -3043,6 +3073,20 @@ class MainWindow(QMainWindow):
         self.wave.set_playhead(seconds)
         self._schedule_preview()
 
+    def zoom_to_selection(self) -> None:
+        """F：时间线缩放到当前对象；长视频里的窄块放大后才拖得准。"""
+        if 0 <= self.current < len(self.document.cues):
+            cue = self.document.cues[self.current]
+            frame, duration = int(cue.start), max(1, cue.duration())
+        elif 0 <= self.current_card < len(self.document.cards):
+            card = self.document.cards[self.current_card]
+            frame, duration = int(card.start), max(1, card.duration())
+        else:
+            frame, duration = self._now_frames(), 0
+        if hasattr(self, "lane_timeline") and self.lane_timeline.total > 0:
+            self.lane_timeline.zoom_to(frame, duration)
+            self.statusBar().showMessage(T("已缩放到当前对象"), 2000)
+
     def _wave_view_changed(self, start_s: float, span_s: float) -> None:
         """波形缩放/平移后把同一时间窗同步给车道时间线。"""
         if self._syncing_view or not hasattr(self, "lane_timeline"):
@@ -3107,17 +3151,74 @@ class MainWindow(QMainWindow):
 
     def _timeline_activated(self, kind: str, index: int) -> None:
         if kind == "cue":
-            self.select_rundown_object(kind, index, follow=True)
-            self._show_bottom_tab("list")
-            row = self._row_of_cue.get(index)
-            if row is not None:
-                self.table.scrollTo(self.model.index(row, 0))
-            self.table.setFocus()
+            self.begin_cue_run(index)
         elif kind == "card":
             self.edit_card_from_rundown(index)
 
+    def begin_cue_run(self, index: int) -> None:
+        """双击字幕：定位到该句，展开紧凑对象列表，进入连续打轴。"""
+        if not (0 <= index < len(self.document.cues)):
+            return
+        self._close_inline_edit(commit=True)
+        self.set_lens("timing")
+        self.select_rundown_object("cue", index, follow=True)
+        self._show_cue_list_compact()
+        row = self._row_of_cue.get(index)
+        if row is not None:
+            self.table.scrollTo(self.model.index(row, 0))
+            self.table.setFocus(Qt.OtherFocusReason)
+        self.statusBar().showMessage(
+            T("连续打轴：空格播放 · I/O 入出点 · 回车断句 · Shift+回车留白 · F2 改字"),
+            8000)
+
+    def _show_cue_list_compact(self) -> None:
+        """把“节目单 · 对象”按需展开到 1/3 高度，保持时间线可见。"""
+        if not hasattr(self, "bottom_drawer"):
+            return
+        self._pending_bottom = None
+        self._select_bottom_target("list", remember=True)
+        if self.bottom_drawer.isHidden():
+            parent = self.bottom_drawer.parentWidget()
+            low, high = self._bottom_limits()
+            if parent is not None:
+                self._bottom_height = max(low, min(high, parent.height() // 3))
+            self._set_bottom_visible(True)
+        else:
+            self.bottom_drawer.raise_()
+
+    def edit_current_text(self) -> None:
+        """F2：列表可见时在表格里改字，否则回到时间线内联编辑。"""
+        if self.current_card >= 0:
+            self.card_panel.edit_card()
+            return
+        if not (0 <= self.current < len(self.document.cues)):
+            return
+        self._ensure_view("cue")
+        row = self._row_of_cue.get(self.current)
+        if row is not None and not self.bottom_tabs.isHidden():
+            self._select_bottom_target("list", remember=True)
+            target = self.model.index(row, COL_TEXT)
+            self.table.scrollTo(target)
+            self.table.setCurrentIndex(target)
+            self.table.setFocus(Qt.OtherFocusReason)
+            self.table.edit(target)
+            return
+        rect = self.lane_timeline.item_rect("cue", self.current) \
+            if hasattr(self, "lane_timeline") else None
+        if rect is not None:
+            self._timeline_inline_edit("cue", self.current, rect)
+            return
+        self._show_cue_list_compact()
+        row = self._row_of_cue.get(self.current)
+        if row is not None:
+            target = self.model.index(row, COL_TEXT)
+            self.table.scrollTo(target)
+            self.table.setCurrentIndex(target)
+            self.table.setFocus(Qt.OtherFocusReason)
+            self.table.edit(target)
+
     def _timeline_inline_edit(self, kind: str, index: int, rect) -> None:
-        """单句字幕块双击：在块上浮出单行编辑框；多句 run 仍走底部列表。"""
+        """F2 且对象列表隐藏时：在字幕块上浮出单行编辑框；多句 run 仍走底部列表。"""
         if kind != "cue" or not (0 <= index < len(self.document.cues)):
             return
         self._close_inline_edit(commit=True)
@@ -3443,7 +3544,7 @@ class MainWindow(QMainWindow):
                 self.card_inspector.show()
                 self._fill_card_inspector(card)
                 for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
-                               self.motion_box):
+                               self.motion_box, self.cue_start_spin, self.cue_end_spin):
                     widget.setEnabled(False)
                 self.meta_title.setText(T("图文卡 · %d/%d")
                                         % (self.current_card + 1, len(self.document.cards)))
@@ -3463,7 +3564,7 @@ class MainWindow(QMainWindow):
                 self.card_inspector.hide()
                 self.cue_inspector.show()
                 for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
-                               self.motion_box):
+                               self.motion_box, self.cue_start_spin, self.cue_end_spin):
                     widget.setEnabled(False)
                 self.meta_title.setText(T("外部标题 · %d/%d")
                                         % (self.current_external + 1, len(self._external)))
@@ -3480,7 +3581,7 @@ class MainWindow(QMainWindow):
             self.cue_inspector.show()
             has_cue = 0 <= self.current < len(self.document.cues)
             for widget in (self.kind_box, self.speaker_edit, self.cue_style_box,
-                           self.motion_box):
+                           self.motion_box, self.cue_start_spin, self.cue_end_spin):
                 widget.setEnabled(has_cue)
             if has_cue:
                 cue = self.document.cues[self.current]
@@ -3495,6 +3596,8 @@ class MainWindow(QMainWindow):
                 self.cue_style_box.setCurrentIndex(style_index if style_index >= 0 else 0)
                 motion_index = self.motion_box.findData(cue.motion or "")
                 self.motion_box.setCurrentIndex(motion_index if motion_index >= 0 else 0)
+                self.cue_start_spin.setValue(int(cue.start))
+                self.cue_end_spin.setValue(int(cue.end))
                 fps = max(self.document.fps, 1e-6)
                 self.meta_time.setText(T("%s → %s\n%d 帧 · %.2f 秒")
                                        % (docmod.format_tc(cue.start, fps),
@@ -3539,14 +3642,28 @@ class MainWindow(QMainWindow):
         speaker = self.speaker_edit.text().strip()
         style = self.cue_style_box.currentData() or ""
         motion = self.motion_box.currentData() or ""
-        if (cue.content, cue.kind, cue.speaker, cue.style, cue.motion) == (
-                content, kind, speaker, style, motion):
+        start = int(self.cue_start_spin.value())
+        end = max(start + 1, int(self.cue_end_spin.value()))
+        if (cue.content, cue.kind, cue.speaker, cue.style, cue.motion,
+                cue.start, cue.end) == (content, kind, speaker, style, motion, start, end):
             return
+        times_changed = (cue.start, cue.end) != (start, end)
         self._snapshot()
         cue.content = content
         cue.kind, cue.speaker, cue.style, cue.motion = kind, speaker, style, motion
+        cue.start, cue.end = start, end
         self.dirty = True
-        self.model.refresh_cue(self.current)
+        if times_changed:
+            self._rebuild_table()
+            self.wave.set_document(self.document)
+            if hasattr(self, "lane_timeline"):
+                self.lane_timeline.refresh()
+            self._update_cue_label()
+            self._update_title()
+            self._update_context_strip()
+            self._schedule_preview()
+        else:
+            self.model.refresh_cue(self.current)
         self._update_meta()
 
     def _update_cue_label(self) -> None:
@@ -3962,6 +4079,7 @@ class MainWindow(QMainWindow):
             (T("定位播放头"), "Z"),
             (T("新建字幕句"), "Ctrl+N"),
             (T("时间线全览"), T("双击波形")),
+            (T("缩放到选中块"), "F"),
             (T("时间线缩放"), T("Shift+滚轮")),
         ]
         actions = [self.act_save, self.act_undo, self.act_redo,
@@ -4023,6 +4141,9 @@ class MainWindow(QMainWindow):
         if self.current < 0:
             return
         menu = QMenu(self)
+        menu.addAction(T("连续打轴"), lambda: self.begin_cue_run(self.current))
+        menu.addAction(T("改文字…"), self.edit_current_text)
+        menu.addSeparator()
         menu.addAction(T("撤销 (Ctrl+Z)"), self.undo)
         menu.addAction(T("重做 (Ctrl+Shift+Z)"), self.redo)
         menu.addSeparator()
@@ -4040,7 +4161,9 @@ class MainWindow(QMainWindow):
         if not (0 <= row < len(self._rows)):
             return
         kind, index = self._rows[row]
-        if kind == "card":
+        if kind == "cue":
+            self.begin_cue_run(index)
+        elif kind == "card":
             self.current_card = index
             self.card_panel.set_selected(self.document.cards[index].id)
             self.card_panel.edit_card()
@@ -4947,6 +5070,16 @@ class MainWindow(QMainWindow):
         self.document.gap_frames = value
         self.dirty = True
 
+    def _cue_len_changed(self, value: float) -> None:
+        if self._loading:
+            return
+        seconds = max(0.5, min(10.0, float(value)))
+        self.document.cue_default_seconds = seconds
+        self.default_len = max(1, int(round(seconds * self.document.fps)))
+        self.dirty = True
+        self.statusBar().showMessage(T("新句默认 %.1f 秒（%d 帧）")
+                                     % (seconds, self.default_len), 3000)
+
     def _chars_changed(self, value: int) -> None:
         if self._loading:
             return
@@ -5616,6 +5749,9 @@ class MainWindow(QMainWindow):
         if keys == Qt.Key_Space:
             self.toggle_play()
             return True
+        if keys == Qt.Key_F2 and mods == Qt.NoModifier:
+            self.edit_current_text()
+            return True
         if keys == Qt.Key_I and mods == Qt.NoModifier:
             self.tap_in()
             return True
@@ -5639,6 +5775,9 @@ class MainWindow(QMainWindow):
             return True
         if keys == Qt.Key_Z and mods == Qt.NoModifier:
             self._seeked(0.0)
+            return True
+        if keys == Qt.Key_F and mods == Qt.NoModifier:
+            self.zoom_to_selection()
             return True
         if keys in (Qt.Key_Left, Qt.Key_Right) and mods == Qt.AltModifier:
             self.skip_to_sync(1 if keys == Qt.Key_Right else -1)

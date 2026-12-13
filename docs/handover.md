@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1025** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1044** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -55,7 +55,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   1025 项无界面自检（FakeKino）
+  tests/selftest.py                   1044 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -197,7 +197,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1025 项，全绿才提交
+python3 -B tests/selftest.py           # 1044 项，全绿才提交
 cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
 ```
 
@@ -356,7 +356,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 1025 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 1044 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -365,7 +365,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-10 · Phase 5/6/7 单壳、时间线画布与底部浮层）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构完成；`cd timing && python3 -B tests/selftest.py` 1025 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动完成；`cd timing && python3 -B tests/selftest.py` 1044 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -493,6 +493,17 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   菜单栏、工具栏、状态栏、走带条、检查器、节目单/发布页与对象表统一到
   `DARK_CHROME_QSS / DARK_PAGE_QSS`，右键菜单走 `DARK_MENU_QSS`，
   对话框继续保持系统浅色。新增 3 项布局回归检查。自检 1022→1025。
+- 2026-12-13 连续打轴入口：双击字幕行/时间线字幕块不再直接改字，而是选中并定位该句、
+  把「节目单 · 对象」按需展开到 1/3 高度、焦点交给对象表，直接进入 I/O/回车连续打轴；
+  文字编辑改为 `F2` 或右键「改文字…」。对象表移除双击单元格编辑，避免误触；
+  双击卡片与外部行行为不变。自检 1025→1029。
+- 2026-12-13 新句默认时长与时间线拖动：新建/回车步进的空句默认从 1 秒级改为 3 秒
+  （`Document.cue_default_seconds`，随文档保存）；文档设置新增「新句时长」
+  （0.5–10 秒，按当前 fps 换算帧），检查器新增开始/结束帧可直接改时值；时间线块
+  命中区左右外扩、选中项优先，窄于 18px 的块按左右半区分别改入/出点，
+  `Alt+拖动`整体移动，选中/悬停时两端绘制缩放手柄并提示操作；
+  按 `F` 把时间线缩放到当前块，长视频里放大后再拖更准。
+  自检 1029→1044。
 - 同日 UI 研判结论：主界面从「打轴 / 编排」两页切换收敛为「一个时间线 + 三任务」；
   图文与条仍是 Card（按 lane/template 分组），不新增数据模型。
 - 关键入口：
@@ -506,6 +517,9 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
     `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`、
     `insert_type_menu / _fill_card_template_menu / card_fields_button`、
     `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`、
+    `begin_cue_run / _show_cue_list_compact / edit_current_text`、
+    `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`、
+    `zoom_to_selection`、
     `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed /
     _reset_slot_defaults / _update_slot_summary`、
     `open_document_settings / act_document_settings`；
@@ -521,7 +535,8 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
     `lane_slots / lane_pool_tracks / lane_track_plan`、`suppression_map`、
     `published_map / segment_summary / lane_capacity`；
   - `timing/titlefx_timing/lanetimeline.py`：`LaneTimeline.selected / activated / seeked`、
-    `refresh / set_playhead / set_selected / set_view / set_media_duration`、`set_emphasis`；
+    `refresh / set_playhead / set_selected / set_view / set_media_duration`、`set_emphasis`、
+    `zoom_to / _item_at / _drag_mode / _can_trim / _paint_handles`；
   - `timing/titlefx_timing/ui.py`：`MainWindow.set_lens / set_workspace_mode`、
     `bottom_tabs / _show_bottom_tab / _refresh_conflict_tab`、
     `_wave_view_changed / _timeline_view_changed / _set_focus_mode`、
