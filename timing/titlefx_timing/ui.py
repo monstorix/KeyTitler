@@ -1094,7 +1094,6 @@ class MainWindow(QMainWindow):
         self.act_current_template.setToolTip(T("当前模板"))
         subtitle_menu.addAction(self.act_current_template)
         subtitle_menu.addAction(T("在当前帧新建字幕句"), self.new_cue_at_current)
-        subtitle_menu.addAction(T("在当前帧新建图文卡…"), self.new_card_at_current)
         subtitle_menu.addSeparator()
         self.act_locate_host = QAction(T("定位宿主选中的标题"), self)
         self.act_locate_host.setToolTip(T("只选中列表行，不移动宿主播放头"))
@@ -1231,10 +1230,15 @@ class MainWindow(QMainWindow):
         self.card_fields_layout = QFormLayout(self.card_fields_box)
         self.card_fields_layout.setContentsMargins(0, 0, 0, 0)
         card_form.addRow(self.card_fields_box)
-        self.card_fields_button = QPushButton(T("翻页/高级字段…"), self.card_inspector)
-        self.card_fields_button.setToolTip(T("更多字段"))
+        self.card_fields_button = QPushButton(T("高级编辑（翻页 / 字段）…"), self.card_inspector)
+        self.card_fields_button.setToolTip(T("打开完整卡片编辑器：翻页、滚动、字段与位置"))
         self.card_fields_button.clicked.connect(self._edit_card_fields)
         card_form.addRow(self.card_fields_button)
+        hint = QLabel(T("常用属性在检查器；翻页、滚动、字段与位置用高级编辑。"),
+                      self.card_inspector)
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a94a6;")
+        card_form.addRow(hint)
         self.card_inspector.hide()
         panel.addWidget(self.card_inspector)
         panel.addWidget(self._divider())
@@ -4839,6 +4843,9 @@ class MainWindow(QMainWindow):
     def _rebuild_card_new_menu(self) -> None:
         menu = self.card_new_menu
         menu.clear()
+        self._fill_card_template_menu(menu)
+
+    def _fill_card_template_menu(self, menu: QMenu) -> None:
         entries = docmod.template_entries("card")
         if not entries:
             action = menu.addAction(T("（没有卡片模板）"))
@@ -4866,6 +4873,9 @@ class MainWindow(QMainWindow):
             action.triggered.connect(
                 lambda _checked=False, type_id=entry.get("id"):
                 self.insert_type(str(type_id or "")))
+        menu.addSeparator()
+        template_menu = menu.addMenu(T("卡片模板"))
+        self._fill_card_template_menu(template_menu)
 
     def insert_type(self, type_id: str, frame: int | None = None,
                     lane: str = "") -> None:
@@ -4967,16 +4977,15 @@ class MainWindow(QMainWindow):
         if hasattr(self, "insert_palette"):
             self.insert_palette.set_filter(LENS_PALETTE[lens])
         self._set_view_filter(LENS_FILTER[lens])
-        card_lens = lens in ("graphics", "bars")
         if hasattr(self, "template_button"):
             # 工具栏里的 QWidgetAction 必须一起隐藏，否则 QToolBar 会把控件重新显示。
             show_template = lens == "timing"
             show_more = lens in ("timing", "publish")
             self.template_action.setVisible(show_template)
-            self.card_new_action.setVisible(card_lens)
+            self.card_new_action.setVisible(False)
             self.more_action.setVisible(show_more)
             self.template_button.setVisible(show_template)
-            self.card_new_button.setVisible(card_lens)
+            self.card_new_button.setVisible(False)
             self.more_button.setVisible(show_more)
         if hasattr(self, "publish_scope_box"):
             self._set_publish_scope(LENS_PUBLISH[lens])

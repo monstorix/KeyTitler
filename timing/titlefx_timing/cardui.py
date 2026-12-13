@@ -86,7 +86,7 @@ class CardDialog(QDialog):
                              template_id or "")
         self._positions = copy.deepcopy((card.positions if card else {}) or {})
         self._result: dict | None = None
-        self.setWindowTitle(T("编辑图文卡") if card else T("新建图文卡"))
+        self.setWindowTitle(T("卡片高级编辑") if card else T("新建图文卡"))
         self.resize(1080, 680)
 
         self.template_box = QComboBox()

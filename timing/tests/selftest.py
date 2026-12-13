@@ -3078,12 +3078,15 @@ def test_view_filter_and_card_band():
           window.lens == "graphics" and window.view_filter == "card"
           and "卡片" in window.act_publish.text(),
           (window.lens, window.view_filter, window.act_publish.text()))
-    check("图文镜头显示卡片入口、隐藏字幕模板",
-          window.template_button.isHidden() and not window.card_new_button.isHidden()
+    check("图文镜头只留统一新建入口、隐藏字幕模板",
+          window.template_button.isHidden() and window.card_new_button.isHidden()
           and window.more_button.isHidden()
-          and window.card_preset_box.count() >= 1,
+          and window.card_preset_box.count() >= 1
+          and any(action.text() == "卡片模板"
+                  for action in window.insert_type_menu.actions()),
           (window.template_button.isHidden(), window.card_new_button.isHidden(),
-           window.more_button.isHidden(), window.card_preset_box.count()))
+           window.more_button.isHidden(), window.card_preset_box.count(),
+           [action.text() for action in window.insert_type_menu.actions()]))
     check("图文镜头插入面板只留全屏图文",
           window.insert_palette.groups == ("graphic",)
           and any("公告" in text for text in palette_texts)
@@ -3166,6 +3169,11 @@ def test_view_filter_and_card_band():
     check("发布审阅冲突行带定位数据",
           any(kind == "issue" for kind, _value in data),
           data)
+    window._select_card(0)
+    check("卡片检查器只放常用项、高级编辑有明确入口",
+          "高级编辑" in window.card_fields_button.text()
+          and "完整卡片编辑器" in window.card_fields_button.toolTip(),
+          (window.card_fields_button.text(), window.card_fields_button.toolTip()))
     window.dirty = False
     window.close()
     application.processEvents()
