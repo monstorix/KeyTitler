@@ -5570,6 +5570,50 @@ def test_lane_pools():
             os.remove(path)
 
 
+def test_lane_slot_settings():
+    print("图文车道槽位设置")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    application = QApplication.instance() or QApplication([])
+    from titlefx_timing.ui import MainWindow
+
+    window = MainWindow()
+    check("槽位默认跟随车道数",
+          (window.slot_aux_spin.value(), window.slot_overlay_spin.value(),
+           window.slot_fullscreen_spin.value()) == (0, 1, 1)
+          and window.document.lane_slots == {},
+          (window.slot_aux_spin.value(), window.slot_overlay_spin.value(),
+           window.slot_fullscreen_spin.value(), window.document.lane_slots))
+    window.slot_overlay_spin.setValue(2)
+    check("改槽位写入文档",
+          window.document.lane_slots == {"aux": 0, "overlay": 2, "fullscreen": 1},
+          window.document.lane_slots)
+    check("槽位摘要显示总数", "共 3 个槽位" in window.slot_summary.text(),
+          window.slot_summary.text())
+    window.document.cards = [
+        docmod.Card(id=1, kind="static", start=0, end=40,
+                    template="lower_third", lane_class="overlay"),
+        docmod.Card(id=2, kind="static", start=10, end=40,
+                    template="lower_third", lane_class="overlay"),
+        docmod.Card(id=3, kind="static", start=20, end=40,
+                    template="lower_third", lane_class="overlay"),
+    ]
+    window._update_slot_summary()
+    check("槽位摘要提示溢出",
+          "溢出 1" in window.slot_summary.text()
+          and "#ff8a80" in window.slot_summary.styleSheet(),
+          (window.slot_summary.text(), window.slot_summary.styleSheet()))
+    window._reset_slot_defaults()
+    check("恢复默认清空显式槽位",
+          window.document.lane_slots == {}
+          and window.slot_overlay_spin.value() == 1,
+          (window.document.lane_slots, window.slot_overlay_spin.value()))
+
+
 def test_publish_summary():
     print("发布汇总")
     document = docmod.Document(fps=25.0)
@@ -6371,6 +6415,7 @@ def main():
     test_cards()
     test_card_lanes()
     test_lane_pools()
+    test_lane_slot_settings()
     test_publish_summary()
     test_suppress_v1()
     test_slots_and_drivers()

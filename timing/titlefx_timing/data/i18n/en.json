@@ -1090,5 +1090,18 @@
   "轨道容量（并发峰值 / 槽位）": "Track capacity (peak concurrency / slots)",
   "段落问题": "Segment issues",
   "展开或还原底部面板": "Expand or restore the bottom panel",
-  "拖动调整高度；双击切换紧凑/大屏": "Drag to resize; double-click to toggle compact/full"
+  "拖动调整高度；双击切换紧凑/大屏": "Drag to resize; double-click to toggle compact/full",
+  "图文车道槽位": "Graphic lane slots",
+  "非字幕图文（固定文本等）占用的轨道槽位": "Track slots reserved for non-subtitle graphics (fixed text, etc.)",
+  "人名条、下三分之一等叠加条占用的轨道槽位": "Track slots reserved for overlay bars such as nameplates and lower thirds",
+  "全屏公告、滚动、翻页占用的轨道槽位": "Track slots reserved for full-screen notices, credits and pages",
+  "恢复为按车道数推导的默认槽位（辅助 0、叠加 1、其余给全屏）": "Restore slots derived from the lane count (aux 0, overlay 1, rest to full screen)",
+  "发布时按顺序把宿主图文轨切成辅助、叠加、全屏三个池；峰值超过槽位会溢出。": "At publish, host graphic tracks are split in order into aux, overlay and full-screen pools; peaks above the slots overflow.",
+  "共 %d 个槽位 · %s": "%d slots in total · %s",
+  "%s 峰值 %d / 槽位 %d": "%s peak %d / slots %d",
+  "（溢出 %d）": " (overflow %d)",
+  "图文车道槽位已更新；发布时按顺序分配轨道": "Graphic lane slots updated; tracks are assigned in order at publish",
+  "已恢复默认图文车道槽位（随车道数推导）": "Graphic lane slots restored to defaults (derived from the lane count)",
+  "峰值 %d / 槽位 %d": "Peak %d / slots %d",
+  "溢出 %d": "Overflow %d"
 }

@@ -1605,6 +1605,38 @@ class MainWindow(QMainWindow):
         grid.addWidget(QLabel(T("延迟")), 2, 2)
         grid.addWidget(self.latency_spin, 2, 3)
         box.addWidget(params)
+
+        lanes = QGroupBox(T("图文车道槽位"), page)
+        lane_grid = QGridLayout(lanes)
+        lane_grid.setContentsMargins(6, 4, 6, 4)
+        lane_grid.setHorizontalSpacing(6)
+        lane_grid.setVerticalSpacing(4)
+        lane_grid.setColumnStretch(1, 1)
+        lane_grid.setColumnStretch(3, 1)
+        self.slot_aux_spin = spin(
+            0, 12, T("非字幕图文（固定文本等）占用的轨道槽位"), self._slot_changed)
+        self.slot_overlay_spin = spin(
+            0, 12, T("人名条、下三分之一等叠加条占用的轨道槽位"), self._slot_changed)
+        self.slot_fullscreen_spin = spin(
+            0, 12, T("全屏公告、滚动、翻页占用的轨道槽位"), self._slot_changed)
+        lane_grid.addWidget(QLabel(T("辅助")), 0, 0)
+        lane_grid.addWidget(self.slot_aux_spin, 0, 1)
+        lane_grid.addWidget(QLabel(T("叠加")), 0, 2)
+        lane_grid.addWidget(self.slot_overlay_spin, 0, 3)
+        lane_grid.addWidget(QLabel(T("全屏")), 1, 0)
+        lane_grid.addWidget(self.slot_fullscreen_spin, 1, 1)
+        self.slot_reset_button = QPushButton(T("恢复默认"), lanes)
+        self.slot_reset_button.setToolTip(
+            T("恢复为按车道数推导的默认槽位（辅助 0、叠加 1、其余给全屏）"))
+        self.slot_reset_button.clicked.connect(self._reset_slot_defaults)
+        lane_grid.addWidget(self.slot_reset_button, 1, 3)
+        self.slot_summary = QLabel("", lanes)
+        self.slot_summary.setWordWrap(True)
+        self.slot_summary.setStyleSheet("color:#8a94a6;")
+        self.slot_summary.setToolTip(
+            T("发布时按顺序把宿主图文轨切成辅助、叠加、全屏三个池；峰值超过槽位会溢出。"))
+        lane_grid.addWidget(self.slot_summary, 2, 0, 1, 4)
+        box.addWidget(lanes)
         box.addStretch(1)
         return page
 
@@ -2645,6 +2677,11 @@ class MainWindow(QMainWindow):
             self.gap_spin.setValue(self.document.gap_frames)
             self.chars_spin.setValue(self.document.cue_max_chars)
             self.lanes_spin.setValue(self.document.lanes)
+            slots = rundown.lane_slots(self.document)
+            self.slot_aux_spin.setValue(int(slots.get("aux") or 0))
+            self.slot_overlay_spin.setValue(int(slots.get("overlay") or 0))
+            self.slot_fullscreen_spin.setValue(int(slots.get("fullscreen") or 0))
+            self._update_slot_summary()
             self.latency_spin.setValue(self.document.latency_ms)
             self.marker_check.setChecked(self.document.markers)
             self.save_check.setChecked(self.document.save_after)
@@ -4811,6 +4848,55 @@ class MainWindow(QMainWindow):
             return
         self.document.lanes = value
         self.dirty = True
+
+    def _slot_changed(self, _value: int = 0) -> None:
+        if self._loading:
+            return
+        self.document.lane_slots = {
+            "aux": self.slot_aux_spin.value(),
+            "overlay": self.slot_overlay_spin.value(),
+            "fullscreen": self.slot_fullscreen_spin.value(),
+        }
+        self.dirty = True
+        self._update_slot_summary()
+        self._refresh_conflict_tab()
+        self.statusBar().showMessage(T("图文车道槽位已更新；发布时按顺序分配轨道"))
+
+    def _reset_slot_defaults(self) -> None:
+        """清空显式槽位，回到按车道数推导的默认值。"""
+        self.document.lane_slots = {}
+        slots = rundown.lane_slots(self.document)
+        was_loading = self._loading
+        self._loading = True
+        try:
+            self.slot_aux_spin.setValue(int(slots.get("aux") or 0))
+            self.slot_overlay_spin.setValue(int(slots.get("overlay") or 0))
+            self.slot_fullscreen_spin.setValue(int(slots.get("fullscreen") or 0))
+        finally:
+            self._loading = was_loading
+        self.dirty = True
+        self._update_slot_summary()
+        self._refresh_conflict_tab()
+        self.statusBar().showMessage(T("已恢复默认图文车道槽位（随车道数推导）"))
+
+    def _update_slot_summary(self) -> None:
+        if not hasattr(self, "slot_summary"):
+            return
+        labels = {"aux": T("辅助"), "overlay": T("叠加"), "fullscreen": T("全屏")}
+        parts = []
+        total = 0
+        overflow = 0
+        for row in rundown.lane_capacity(self.document):
+            total += int(row["slots"])
+            overflow += int(row["overflow"])
+            text = T("%s 峰值 %d / 槽位 %d") % (
+                labels.get(row["lane"], row["lane"]), row["peak"], row["slots"])
+            if row["overflow"]:
+                text += T("（溢出 %d）") % row["overflow"]
+            parts.append(text)
+        self.slot_summary.setText(T("共 %d 个槽位 · %s") % (total, " · ".join(parts)))
+        self.slot_summary.setStyleSheet(
+            "color:#ff8a80;" if overflow else "color:#8a94a6;")
 
     def _latency_changed(self, value: int) -> None:
         if self._loading:
