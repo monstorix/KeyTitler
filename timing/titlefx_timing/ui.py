@@ -676,6 +676,8 @@ class MainWindow(QMainWindow):
         self._lens_bottom = {}
         self._lens_switching = False
         self._card_lens = "graphics"
+        self._pending_bottom = None
+        self._context_tick = 0
         self._pip_moved = False
         self._pip_hidden_for_drawer = False
         self._bottom_height = None      # 用户拖过/切过之后的高度；None 表示默认半屏
@@ -1450,6 +1452,7 @@ class MainWindow(QMainWindow):
             self._lens_bottom[self.lens] = "rundown" if segment else "list"
 
     def _program_view_changed(self, key: str) -> None:
+        self._pending_bottom = None
         self._set_program_mode(key, remember=True)
         if key == "rundown":
             self.rundown_panel.reload()
@@ -1623,6 +1626,8 @@ class MainWindow(QMainWindow):
             if not self._lens_switching:
                 self._lens_bottom[self.lens] = self._bottom_key(widget)
         elif widget is self.conflict_page:
+            if not self._lens_switching:
+                self._pending_bottom = None
             self._refresh_conflict_tab()
 
     def _bottom_key(self, widget) -> str:
@@ -1661,6 +1666,7 @@ class MainWindow(QMainWindow):
     def _show_bottom_tab(self, key: str) -> None:
         if not hasattr(self, "bottom_tabs"):
             return
+        self._pending_bottom = None
         self._select_bottom_target(key, remember=True)
         was_hidden = self.bottom_drawer.isHidden()
         self._set_bottom_visible(True)
@@ -1684,6 +1690,9 @@ class MainWindow(QMainWindow):
             self.act_bottom_panel.setChecked(visible)
             self.act_bottom_panel.blockSignals(False)
         if visible:
+            if self._pending_bottom:
+                self._select_bottom_target(self._pending_bottom, remember=True)
+                self._pending_bottom = None
             self._place_bottom_panel()
             self.bottom_drawer.raise_()
         self._place_preview_pip()
@@ -2010,6 +2019,12 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.point_label)
         self.play_button.setToolTip(T("空格 播放 · I/O 入出点 · 回车 步进 · Z 定位"))
         box.addLayout(bar)
+        self.context_label = QLabel("", page)
+        self.context_label.setStyleSheet("color:#8a94a6;font-size:11px;")
+        self.context_label.setWordWrap(False)
+        self.context_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.context_label.setToolTip(T("文档、宿主、时间线、段落、选中与发布范围"))
+        box.addWidget(self.context_label)
 
         row = QHBoxLayout()
         self.insert_palette = InsertPalette(docmod.insert_types(), page)
@@ -2503,6 +2518,7 @@ class MainWindow(QMainWindow):
         if self.rundown_panel.isVisible():
             self.rundown_panel.reload()
         self._refresh_conflict_tab()
+        self._update_context_strip()
 
     def _fill_kind_box(self) -> None:
         """类型下拉 = 当前语言的内容类型（导语/正文/同期声/现场声…）。"""
@@ -2542,6 +2558,7 @@ class MainWindow(QMainWindow):
         self._update_cue_label()
         self._update_meta()
         self._update_publish_action()
+        self._update_context_strip()
 
     def _set_view_filter(self, key: str) -> None:
         """镜头切换用：改筛选但保留当前对象，可恢复选中时自动恢复行。"""
@@ -2557,6 +2574,7 @@ class MainWindow(QMainWindow):
         self._update_cue_label()
         self._update_meta()
         self._update_publish_action()
+        self._update_context_strip()
 
     def _ensure_view(self, kind: str) -> None:
         """要让某类对象可见时自动切视图；避免“新建完看不见”。"""
@@ -2908,6 +2926,7 @@ class MainWindow(QMainWindow):
             self.table.scrollTo(self.table.model().index(row, 0))
         self._update_cue_label()
         self._update_meta()
+        self._update_context_strip()
         if kind in ("cue", "card", "external") and hasattr(self, "inspector_panel") \
                 and not self._selection_restoring \
                 and not self.act_focus_mode.isChecked():
@@ -3240,6 +3259,7 @@ class MainWindow(QMainWindow):
     def _update_title(self) -> None:
         name = os.path.basename(self.document.path) if self.document.path else T("未命名")
         self.setWindowTitle(T("%s%s · KeyTitler 键幕 · %s") % ("*" if self.dirty else "", name, build_label()))
+        self._update_context_strip()
 
     # ------------------------------------------------------------------ 历史与粘贴
     @staticmethod
@@ -3899,6 +3919,9 @@ class MainWindow(QMainWindow):
         if self.time_label.text() != stamp:
             self.time_label.setText(stamp)
         self._update_segment_bar()
+        self._context_tick += 1
+        if self._context_tick % 15 == 0:
+            self._update_context_strip()
         label = T("暂停 (空格)") if self.player.playing else T("播放 (空格)")
         if self.play_button.text() != label:
             self.play_button.setText(label)
@@ -4238,6 +4261,67 @@ class MainWindow(QMainWindow):
         if not hostctx.is_live(self.host_ctx):
             self._host_timer.stop()
 
+    def _update_context_strip(self) -> None:
+        """一眼看到任务、文档、宿主、时间线、段落、选中与发布范围。"""
+        if not hasattr(self, "context_label"):
+            return
+        task = T("打轴") if self.lens == "timing" else (
+            T("发布") if self.lens == "publish" else T("卡片"))
+        doc = os.path.basename(self.document.path) if self.document.path \
+            else T("未命名文档")
+        if self.dirty:
+            doc += T("（未保存）")
+        context = self.host_ctx or {}
+        if hostctx.is_live(context):
+            host = T("Live")
+            if context.get("unsaved"):
+                host += T("（未保存）")
+        elif context.get("mode"):
+            host = T("文件模式")
+        else:
+            host = T("未连接")
+        timeline = str(context.get("timeline") or "")
+        segment = T("未归属")
+        for item in self.document.segments or []:
+            if self._current_segment_id is not None \
+                    and int(item.id) == int(self._current_segment_id):
+                segment = item.name or T("未命名")
+                break
+        if 0 <= self.current < len(self.document.cues):
+            text = self.document.cues[self.current].text.replace("\n", " ")
+            selected = text[:12] + ("…" if len(text) > 12 else "")
+        elif 0 <= self.current_card < len(self.document.cards):
+            selected = T("卡片 %d") % (self.current_card + 1)
+        elif 0 <= self.current_external < len(self._external):
+            selected = str(self._external[self.current_external].get("name")
+                           or T("外部标题"))
+        else:
+            selected = T("未选中")
+        view = {"all": T("全部"), "cue": T("字幕"),
+                "card": T("卡片")}.get(self.view_filter, self.view_filter)
+        scope = self.publish_scope_box.currentText() \
+            if hasattr(self, "publish_scope_box") else ""
+        parts = [T("任务 %s") % task, T("文档 %s") % doc,
+                 T("宿主 %s") % host,
+                 T("时间线 %s · %g fps") % (timeline or "—", self.document.fps),
+                 T("段落 %s") % segment, T("选中 %s") % selected,
+                 T("视图 %s") % view]
+        if scope:
+            parts.append(T("发布 %s") % scope)
+        self.context_label.setText(" · ".join(parts))
+        lines = [
+            T("文档：%s") % (self.document.path or T("未命名文档")),
+            T("宿主：%s") % host,
+            T("时间线：%s · %g fps") % (timeline or "—", self.document.fps),
+            T("段落：%s") % segment,
+            T("选中：%s") % selected,
+            T("视图：%s") % view,
+            T("发布范围：%s") % scope,
+        ]
+        if context.get("timecode"):
+            lines.append(T("宿主播放头：%s") % context["timecode"])
+        self.context_label.setToolTip("\n".join(lines))
+
     def _update_host_label(self) -> None:
         context = self.host_ctx or {}
         live = hostctx.is_live(context)
@@ -4246,6 +4330,7 @@ class MainWindow(QMainWindow):
         if not live:
             self.host_label.setText(T("宿主：文件模式") if context.get("mode") else T("宿主 —"))
             self.host_label.setToolTip(T("Kinoklip 当前播放头、选中对象与撤销位置"))
+            self._update_context_strip()
             return
         count = len(context.get("selection") or [])
         text = T("宿主 %s") % (context.get("timecode") or "—")
@@ -4266,6 +4351,7 @@ class MainWindow(QMainWindow):
         for item in context.get("selection") or []:
             lines.append("%s · %s" % (item.get("name") or item.get("id"), item.get("track") or ""))
         self.host_label.setToolTip("\n".join(lines))
+        self._update_context_strip()
 
     def locate_host_selection(self) -> None:
         """选中宿主当前选中的标题；只选行，不 seek、不改文档。"""
@@ -4755,8 +4841,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "publish_scope_box"):
             self._set_publish_scope(LENS_PUBLISH[lens])
         if hasattr(self, "bottom_tabs"):
-            self._select_bottom_tab(
-                self._lens_bottom.get(lens, LENS_BOTTOM[lens]))
+            key = self._lens_bottom.get(lens, LENS_BOTTOM[lens])
+            if not self.bottom_tabs.isHidden():
+                self._select_bottom_tab(key)
+                self._pending_bottom = None
+            else:
+                # 镜头只记住下次打开抽屉时的默认页，不静默改隐藏页签。
+                self._pending_bottom = key
         self._update_publish_action()
         self.statusBar().showMessage("")
 
@@ -4821,6 +4912,7 @@ class MainWindow(QMainWindow):
         else:
             self.act_publish.setText(T("发布全部"))
             self.act_publish.setToolTip(T("发布字幕与图文卡"))
+        self._update_context_strip()
 
     def _conflict_text(self, issues, title: str = "") -> str:
         lines = [title] if title else []

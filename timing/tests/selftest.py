@@ -3075,12 +3075,17 @@ def test_view_filter_and_card_band():
           and not any("公告" in text for text in palette_texts),
           palette_texts)
     window.set_workspace_mode("arrange")
-    check("发布镜头显示全部与冲突页签",
+    check("发布镜头排定发布页且不静默改隐藏页签",
           window.lens == "publish" and window.view_filter == "all"
-          and window.bottom_tabs.currentWidget() is window.conflict_page
+          and window._pending_bottom == "conflict"
           and "发布全部" in window.act_publish.text(),
-          (window.lens, window.view_filter,
-           window.bottom_tabs.currentWidget(), window.act_publish.text()))
+          (window.lens, window.view_filter, window._pending_bottom,
+           window.act_publish.text()))
+    window.act_bottom_panel.setChecked(True)
+    application.processEvents()
+    check("展开抽屉后落到发布页",
+          window.bottom_tabs.currentWidget() is window.conflict_page,
+          window.bottom_tabs.currentWidget())
     report = window.conflict_text.toPlainText()
     check("发布页签汇总段落、容量与冲突",
           "发布概览" in report and "段落" in report
@@ -3105,6 +3110,10 @@ def test_view_filter_and_card_band():
           window.view_filter == "all" and window.model.rowCount() == 3
           and "卡片" in window.act_publish.text(),
           (window.view_filter, window.model.rowCount(), window.act_publish.text()))
+    check("上下文条显示任务与发布范围",
+          "任务 发布" in window.context_label.text()
+          and "发布 卡片" in window.context_label.text(),
+          window.context_label.text())
     window.set_workspace_mode("timing")
     check("打轴镜头回到字幕筛选与节目单对象页",
           window.lens == "timing" and window.view_filter == "cue"
