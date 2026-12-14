@@ -903,7 +903,7 @@
   "读取时间轴音频": "Read timeline audio",
   "读取正文失败：%s": "Failed to read body text: %s",
   "资产：": "Assets:",
-  "起播延迟校准（仅 ffplay 兜底时生效；QtMultimedia 直接用播放器位置）": "Start delay calibration (only used by the ffplay fallback; QtMultimedia reads the player position directly)",
+  "起播延迟校准：人耳听偏早就把这个调大": "Start delay calibration: raise this if audio sounds early",
   "跟随": "Match",
   "跟随默认": "Follow default",
   "跨层覆盖": "Cross-layer cover",
@@ -1161,7 +1161,13 @@
   "拖动两端改时长 · Alt+拖动整体移动": "Drag either end to change length · Alt+drag to move",
   "缩放到选中块": "Zoom to selected block",
   "已缩放到当前对象": "Zoomed to the current object",
-  "播放失败：%s": "Playback failed: %s",
-  "找不到媒体文件：%s": "Media file not found: %s",
-  "ffplay 播放失败：%s": "ffplay playback failed: %s"
+  "跟随系统": "Follow system",
+  "深色": "Dark",
+  "浅色": "Light",
+  "界面": "Interface",
+  "界面主题：跟随系统明暗，或固定深色/浅色": "Interface theme: follow the system, or force dark/light",
+  "所有窗口与对话框统一；文件选择保留系统原生": "Applies to all windows and dialogs; file pickers stay native",
+  "界面主题：%s": "Interface theme: %s",
+  " 秒": " s",
+  "新建": "New"
 }

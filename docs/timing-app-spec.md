@@ -83,8 +83,7 @@ ffmpeg -ss <sourceInUs/1e6> -t <duration/fps*speed> -ac 1 -ar 16000 -f f32le -
 | 删除 | Delete | |
 | 定位 | 点波形 / Z | 点哪播哪；Z 回 0 |
 
-时钟 = 播放器实际位置（QtMultimedia，Qt 自带 FFmpeg 后端）；没有 QtMultimedia 时退回
-`monotonic` 秒表（锚在起播瞬间）− `latency_ms`，声音由 `ffplay` 出。
+时钟 = `monotonic` 秒表（锚在起播瞬间）− `latency_ms`；声音由 `ffplay` 出。
 
 ## 6. 预览与波形
 

@@ -12,7 +12,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem,
                                QToolTip, QWidget)
 
-from . import rundown
+from . import rundown, theme
 from .i18n import T
 
 MIME_INSERT = "application/x-titlefx-insert"
@@ -25,23 +25,10 @@ LANE_ROWS = (
 )
 LANE_INDEX = {lane: index for index, (lane, _label) in enumerate(LANE_ROWS)}
 
-BG = QColor("#151922")
-LANE_BG = QColor("#1a1f2b")
-LANE_ALT = QColor("#171b25")
-GRID = QColor("#2b3140")
-TEXT = QColor("#e6e9ef")
-MUTED = QColor("#8a94a6")
-BLOCK = QColor("#2a3140")
-BLOCK_PUB = QColor("#26362d")
-BLOCK_PLACE = QColor("#1f242e")
-BLOCK_SUPP = QColor("#2e2a22")
-BORDER = QColor("#3a4150")
-BORDER_PUB = QColor("#4f8a5f")
-DANGER = QColor("#ff7b72")
-WARNING = QColor("#ffb86b")
-BRAND = QColor("#5cf5a8")
-SEG_BG = QColor("#232a38")
-SEG_CURRENT = QColor("#2f3b2f")
+
+def _c(role: str) -> QColor:
+    """按当前明暗主题取色；绘制时现取，切主题后重绘即可生效。"""
+    return theme.color(role)
 
 
 class InsertPalette(QListWidget):
@@ -349,7 +336,7 @@ class LaneTimeline(QWidget):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillRect(self.rect(), BG)
+        painter.fillRect(self.rect(), _c("timeline_bg"))
         left, span = self._left(), self._span()
         self._paint_segments(painter, left, span)
         self._paint_ruler(painter, left, span)
@@ -362,10 +349,10 @@ class LaneTimeline(QWidget):
             painter.setOpacity(1.0 if active else 0.38)
             y = lane_top + row * lane_h
             painter.fillRect(QRectF(0, y, self.width(), lane_h),
-                             LANE_ALT if row % 2 else LANE_BG)
-            painter.setPen(QPen(GRID, 1))
+                             _c("lane_alt") if row % 2 else _c("lane_bg"))
+            painter.setPen(QPen(_c("lane_grid"), 1))
             painter.drawLine(QPointF(0, y + lane_h), QPointF(self.width(), y + lane_h))
-            painter.setPen(MUTED)
+            painter.setPen(_c("lane_muted"))
             painter.drawText(QRectF(6, y, self.HEADER_W - 8, lane_h),
                              Qt.AlignVCenter | Qt.AlignLeft, label)
             painter.setOpacity(1.0)
@@ -392,7 +379,7 @@ class LaneTimeline(QWidget):
 
         if not self.items:
             painter.setOpacity(1.0)
-            painter.setPen(MUTED)
+            painter.setPen(_c("lane_muted"))
             painter.setFont(self._font(10))
             painter.drawText(
                 self.rect().adjusted(self.HEADER_W, self.SEG_H + self.RULER_H, 0, 0),
@@ -401,12 +388,12 @@ class LaneTimeline(QWidget):
 
         px = self._x(self.playhead, left, span)
         if self.HEADER_W <= px <= self.width():
-            painter.setPen(QPen(WARNING, 1))
+            painter.setPen(QPen(_c("warning"), 1))
             painter.drawLine(QPointF(px, self.SEG_H), QPointF(px, self.height() - 2))
         if self._snap_line is not None:
             sx = self._x(self._snap_line, left, span)
             if self.HEADER_W <= sx <= self.width():
-                painter.setPen(QPen(BRAND, 1, Qt.DashLine))
+                painter.setPen(QPen(_c("brand"), 1, Qt.DashLine))
                 painter.drawLine(QPointF(sx, self.SEG_H), QPointF(sx, self.height() - 2))
         painter.end()
 
@@ -420,20 +407,20 @@ class LaneTimeline(QWidget):
             x1 = max(x1, self.HEADER_W)
             rect = QRectF(x1, 2, max(2.0, x2 - x1), self.SEG_H - 4)
             current = segment.start <= self.playhead < segment.end
-            painter.setBrush(QBrush(SEG_CURRENT if current else SEG_BG))
-            painter.setPen(QPen(BORDER_PUB if current else GRID, 1))
+            painter.setBrush(QBrush(_c("lane_seg_current") if current else _c("lane_seg_bg")))
+            painter.setPen(QPen(_c("lane_border_pub") if current else _c("lane_grid"), 1))
             painter.drawRoundedRect(rect, 4, 4)
             name = segment.name or (T("全片") if not self.document.segments else T("未命名"))
             label = T("段落 %02d  %s") % (segment.id, name)
             text = QFontMetrics(painter.font()).elidedText(
                 label, Qt.ElideRight, max(8, int(rect.width()) - 10))
-            painter.setPen(TEXT if current else MUTED)
+            painter.setPen(_c("lane_text") if current else _c("lane_muted"))
             painter.drawText(rect.adjusted(6, 0, -4, 0),
                              Qt.AlignVCenter | Qt.AlignLeft, text)
 
     def _paint_ruler(self, painter: QPainter, left: float, span: float) -> None:
         y = self.SEG_H
-        painter.setPen(QPen(GRID, 1))
+        painter.setPen(QPen(_c("lane_grid"), 1))
         painter.drawLine(QPointF(self.HEADER_W, y + self.RULER_H),
                          QPointF(self.width(), y + self.RULER_H))
         step = self._tick_step(span)
@@ -446,9 +433,9 @@ class LaneTimeline(QWidget):
             x = self._x(frame, left, span)
             if x < self.HEADER_W:
                 continue
-            painter.setPen(QPen(GRID, 1))
+            painter.setPen(QPen(_c("lane_grid"), 1))
             painter.drawLine(QPointF(x, y + 5), QPointF(x, y + self.RULER_H))
-            painter.setPen(MUTED)
+            painter.setPen(_c("lane_muted"))
             painter.drawText(QRectF(x + 3, y, 64, self.RULER_H),
                              Qt.AlignVCenter | Qt.AlignLeft, self._tc(second))
 
@@ -461,18 +448,18 @@ class LaneTimeline(QWidget):
         placeholder = bool(item.placeholder)
         published = self._is_published(item)
         if placeholder:
-            fill, border = BLOCK_PLACE, BORDER
+            fill, border = _c("lane_block_place"), _c("lane_border")
         elif suppressed:
-            fill, border = BLOCK_SUPP, WARNING
+            fill, border = _c("lane_block_supp"), _c("warning")
         elif error:
-            fill, border = BLOCK, DANGER
+            fill, border = _c("lane_block"), _c("danger")
         elif warning:
-            fill, border = BLOCK, WARNING
+            fill, border = _c("lane_block"), _c("warning")
         elif published:
-            fill, border = BLOCK_PUB, BORDER_PUB
+            fill, border = _c("lane_block_pub"), _c("lane_border_pub")
         else:
-            fill, border = BLOCK, BORDER
-        pen = QPen(BRAND if selected else border, 2 if selected else 1)
+            fill, border = _c("lane_block"), _c("lane_border")
+        pen = QPen(_c("brand") if selected else border, 2 if selected else 1)
         if placeholder or suppressed:
             pen.setStyle(Qt.DashLine)
         painter.setPen(pen)
@@ -494,7 +481,7 @@ class LaneTimeline(QWidget):
         painter.setFont(self._font(8))
         text = QFontMetrics(painter.font()).elidedText(
             label, Qt.ElideRight, max(6, int(rect.width()) - 8))
-        painter.setPen(MUTED if (suppressed or placeholder) else TEXT)
+        painter.setPen(_c("lane_muted") if (suppressed or placeholder) else _c("lane_text"))
         painter.drawText(rect.adjusted(4, 0, -4, 0),
                          Qt.AlignVCenter | Qt.AlignLeft, text)
 
@@ -502,7 +489,7 @@ class LaneTimeline(QWidget):
     def _paint_handles(painter: QPainter, rect: QRectF) -> None:
         """左右两端各画一条短竖条，窄块也看得见可拖的边缘。"""
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(BRAND))
+        painter.setBrush(QBrush(_c("brand")))
         bar_h = max(4.0, rect.height() - 8.0)
         top = rect.top() + (rect.height() - bar_h) / 2
         width = 3.0

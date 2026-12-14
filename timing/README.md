@@ -54,8 +54,7 @@ cd KeyTitler/timing    # 解压 keytitler-timing.zip 的话就是 cd timing
 python3 -m titlefx_timing
 ```
 
-依赖：Python 3.10+、PySide6、numpy、FFmpeg（`ffmpeg` / `ffprobe` 用于解码与波形）；
-试听用 PySide6 自带的 QtMultimedia（Qt 自带 FFmpeg 后端），`ffplay` 只作兜底。
+依赖：Python 3.10+、PySide6、numpy、FFmpeg（`ffmpeg` / `ffprobe` / `ffplay` 在 PATH 里）。
 获取时间轴声音与发布都需要 Kinoklip 开着窗口，并在 Preferences > System 里打开 **Local Control**。
 
 ## 第一次用
@@ -259,7 +258,12 @@ python3 tools/probe.py --onsets   # 再加上起音点数量与前几个位置�
   发布（发布/导出/去标点/发布后存盘）、帮助（关于）。菜单里看得到快捷键。
 - **连接状态**在状态栏右下：`● 已连接 · 版本 · 工程 · fps`，**点一下重连**；不再占工具栏。
 - 预览 / 块首标记 / 去标点 / 发布后存盘 是**设置**，已从工具栏移进菜单（可勾选）。
-- 工具标与左下播放键用**系统图标主题**（KDE/Breeze、Mint 等）；主题里没有的名字自动退回文字，不显示空图标。
+- 工具标与左下播放键用**系统图标主题**（KDE/Breeze、Mint 等）；单色图标按明暗提亮，
+  主题里没有的名字自动补 `-symbolic` 与标准图标；GTK/XApps 环境会补系统图标目录并选
+  Adwaita/breeze/Papirus/Mint-Y 兜底，不显示空图标。
+- **明暗主题**默认跟随系统；文档设置可切「跟随系统 / 深色 / 浅色」。主窗口、底部面板、
+  检查器、时间线、波形与所有 Qt 对话框共用同一套配色；文件选择保留系统原生；
+  GTK 平台风格自动切 Fusion，避免 Mint 等环境的控件样式串味。
 - 表格右键：撤销 / 重做 / 播本句 / 重断 / 整理 / 合并 / 删除。
 
 **按钮与菜单**：工具栏只留高频（左读右发），其余在菜单栏；**连接状态**在状态栏右下，点一下重连。

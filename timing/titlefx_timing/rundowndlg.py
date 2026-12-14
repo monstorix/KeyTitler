@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QFont
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox,
                                QComboBox, QFormLayout, QHBoxLayout, QHeaderView,
                                QFileDialog, QInputDialog, QLabel, QLineEdit, QMenu,
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogBut
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import doc as docmod
-from . import rundown
+from . import rundown, theme
 from .cardui import CardDialog
 from .i18n import T
 
@@ -33,12 +33,12 @@ ISSUE_LABELS = {
 CARD_LABELS = {"static": T("图文卡"), "scroll": T("滚动"), "pages": T("翻页")}
 LANE_LABELS = {"subtitle": T("字幕"), "overlay": T("叠加"),
                "fullscreen": T("全屏"), "aux": T("辅助")}
-STATUS_COLORS = {
-    "error": QColor("#ff7b72"),
-    "warning": QColor("#ffb86b"),
-    "muted": QColor("#8a94a6"),
-    "ok": QColor("#9ad39a"),
-}
+
+
+def status_color(level: str) -> QColor:
+    """状态色跟随明暗主题；刷新节目单时重新取，切主题后重载即可。"""
+    return theme.color({"error": "danger", "warning": "warning",
+                        "muted": "muted", "ok": "ok"}.get(level, "text"))
 
 
 def _doc_end(document) -> int:
@@ -452,7 +452,7 @@ class ConflictDialog(QDialog):
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 if column == 0:
-                    item.setForeground(QBrush(STATUS_COLORS[issue.level]))
+                    item.setForeground(QBrush(status_color(issue.level)))
                 self.table.setItem(row, column, item)
         self.table.blockSignals(False)
         if self.issues:
@@ -679,7 +679,7 @@ class RundownPanel(QWidget):
         bar.addWidget(self.filter_box)
         bar.addStretch(1)
         self.summary = QLabel("", self)
-        self.summary.setStyleSheet("color:#8a94a6;")
+        theme.muted(self.summary)
         bar.addWidget(self.summary)
         layout.addLayout(bar)
 
@@ -711,10 +711,10 @@ class RundownPanel(QWidget):
         self.detail = QLabel("", self)
         self.detail.setWordWrap(True)
         self.detail.setMinimumHeight(42)
-        self.detail.setStyleSheet("color:#c7cedb;")
+        self.detail.setForegroundRole(QPalette.WindowText)
         layout.addWidget(self.detail)
         self.hint = QLabel(T("单击只选中；双击定位并编辑。插入卡片不会移动已有字幕。"), self)
-        self.hint.setStyleSheet("color:#8a94a6;")
+        theme.muted(self.hint)
         layout.addWidget(self.hint)
 
     # ------------------------------------------------------------------ 刷新
@@ -759,7 +759,7 @@ class RundownPanel(QWidget):
                 root.setFont(column, font)
             if int(segment.id) in bad_segments:
                 for column in range(5):
-                    root.setForeground(column, QBrush(STATUS_COLORS["error"]))
+                    root.setForeground(column, QBrush(status_color("error")))
                 root.setToolTip(0, T("与相邻段落范围重叠；发布前需要调整。"))
             self.tree.addTopLevelItem(root)
             root.setFirstColumnSpanned(True)
@@ -807,11 +807,11 @@ class RundownPanel(QWidget):
             row.setData(0, Qt.UserRole, ("item",) + key)
             row.setToolTip(2, item.title)
             if key in error_keys:
-                row.setForeground(4, QBrush(STATUS_COLORS["error"]))
+                row.setForeground(4, QBrush(status_color("error")))
             elif key in warning_keys:
-                row.setForeground(4, QBrush(STATUS_COLORS["warning"]))
+                row.setForeground(4, QBrush(status_color("warning")))
             elif not published:
-                row.setForeground(4, QBrush(STATUS_COLORS["muted"]))
+                row.setForeground(4, QBrush(status_color("muted")))
             root.addChild(row)
             self._items[key] = row
             self._entries[key] = item

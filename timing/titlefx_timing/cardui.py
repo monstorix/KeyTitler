@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 from . import doc as docmod
 from . import template as tplmod
+from . import theme
 from .canvas import CanvasEditor
 from .preview import PreviewLabel, Previewer
 from .publish import _apply_card_positions, _cue_value, _wrap_card_text
@@ -183,7 +184,7 @@ class CardDialog(QDialog):
 
         self.hint_label = QLabel("")
         self.hint_label.setWordWrap(True)
-        self.hint_label.setStyleSheet("color:#8a94a6;")
+        theme.muted(self.hint_label)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText(T("保存"))

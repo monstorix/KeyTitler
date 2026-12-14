@@ -29,15 +29,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 
 from . import doc as docmod
 from . import template as tplmod
+from . import theme
 from .canvas import CanvasEditor
 
 
 def _icon(name: str, fallback):
-    """优先用桌面主题图标（不造图标），缺了回退到 Qt 标准图标。"""
-    icon = QIcon.fromTheme(name)
-    if icon.isNull():
-        icon = QApplication.style().standardIcon(fallback)
-    return icon
+    """优先用桌面主题图标（单色按明暗提亮），缺了回退到 Qt 标准图标。"""
+    return theme.icon(name, fallback=fallback)
 
 
 class Section(QWidget):
@@ -1046,12 +1044,12 @@ class TemplateTimeline(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         frame = QRectF(1, 1, self.width() - 2, self.height() - 2)
-        painter.setPen(QPen(QColor("#2d3442")))
-        painter.setBrush(QColor("#151922"))
+        painter.setPen(QPen(theme.color("border")))
+        painter.setBrush(theme.color("timeline_bg"))
         painter.drawRoundedRect(frame, 6, 6)
 
         active = self.isEnabled()
-        painter.setPen(QColor("#e5e9f0") if active else QColor("#7b8497"))
+        painter.setPen(theme.color("lane_text") if active else theme.color("muted"))
         font = painter.font()
         font.setPointSize(8)
         font.setBold(True)
@@ -1061,17 +1059,18 @@ class TemplateTimeline(QWidget):
         font.setBold(False)
         font.setPointSize(7)
         painter.setFont(font)
-        colour = "#e2b96f" if T("文字") in self.scope else (
-            "#86b8ff" if T("全部") in self.scope else "#8b94a7")
-        painter.setPen(QColor(colour) if active else QColor("#5d6470"))
+        colour = theme.color("warning") if T("文字") in self.scope else (
+            theme.color("wave_cursor") if T("全部") in self.scope
+            else theme.color("muted"))
+        painter.setPen(colour if active else theme.color("muted"))
         painter.drawText(QRectF(self.width() - 250 - self.MARGIN, 3, 250, 14),
                          Qt.AlignRight | Qt.AlignVCenter, T("作用于 %s") % self.scope)
 
         for step in range(7):
             x = self._x(step * 0.5)
-            painter.setPen(QPen(QColor("#2d3442"), 1))
+            painter.setPen(QPen(theme.color("border"), 1))
             painter.drawLine(QPointF(x, 34), QPointF(x, self.height() - 8))
-            painter.setPen(QColor("#7b8497"))
+            painter.setPen(theme.color("muted"))
             painter.drawText(QRectF(x - 16, 18, 32, 14), Qt.AlignCenter,
                              "%.1fs" % (step * 0.5))
 
@@ -1080,18 +1079,24 @@ class TemplateTimeline(QWidget):
         top = 36
         bottom = self.height() - 10
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(59, 130, 246, 90))
+        in_colour = theme.color("wave_cursor")
+        in_band = QColor(in_colour)
+        in_band.setAlpha(90)
+        painter.setBrush(in_band)
         painter.drawRect(QRectF(self.MARGIN, top, in_x - self.MARGIN, bottom - top))
-        painter.setBrush(QColor(245, 158, 11, 90))
+        out_colour = theme.color("warning")
+        out_band = QColor(out_colour)
+        out_band.setAlpha(90)
+        painter.setBrush(out_band)
         painter.drawRect(QRectF(out_x, top, self._x(self.TOTAL) - out_x, bottom - top))
 
-        for x, color in ((in_x, QColor("#60a5fa")), (out_x, QColor("#fbbf24"))):
+        for x, color in ((in_x, in_colour), (out_x, out_colour)):
             painter.setPen(QPen(color, 2))
             painter.drawLine(QPointF(x, top - 4), QPointF(x, bottom + 2))
             painter.setBrush(color)
             painter.drawEllipse(QPointF(x, bottom + 2), 4, 4)
 
-        painter.setPen(QColor("#c7cedb") if active else QColor("#7b8497"))
+        painter.setPen(theme.color("lane_text") if active else theme.color("muted"))
         font = painter.font()
         font.setPointSize(8)
         painter.setFont(font)
@@ -1192,7 +1197,7 @@ class StyleDialog(QDialog):
         self.asset = tplmod.template_asset(self.draft)
         self.designer_hint = QLabel("")
         self.designer_hint.setWordWrap(True)
-        self.designer_hint.setStyleSheet("color:#8a94a6;")
+        theme.muted(self.designer_hint)
         if self.usage == "subtitle" and not self.template_mode:
             usage_text = T("字幕 + 人名条")
         else:
@@ -1279,7 +1284,7 @@ class StyleDialog(QDialog):
                                        (T("垂直居中"), "middle", "format-justify-center"),
                                        (T("底对齐"), "bottom", "go-bottom"),
                                        (T("画面居中"), "center", "zoom-fit-best")):
-            action = align_menu.addAction(QIcon.fromTheme(icon_name), label)
+            action = align_menu.addAction(theme.icon(icon_name), label)
             action.triggered.connect(lambda _checked=False, value=mode:
                                      self.canvas.align_selected(value))
         self.align_button.setMenu(align_menu)

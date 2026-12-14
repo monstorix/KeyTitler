@@ -50,7 +50,7 @@ cd KeyTitler/timing    # if you unzipped keytitler-timing.zip, this is cd timing
 python3 -m titlefx_timing
 ```
 
-Dependencies: Python 3.10+, PySide6, numpy, FFmpeg (`ffmpeg` / `ffprobe` for decoding and waveforms); audition uses PySide6 QtMultimedia (Qt's bundled FFmpeg backend), with `ffplay` only as a fallback.
+Dependencies: Python 3.10+, PySide6, numpy, FFmpeg (`ffmpeg` / `ffprobe` / `ffplay` on PATH).
 Getting timeline audio and publishing both require a Kinoklip window to be open, with **Local Control** enabled in Preferences > System.
 
 ## First use

@@ -71,6 +71,13 @@ cd timing && python3 -m titlefx_timing
 
 视图 → 界面语言 可在简体中文与 English 之间切换，保存后重启生效。界面语言与「字幕 → 语言（断句/判定规则）」相互独立：前者决定菜单与提示，后者决定分词和断句规则。
 
+## 明暗主题
+
+打轴台默认跟随系统明暗，文档设置（`Ctrl+4`）可切「跟随系统 / 深色 / 浅色」。
+主窗口、时间线、波形与所有 Qt 对话框共用同一套配色；工具栏、菜单与图标按明暗自动提亮。
+GTK/XApps 桌面（Linux Mint 等）会补系统图标目录并回退到 Adwaita/breeze/Papirus 等，
+平台是 GTK 风格时自动改用 Fusion 渲染；文件选择框保持系统原生。
+
 ## 装成桌面应用
 
 ```sh
@@ -80,8 +87,7 @@ cd KeyTitler
 
 菜单里搜「KeyTitler」双击即开，终端也能用 `keytitler-timing`（旧命令 `titlefx-timing` 保留为别名）。
 
-- 依赖：`python3` + `PySide6` + `numpy`（`jieba` 可选，装了断句更准）；`ffmpeg` 用于波形/解码，
-  试听走 PySide6 自带的 QtMultimedia（不再依赖 `ffplay`，没有时自动退回）。
+- 依赖：`python3` + `PySide6` + `numpy`（`jieba` 可选，装了断句更准）；`ffmpeg/ffplay` 用于波形与试听。
 - 装什么：`~/.local/share/titlefx/{timing,io.github.monstorix.keytitler}`、`~/.local/bin/keytitler-timing`、
   桌面项 `~/.local/share/applications/keytitler.desktop`、图标。
 - 更新：覆盖 `~/.local/share/titlefx/timing` 即可，菜单项不用重装。
@@ -153,7 +159,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zi
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1051 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1062 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 

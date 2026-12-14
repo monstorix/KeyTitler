@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from titlefx_timing import doc as docmod
 from titlefx_timing import i18n
+from titlefx_timing import theme
 import re
 from titlefx_timing import audio, build_label, cardui, checkup, hostctx, manuscript, media, publish, rundown, segmentation, template, timeline
 from titlefx_timing.kino import KinoError
@@ -5315,7 +5316,7 @@ def test_rundown_dialog():
     dialog.reload()
     check("段落重叠标出", len(dialog._segment_issues) == 1
           and dialog.tree.topLevelItem(1).foreground(0).color()
-          == rundowndlg.STATUS_COLORS["error"], dialog._segment_issues)
+          == rundowndlg.status_color("error"), dialog._segment_issues)
     check("段落问题写进摘要", "段落问题" in dialog.summary.text(), dialog.summary.text())
     document.segments[1].start = 25
     dialog.reload()
@@ -5762,7 +5763,7 @@ def test_lane_slot_settings():
     window._update_slot_summary()
     check("槽位摘要提示溢出",
           "溢出 1" in window.slot_summary.text()
-          and "#ff8a80" in window.slot_summary.styleSheet(),
+          and theme.color("danger").name() in window.slot_summary.styleSheet(),
           (window.slot_summary.text(), window.slot_summary.styleSheet()))
     window._reset_slot_defaults()
     check("恢复默认清空显式槽位",
@@ -6285,7 +6286,6 @@ def test_player_stop_and_limit():
             raise subprocess.TimeoutExpired("ffplay", timeout)
 
     player = audio.Player()
-    player._engine = None            # 这里只验证 ffplay 兜底分支
     process = SlowProcess()
     player._process = process
     begin = time.monotonic()
@@ -6302,62 +6302,98 @@ def test_player_stop_and_limit():
     check("播完停在结束处而不是跳回 0", player.position() == 12.0, player.position())
 
 
-def test_player_engine():
-    print("播放器引擎")
+def test_theme():
+    print("明暗主题")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPalette, QPixmap
+        from PySide6.QtWidgets import QApplication, QDialog
     except Exception:
         print("  skip  没装 PySide6")
         return
+    from titlefx_timing import theme
+    from titlefx_timing import ui as ui_module
+    from titlefx_timing.ui import MainWindow
+
     application = QApplication.instance() or QApplication([])
-    from titlefx_timing.audio import Player
+    check("非法主题回落自动", theme.normalize("rainbow") == "auto")
+    check("手动选择深/浅", theme.resolve("dark") == "dark"
+          and theme.resolve("light") == "light")
+    check("GTK 风格识别", theme._style_is_gtk("gtk3")
+          and theme._style_is_gtk("GTK2") and not theme._style_is_gtk("Fusion"))
 
-    path = "/tmp/titlefx_player_engine.wav"
-    with wave.open(path, "w") as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(16000)
-        handle.writeframes(b"\x00\x00" * 16000 * 2)
+    theme.apply(application, "dark")
+    dark = application.palette().color(QPalette.Window)
+    check("深色调色板暗底", dark.lightness() < 80, dark.name())
+    qss = application.styleSheet()
+    check("QSS 统一面板与下拉箭头",
+          'menuArrow="true"' in qss and "#bottom_drawer" in qss
+          and "#inspector_panel" in qss and "QDialog" in qss)
+    theme.apply(application, "light")
+    light = application.palette().color(QPalette.Window)
+    check("浅色调色板亮底", light.lightness() > 180, light.name())
 
-    def pump(seconds):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            application.processEvents()
-            time.sleep(0.02)
+    source = QImage(32, 32, QImage.Format_ARGB32)
+    source.fill(Qt.transparent)
+    painter = QPainter(source)
+    painter.fillRect(8, 8, 16, 16, QColor("black"))
+    painter.end()
+    for scheme in theme.SCHEMES:
+        theme.apply(application, scheme)
+        adapted = theme.adapt_icon(QIcon(QPixmap.fromImage(source)))
+        pixel = adapted.pixmap(32, 32).toImage().pixelColor(16, 16)
+        check("单色图标按%s提亮" % scheme,
+              pixel.name() == theme.color("icon").name(),
+              (pixel.name(), theme.color("icon").name()))
+    for scheme in theme.SCHEMES:
+        path = theme._ensure_arrow(scheme)
+        check("下拉箭头图片存在(%s)" % scheme,
+              bool(path) and os.path.exists(path), path)
+    from PySide6.QtWidgets import QStyle
+    check("图标搜索路径含系统目录",
+          "/usr/share/icons" in QIcon.themeSearchPaths(),
+          QIcon.themeSearchPaths())
+    fallback_icon = theme.icon("definitely-no-such-icon-xyz",
+                               fallback=QStyle.StandardPixmap.SP_MediaPlay)
+    check("缺图标回退标准图标", not fallback_icon.isNull())
 
-    missing = Player()
-    missing.set_source("/tmp/titlefx-no-such-media.wav")
-    check("媒体文件缺失时立即报错",
-          missing.play(0.0) is False and "找不到媒体文件" in missing.error,
-          missing.error)
+    theme.apply(application, "dark")
+    window = MainWindow()
+    window.resize(1200, 800)
+    window.show()
+    application.processEvents()
+    check("主题选择器三项",
+          [window.theme_box.itemData(index) for index in range(window.theme_box.count())]
+          == ["auto", "dark", "light"],
+          [window.theme_box.itemData(index) for index in range(window.theme_box.count())])
+    check("下拉按钮预留箭头位置",
+          window.insert_type_button.property("menuArrow") is True
+          and 'QToolButton[menuArrow="true"]' in application.styleSheet())
+    check("不再使用旧的深色常量",
+          not any(hasattr(ui_module, name) for name in
+                  ("DARK_PAGE_QSS", "DARK_CHROME_QSS", "DARK_MENU_QSS")))
 
-    player = Player()
-    check("优先用 QtMultimedia 引擎", player.engine_name == "qt", player.engine_name)
-    if player.engine_name != "qt":
-        os.unlink(path)
-        return
-    player.set_source(path)
-    check("起播成功", player.play(0.2) is True, player.error)
-    pump(0.5)
-    position = player.position() or 0.0
-    check("播放头随音频前进", player.playing and position >= 0.15, position)
-    player.pause()
-    held = player.position() or 0.0
-    pump(0.3)
-    check("暂停后位置不再前进",
-          not player.playing and abs((player.position() or 0.0) - held) < 0.05,
-          held)
-    player.play_segment(0.5, 0.3)
-    end = time.monotonic() + 1.2
-    while time.monotonic() < end:
-        application.processEvents()
-        player.position()          # UI 的 _tick 也会轮询；这里显式驱动
-        time.sleep(0.02)
-    player.pause()
-    check("分段播放到出点自动停",
-          abs((player.position() or 0.0) - 0.8) < 0.06, player.position())
-    os.unlink(path)
+    dialog = QDialog(window)
+    dialog.show()
+    application.processEvents()
+    check("对话框继承深色主题",
+          dialog.palette().color(QPalette.Window).name()
+          == theme.color("window").name(),
+          dialog.palette().color(QPalette.Window).name())
+    theme.apply(application, "light")
+    window._refresh_theme()
+    application.processEvents()
+    check("对话框跟随切到浅色",
+          dialog.palette().color(QPalette.Window).name()
+          == theme.color("window").name(),
+          dialog.palette().color(QPalette.Window).name())
+    dialog.close()
+    theme.apply(application, "dark")
+    window._refresh_theme()
+    window.dirty = False
+    window.close()
+    application.processEvents()
 
 
 def test_perf_guards():
@@ -6595,8 +6631,8 @@ def main():
     test_generator_plate()
     test_composition_plate()
     test_main_menu()
+    test_theme()
     test_player_stop_and_limit()
-    test_player_engine()
     test_perf_guards()
     test_gap_hold()
     test_waveform_view()

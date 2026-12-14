@@ -69,6 +69,12 @@ Type in the table, press Space to play, **Enter steps forward** (one key per cue
 Audio does not come from the source file: when you click **Get Timeline Audio…**, the app stitches the audio segments along the timeline into one cached track (without modifying the project).
 See [`timing/README.md`](timing/README.en.md); the spec is in [`docs/timing-app-spec.md`](docs/timing-app-spec.md) (Chinese).
 
+## Light/dark theme
+
+The timing app follows the system scheme by default; Document Settings (`Ctrl+4`) lets you choose Follow system / Dark / Light.
+The main window, timeline, waveform and every Qt dialog share one palette; toolbar, menus and icons adapt to the scheme.
+GTK/XApps desktops (Linux Mint and friends) get the system icon directories plus Adwaita/breeze/Papirus fallbacks, and a GTK platform style automatically switches to Fusion rendering; file pickers stay native.
+
 ## Installing as a desktop app
 
 ```sh
@@ -78,7 +84,7 @@ cd KeyTitler
 
 Search the menu for "KeyTitler" and double-click it, or run `keytitler-timing` from a terminal (the old `titlefx-timing` command is kept as an alias).
 
-- Requirements: `python3` + `PySide6` + `numpy` (`jieba` is optional and gives more accurate segmentation); `ffmpeg` for waveforms/decoding; audition uses PySide6 QtMultimedia (no `ffplay` needed, with an automatic fallback).
+- Requirements: `python3` + `PySide6` + `numpy` (`jieba` is optional and gives more accurate segmentation); `ffmpeg/ffplay` for the waveform and playback.
 - What gets installed: `~/.local/share/titlefx/{timing,io.github.monstorix.keytitler}`, `~/.local/bin/keytitler-timing`,
   the desktop entry `~/.local/share/applications/keytitler.desktop`, and icons.
 - Updating: just overwrite `~/.local/share/titlefx/timing`; the menu entry does not need reinstalling.
@@ -150,7 +156,7 @@ The following internal identifiers are deliberately left unchanged, so that exis
 
 ## Self-check
 
-- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1051 items, all green).
+- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1062 items, all green).
 - Plugin: still needs `plugin validate` confirmed on a real machine (dual compile of GL 3.3 / ES 3.0), and
   `plugin render preview` (all four shaders produce output).
 
