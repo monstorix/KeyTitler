@@ -44,7 +44,9 @@ KeyTitler/                           仓库目录（GitHub 仓库名）
     kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/
     io.github.monstorix.keytitler.kkplugin   插件包（就是 zip），拖到 Kinoklip 窗口即可安装
-    keytitler-timing.zip              打轴台源码包（解压后 cd timing && python3 -m titlefx_timing）
+    keytitler-timing.zip              打轴台源码包（Linux/Windows 安装脚本都在里面）
+    keytitler-timing-linux.zip        同上，只带 install.sh
+    keytitler-timing-windows.zip      同上，只带 install.ps1 / install.cmd
   timing/                            配套打轴台（PySide6）：cue 表 + 波形 + 按键打点 + 发布
   pack.py                            重新打包（改完插件后跑一次）
 ```
@@ -80,6 +82,10 @@ GTK/XApps 桌面（Linux Mint 等）会补系统图标目录并回退到 Adwaita
 
 ## 装成桌面应用
 
+Windows 与 Linux 都是一条命令，装完直接从开始菜单/应用菜单启动，不用记 python 命令。
+
+**Linux**
+
 ```sh
 cd KeyTitler
 ./install/install.sh          # 装到 ~/.local；PREFIX=/usr/local 可改位置
@@ -92,6 +98,21 @@ cd KeyTitler
   桌面项 `~/.local/share/applications/keytitler.desktop`、图标。
 - 更新：覆盖 `~/.local/share/titlefx/timing` 即可，菜单项不用重装。
 - 卸载：`./install/install.sh --uninstall`（不碰你的 `.titlefx.json` 与 Kinoklip 工程）。
+
+**Windows（Kinoklip 兼容版）**
+
+把 `keytitler-timing-windows.zip` 解压，双击 `install\install.cmd`（或在 PowerShell 里跑
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`）。
+
+- 要 Python 3.10+：脚本自己找 `python`/`py -3`，找不到就提示 `winget install Python.Python.3.12`；
+  已在 `%LOCALAPPDATA%\KeyTitler\venv` 建虚拟环境，装 PySide6 与 numpy，不污染系统 Python。
+- 装什么：程序与渲染资产在 `%LOCALAPPDATA%\KeyTitler\app`，启动脚本 `keytitler-timing.cmd`
+  （另有 `keytitler-timing-console.cmd` 看报错），开始菜单快捷方式「KeyTitler 键幕」。
+- 插件自动复制到 `%APPDATA%\kinoklip\Kinoklip\plugins\io.github.monstorix.keytitler`
+  （设了 `KK_PLUGIN_USER_DIR` 就听它的），再去 Kinoklip 的 Preferences > Plugins 按 **Reload**。
+- FFmpeg 不内置：`winget install Gyan.FFmpeg`，或把 `ffmpeg.exe/ffprobe.exe/ffplay.exe` 放进 PATH。
+- 更新：重跑一次安装脚本（覆盖程序，保留配置与文档）。
+- 卸载：`install.cmd -Uninstall`（只删程序与快捷方式；`%LOCALAPPDATA%\KeyTitler\venv` 留着，要删会提示命令）。
 
 ## 拿到包之后：测试清单
 
@@ -112,7 +133,8 @@ cd KeyTitler
 
 **D. 打完轴按一下 Ctrl+K「对帧体检」**
 
-报告会弹窗（并写到 `/tmp/titlefx-check.txt`）：中位偏移、超出 ±2 帧的句子、延迟校准建议。
+报告会弹窗（并写到用户缓存目录 `~/.cache/titlefx/check.txt`，Windows 是
+`%LOCALAPPDATA%\titlefx\cache\check.txt`）：中位偏移、超出 ±2 帧的句子、延迟校准建议。
 
 **E. 最想知道的反馈**
 
@@ -123,14 +145,16 @@ cd KeyTitler
 
 ## 装到 AppImage 版 Kinoklip
 
-用户插件目录：`~/.local/share/Kinoklip/plugins/`（`KK_PLUGIN_USER_DIR` 可改；开发版程序名不同则目录名不同）。
+用户插件目录（Qt 的 AppData 位置，Linux 是小写组织名 + 程序名）：
+`~/.local/share/kinoklip/Kinoklip/plugins/`（`KK_PLUGIN_USER_DIR` 可改；开发版程序名不同则目录名不同）。
+Windows 上是 `%APPDATA%\kinoklip\Kinoklip\plugins\`，安装脚本会自动复制过去。
 
 | 方式 | 做法 |
 |---|---|
 | 拖放 | 把 `dist/io.github.monstorix.keytitler.kkplugin` 拖到 Kinoklip 窗口 |
 | Install… | Preferences > Plugins > **Install…**，选那个 `.kkplugin` |
 | Install Folder… | Preferences > Plugins > **Install Folder…**，选 `io.github.monstorix.keytitler/` |
-| 手动 | `mkdir -p ~/.local/share/Kinoklip/plugins && cp -a io.github.monstorix.keytitler ~/.local/share/Kinoklip/plugins/`，然后在 Preferences > Plugins 按 **Reload** |
+| 手动 | `mkdir -p ~/.local/share/kinoklip/Kinoklip/plugins && cp -a io.github.monstorix.keytitler ~/.local/share/kinoklip/Kinoklip/plugins/`，然后在 Preferences > Plugins 按 **Reload** |
 
 装好后按 Preferences > Plugins 里的 **Reload** 即可；着色器无需启用，
 Effects 库会出现「字幕特效」文件夹。
@@ -140,11 +164,11 @@ Effects 库会出现「字幕特效」文件夹。
 改完 `io.github.monstorix.keytitler/` 里的文件后：
 
 ```sh
-python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zip
+python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 三个打轴台包
 ```
 
 再按上面的方式装一次即可。开发期可直接编辑
-`~/.local/share/Kinoklip/plugins/io.github.monstorix.keytitler/`，在 Preferences > Plugins 按 **Reload**。
+`~/.local/share/kinoklip/Kinoklip/plugins/io.github.monstorix.keytitler/`，在 Preferences > Plugins 按 **Reload**。
 
 ## 插件地址与旧标识
 
@@ -154,12 +178,14 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 打轴台 .zi
 以下内部标识暂不改，避免破坏既有工程、模板与安装：
 
 - Python 包 `titlefx_timing`、文档后缀 `.titlefx.json`；
-- 配置/数据目录 `~/.config/titlefx`、`~/.local/share/titlefx`；
+- 用户目录：Linux 是 `~/.config/titlefx`、`~/.local/share/titlefx`、`~/.cache/titlefx`；
+  Windows 是 `%APPDATA%\titlefx`（配置）与 `%LOCALAPPDATA%\titlefx`（数据、缓存）；
+  `TITLEFX_CONFIG_DIR` / `TITLEFX_DATA_DIR` / `TITLEFX_CACHE_DIR` 可整体改；
 - 发布到宿主的剪辑标记 `titlefx:cues` / `titlefx:card:<id>`（扫描与轻对账依赖它）。
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1062 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1105 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 

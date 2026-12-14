@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1062** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1105** items, all green).
 
 ## 1. What the project is
 
@@ -42,12 +42,14 @@ timing/
     templatelib.py    unified template library (subtitles + graphic cards; thumbnails/apply/new card/derive/import-export)
     api.py            manuscript system client + paragraph→cue mapping + version parity
     manuscriptdlg.py  "Pull from manuscript system" dialog
-    settings.py       local UI preferences (~/.config/titlefx/ui.json)
+    settings.py       local UI preferences (ui.json in the config directory)
+    paths.py          user directories: XDG / Windows AppData, overridable with TITLEFX_*_DIR
     i18n.py           UI string catalog and runtime translation (T / translate_widget_tree)
     rules.py          rule loading (one JSON per language, three-level merge)
     segmentation.py   segmentation (DP, line-start prohibition, words mode)
     manuscript.py     manuscript parsing (tags/job titles/speakers/content types)
-    checkup.py        frame check; media.py media; timeline.py rough cut; audio.py playback; kino.py command layer
+    checkup.py        frame check; media.py media; timeline.py rough cut; audio.py playback;
+    kino.py           command layer (POSIX socket / Windows named pipe)
   data/
     languages/zh-Hans.json, en.json   segmentation + manuscript + content-type rules
     fields.json                       editor field table (layout/kinds/clip/extras/animation)
@@ -55,7 +57,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   1062 headless self-tests (FakeKino)
+  tests/selftest.py                   1105 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -190,9 +192,16 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 
 ## 9. Local configuration and data
 
-- `~/.config/titlefx/ui.json`: UI preferences such as import content checkboxes (`contents`), merged writes, 0600;
-- `~/.config/titlefx/api.json`: optional token (not recommended; prefer the env var/dotenv);
-- `~/.local/share/titlefx/`: `templates/` (user templates), `languages/` (rule overrides), `data/`;
+All directories come from `timing/titlefx_timing/paths.py`: XDG on Linux, `%APPDATA%` / `%LOCALAPPDATA%` on Windows;
+`TITLEFX_CONFIG_DIR` / `TITLEFX_DATA_DIR` / `TITLEFX_CACHE_DIR` override them (the old POSIX paths are unchanged).
+
+- Config `config_dir()`: `~/.config/titlefx` on Linux, `%APPDATA%\titlefx` on Windows;
+  `ui.json` keeps import content checkboxes (`contents`) and other UI preferences, merged writes, 0600;
+  `api.json` holds an optional token (not recommended; prefer the env var/dotenv);
+- Data `data_dir()`: `~/.local/share/titlefx` on Linux, `%LOCALAPPDATA%\titlefx` on Windows;
+  `templates/` (user templates), `data/` (rule overrides, languages under `data/languages/`), `audio/` (bounced rough-cut audio);
+- Cache `cache_dir()`: `~/.cache/titlefx` on Linux, `%LOCALAPPDATA%\titlefx\cache` on Windows;
+  the frame-check `check.txt` and `tools/probe.py` outputs live here;
 - Document files: `<project name>.titlefx.json`, alongside the Kinoklip project.
 
 ## 10. Build, test, release
@@ -200,8 +209,8 @@ colons, **content_types**). User overrides go in `~/.local/share/titlefx/data/la
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1062 items, all green before committing
-cd .. && python3 pack.py               # produces dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
+python3 -B tests/selftest.py           # 1105 items, all green before committing
+cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-timing{,-linux,-windows}.zip
 ```
 
 - **Offscreen tests**: `QT_QPA_PLATFORM=offscreen`; FakeKino records commands, clips, layers, markers, effects, generators;
@@ -209,6 +218,11 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
   in the sandbox `bwrap` occasionally fails (writing `~/.ssh`) → use `required_permissions=all`;
 - Commit: `git add -A` (**do not** commit `dotenv`/`.env`/`dist`); the repository is SHA-256, so old git reports
   "the receiving end does not support this hash algorithm".
+- Two installers: `install/install.sh` (Linux, into `$PREFIX/share/titlefx`) and `install/install.ps1` +
+  `install.cmd` (Windows, venv under `%LOCALAPPDATA%\KeyTitler`); `pack.py` puts the matching script into each
+  platform zip, and the Windows shortcut icon comes from `install/keytitler.ico`;
+- The Windows branches (`paths._windows`, named pipes) are only simulated in the self-test; a real machine still
+  needs one install-and-connect pass.
 
 ## 11. Document index
 
@@ -348,7 +362,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 1062 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 1105 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -357,7 +371,7 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 
 ## 16. Latest session handover (2026-12-10 · Phase 5/6/7 shell, timeline canvas and bottom overlay)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), U1 (three-task consolidation), U2 (state visibility), U3 (publish review workspace), U4 (editing consistency), U5 (visual and shortcut consolidation), the graphic lane slot settings, the UI consistency pass, the Qt widget consistency refactor, the continuous cueing entry, the default-cue-length/timeline-drag work, the continuous-cueing list height, and the light/dark theme with icon adaptation are complete; `cd timing && python3 -B tests/selftest.py` passes 1062 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), U1 (three-task consolidation), U2 (state visibility), U3 (publish review workspace), U4 (editing consistency), U5 (visual and shortcut consolidation), the graphic lane slot settings, the UI consistency pass, the Qt widget consistency refactor, the continuous cueing entry, the default-cue-length/timeline-drag work, the continuous-cueing list height, and the light/dark theme with icon adaptation are complete; `cd timing && python3 -B tests/selftest.py` passes 1105 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -403,11 +417,15 @@ cd .. && python3 pack.py               # produces dist/io.github.monstorix.keyti
 - 2026-12-14, light/dark theme and icon adaptation: new `theme.py` follows the system scheme by default (Qt `colorScheme`, falling back to the system palette lightness) with a manual Follow system / Dark / Light choice in Document Settings. The main window, bottom drawer, inspector, timeline, waveform and every Qt dialog share one QSS and QPalette; file pickers stay native. Monochrome theme icons are tinted to the current foreground, missing icons fall back to `-symbolic` names and standard icons, `/usr/share/icons` is added to the search paths with Adwaita/breeze/Papirus/Mint-Y fallbacks, and GTK platform styles switch to Fusion. Toolbar menu buttons now use a dedicated arrow with right padding instead of covering the icon or text. Self-tests 1045→1062.
 - The same-day playback-engine experiment was reverted: audition was briefly switched to PySide6 QtMultimedia but played silently on this machine, so `ffplay` plus the monotonic clock is back. The `ffplay/ffmpeg` startup failure is a system dependency issue the user will fix; do not change the playback engine again because of it.
 - UI direction: moved from the "Cueing / Arrangement" page switch to "one timeline + four lens filters"; Graphics and Bars are still Card objects (grouped by lane/template), with no new data model.
+- 2026-12-15, Windows compatibility and dual-platform install: now that the Kinoklip compatibility build ships, the timing app serves both platforms. New `timing/titlefx_timing/paths.py` resolves config/data/cache (Linux keeps the XDG paths; Windows uses `%APPDATA%\titlefx` and `%LOCALAPPDATA%\titlefx`, with `TITLEFX_*_DIR` overrides), and `settings/api/doc/rules/ui/tools/probe` no longer hard-code user directories or `/tmp`. `kino.py` drops the `os.getuid()` dependency (Windows uses 0, matching LiveProtocol) and its Windows branch speaks named pipes through a self-contained line buffer (`_PipeFile`), probing `\\.\pipe\` candidates in the order `KK_CONTROL_SOCKET` → temp full path → bare name and listing every address it tried on failure. New `install/install.ps1` (UTF-8 BOM so PowerShell 5.1 reads it) plus `install/install.cmd` find Python 3.10+, build a venv at `%LOCALAPPDATA%\KeyTitler\venv` with PySide6/numpy, copy the program and plugin, write launchers, create the Start menu shortcut (icon `install/keytitler.ico`), copy the plugin into `%APPDATA%\kinoklip\Kinoklip\plugins`, suggest winget when FFmpeg is missing, and `-Uninstall` removes only the program. `pack.py` now also emits `keytitler-timing-linux.zip` and `keytitler-timing-windows.zip` (the generic zip carries both scripts), and the READMEs document installation, the Windows plugin directory and the user directories. Self-tests 1062→1105.
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
   - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `DARK_PAGE_QSS / DARK_CHROME_QSS / DARK_MENU_QSS`, `rail / inspector_panel / timeline_page`, `params_page` (hidden by default, shown with Document Settings), `begin_cue_run / _show_cue_list_compact / edit_current_text`, `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`, `zoom_to_selection`, `_assign_icon / _refresh_icons / _refresh_theme / _theme_changed / theme_box`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `context_label / _update_context_strip / _pending_bottom`, `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`, `insert_type_menu / _fill_card_template_menu / card_fields_button`, `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`, `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed / _reset_slot_defaults / _update_slot_summary`, `open_document_settings / act_document_settings`;
   - `timing/titlefx_timing/hostctx.py`: `parse` and its `unsaved` field;
   - `timing/titlefx_timing/theme.py`: `apply / ensure / resolve / qss / icon / adapt_icon`, `_ensure_icon_theme / _ensure_style`;
+  - `timing/titlefx_timing/paths.py`: `config_dir / data_dir / cache_dir / ensure`;
+  - `timing/titlefx_timing/kino.py`: `socket_path / socket_candidates / _PipeFile`;
+  - `install/install.sh` (Linux) and `install/install.ps1 / install.cmd` (Windows);
   - `timing/titlefx_timing/timeline_sync.py`: `_update_summary` audio availability gate;
   - `timing/titlefx_timing/rundowndlg.py`: `FramesDialog`, `set_entry_time`, `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`, `RundownDialog` (standalone window shell), `ConflictDialog.move_entry / change_lane / confirm_override / _reload`, `RundownPanel._apply_filter / _expanded_changed`;
   - `timing/titlefx_timing/publish.py`: `publish(..., segment=)`, `_resolve_segment`, `_Session.cue_selected / card_selected`;

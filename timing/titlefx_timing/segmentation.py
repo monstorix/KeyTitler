@@ -11,7 +11,7 @@
 * 装了 jieba 就用它的词首做候选（不拆词），没装就退化为禁则 + 均衡，仍可用。
 
 **词表与阈值不在代码里**：句末符、禁则、连词、标点集、字数上限都读
-`data/languages/<语言>.json`（可被 `~/.local/share/titlefx/languages/` 同名文件覆盖）。
+`data/languages/<语言>.json`（可被 `<用户数据目录>/data/languages/` 同名文件覆盖）。
 `mode: chars` 按字断（中文），`mode: words` 按词断（西文）。断点权重属于算法参数，留在代码里。
 
 另外提供 `strip_punctuation`：播出字幕不显示标点，但**文档里保留**（打轴时看结构有用）。

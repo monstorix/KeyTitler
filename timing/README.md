@@ -54,6 +54,9 @@ cd KeyTitler/timing    # 解压 keytitler-timing.zip 的话就是 cd timing
 python3 -m titlefx_timing
 ```
 
+Windows 上别手搓命令：解压后双击 `install\install.cmd`，它会建虚拟环境、装依赖，
+并在开始菜单放一个「KeyTitler 键幕」（详见上一级 `README.md` 的「装成桌面应用」）。
+
 依赖：Python 3.10+、PySide6、numpy、FFmpeg（`ffmpeg` / `ffprobe` / `ffplay` 在 PATH 里）。
 获取时间轴声音与发布都需要 Kinoklip 开着窗口，并在 Preferences > System 里打开 **Local Control**。
 
@@ -120,10 +123,12 @@ python3 -m titlefx_timing
 - **诊断工具**（连不上 / 没声 / 想确认画面）：
 
 ```sh
-python3 tools/probe.py            # 握手 + 版本 + 工程信息 + 取一帧到 /tmp/titlefx-probe.png
-python3 tools/probe.py --mix      # 再把粗剪拼成 /tmp/titlefx-probe-cut.wav，报段数/时长
+python3 tools/probe.py            # 握手 + 版本 + 工程信息 + 取一帧到缓存目录的 titlefx-probe.png
+python3 tools/probe.py --mix      # 再把粗剪拼成 titlefx-probe-cut.wav，报段数/时长
 python3 tools/probe.py --onsets   # 再加上起音点数量与前几个位置（体检的基础）
 ```
+
+缓存目录：Linux 是 `~/.cache/titlefx`，Windows 是 `%LOCALAPPDATA%\titlefx\cache`。
 
 ### 宿主上下文
 
@@ -138,7 +143,7 @@ python3 tools/probe.py --onsets   # 再加上起音点数量与前几个位置�
 ### 对帧体检（Ctrl+K）
 
 用拼出来的粗剪音轨找**起音点**（说话/换气的起点），对每句入点找最近的起音，算偏差分布。
-报告弹窗显示，同时写一份 `/tmp/titlefx-check.txt`：
+报告弹窗显示，同时写一份缓存目录里的 `check.txt`：
 
 ```
 对帧体检：7 句，找到 25 个语音段起点
@@ -279,8 +284,12 @@ io.github.monstorix.keytitler/templates/    内置模板（newsbar…）
 ~/.local/share/titlefx/data/       本机规则覆盖（同名键优先，不进仓库）
 ```
 
+Windows 上这两处是 `%LOCALAPPDATA%\titlefx\templates` 与 `%LOCALAPPDATA%\titlefx\data`
+（配置在 `%APPDATA%\titlefx`）；`TITLEFX_DATA_DIR` / `TITLEFX_CONFIG_DIR` / `TITLEFX_CACHE_DIR`
+可以整体改到别处。
+
 - 代码里只留算法；**按语言一份配置**：`data/languages/<语言>.json` 里的 `segmentation`
-  与 `manuscript` 两段；用户覆盖放 `~/.local/share/titlefx/languages/<语言>.json`（递归合并）；
+  与 `manuscript` 两段；用户覆盖放 `<用户数据目录>/data/languages/<语言>.json`（递归合并）；
 - 新增/改语言：拷一份 JSON 改名即可（`mode: chars` 按字、`mode: words` 按词）；
   「字幕 → 语言」切换后写进 `doc.language`，发布时生效；
 - **行首禁则**：`no_line_start` 里的字（的/地/得/和/但/被/把/很/最…）不会被排在句首，

@@ -19,12 +19,12 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from . import manuscript, segmentation
+from . import manuscript, paths, segmentation
 
 DEFAULT_BASE = "http://192.168.1.89/api"
 ENV_TOKEN = "TITLEFX_API_TOKEN"
 ENV_BASE = "TITLEFX_API_BASE"
-USER_CONFIG = os.path.join(os.path.expanduser("~"), ".config", "titlefx", "api.json")
+USER_CONFIG = os.path.join(paths.config_dir(), "api.json")
 
 
 def repo_root() -> str:

@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
-from . import hostctx, i18n, settings, theme
+from . import hostctx, i18n, paths, settings, theme
 from . import manuscript, media, publish, rundown, segmentation, timeline
 from . import template as tplmod
 from .audio import Player
@@ -2436,15 +2436,14 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ 粗剪
     def _audio_cache_path(self) -> str:
         """时间线音频落在用户缓存目录：文档保存后仍能重新打开。"""
-        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-        folder = os.path.join(base, "titlefx", "audio")
+        folder = os.path.join(paths.data_dir(), "audio")
         os.makedirs(folder, exist_ok=True)
         key = self.document.path or "untitled"
         digest = hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:12]
         return os.path.join(folder, "cut-%s.wav" % digest)
 
     def _cleanup_stale_cuts(self) -> None:
-        """清掉旧版本留下的 /tmp/titlefx-cut-*（只动一天前的目录）。"""
+        """清掉旧版本留下的 <临时目录>/titlefx-cut-*（只动一天前的目录）。"""
         folder = tempfile.gettempdir()
         try:
             names = os.listdir(folder)
@@ -5641,7 +5640,7 @@ class MainWindow(QMainWindow):
             return
         report = checkup.check(cues, self.document.fps, samples, self.wave.rate)
         text = report.text(self.document.fps)
-        path = "/tmp/titlefx-check.txt"
+        path = os.path.join(paths.ensure(paths.cache_dir()), "check.txt")
         try:
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(text + "\n")

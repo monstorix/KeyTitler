@@ -17,6 +17,7 @@ import os
 import time
 from dataclasses import dataclass, field
 
+from . import paths as pathmod
 from . import rules as rulemod
 from . import template as tplmod
 
@@ -28,7 +29,7 @@ STYLE_DIR = os.path.join(PLUGIN_DIR, "styles")
 # 模板 JSON：插件自带一份，用户另存的写在用户目录
 TEMPLATE_DIRS = (
     os.path.join(PLUGIN_DIR, "templates"),
-    os.path.join(os.path.expanduser("~"), ".local", "share", "titlefx", "templates"),
+    os.path.join(pathmod.data_dir(), "templates"),
 )
 
 
@@ -712,7 +713,7 @@ def load_card_template(template_id: str) -> dict:
 
 
 def card_template_dir() -> str:
-    """用户另存的卡片模板目录：`~/.local/share/titlefx/templates/cards`。"""
+    """用户另存的卡片模板目录：`<用户数据目录>/templates/cards`。"""
     return os.path.join(TEMPLATE_DIRS[-1], "cards")
 
 
@@ -748,7 +749,7 @@ def save_card_template(template_id: str, template: dict, name: str = "",
 
 
 def nameplate_template_dir() -> str:
-    """用户人名条模板目录：`~/.local/share/titlefx/templates/nameplates`。"""
+    """用户人名条模板目录：`<用户数据目录>/templates/nameplates`。"""
     return os.path.join(TEMPLATE_DIRS[-1], "nameplates")
 
 

@@ -77,6 +77,10 @@ GTK/XApps desktops (Linux Mint and friends) get the system icon directories plus
 
 ## Installing as a desktop app
 
+Both platforms install with one step and then start from the Start/Applications menu — no Python commands to remember.
+
+**Linux**
+
 ```sh
 cd KeyTitler
 ./install/install.sh          # installs to ~/.local; PREFIX=/usr/local changes the location
@@ -89,6 +93,21 @@ Search the menu for "KeyTitler" and double-click it, or run `keytitler-timing` f
   the desktop entry `~/.local/share/applications/keytitler.desktop`, and icons.
 - Updating: just overwrite `~/.local/share/titlefx/timing`; the menu entry does not need reinstalling.
 - Uninstalling: `./install/install.sh --uninstall` (your `.titlefx.json` and Kinoklip projects are left alone).
+
+**Windows (Kinoklip compatibility build)**
+
+Unzip `keytitler-timing-windows.zip` and double-click `install\install.cmd` (or run
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`).
+
+- Needs Python 3.10+: the script looks for `python`/`py -3` and otherwise prints `winget install Python.Python.3.12`.
+  It creates a virtual environment at `%LOCALAPPDATA%\KeyTitler\venv` with PySide6 and numpy, leaving the system Python alone.
+- What gets installed: program and render assets under `%LOCALAPPDATA%\KeyTitler\app`, the launchers
+  `keytitler-timing.cmd` and `keytitler-timing-console.cmd` (the latter shows errors), and a Start menu shortcut "KeyTitler 键幕".
+- The plugin is copied to `%APPDATA%\kinoklip\Kinoklip\plugins\io.github.monstorix.keytitler` (unless
+  `KK_PLUGIN_USER_DIR` says otherwise); press **Reload** under Kinoklip's Preferences > Plugins.
+- FFmpeg is not bundled: `winget install Gyan.FFmpeg`, or put `ffmpeg.exe/ffprobe.exe/ffplay.exe` on PATH.
+- Updating: run the installer again (it overwrites the program and keeps your config and documents).
+- Uninstalling: `install.cmd -Uninstall` (removes the program and shortcuts; the venv is kept and the script tells you how to delete it).
 
 ## Once you have the package: test checklist
 
@@ -109,7 +128,8 @@ Passing looks like: the toolbar reports "Connected · Kinoklip version · projec
 
 **D. After cueing, press Ctrl+K to run Frame Check**
 
-The report opens in a dialog (and is written to `/tmp/titlefx-check.txt`): median offset, cues outside ±2 frames, and delay-calibration suggestions.
+The report opens in a dialog (and is written to `check.txt` in the user cache directory:
+`~/.cache/titlefx/check.txt`, or `%LOCALAPPDATA%\titlefx\cache\check.txt` on Windows): median offset, cues outside ±2 frames, and delay-calibration suggestions.
 
 **E. The feedback we most want**
 
@@ -120,14 +140,16 @@ The report opens in a dialog (and is written to `/tmp/titlefx-check.txt`): media
 
 ## Installing into the AppImage build of Kinoklip
 
-User plugin directory: `~/.local/share/Kinoklip/plugins/` (`KK_PLUGIN_USER_DIR` overrides it; a dev build with a different program name uses a different directory name).
+User plugin directory (Qt AppData location; on Linux the org and app names are lower-case/mixed as shown):
+`~/.local/share/kinoklip/Kinoklip/plugins/` (`KK_PLUGIN_USER_DIR` overrides it; a dev build with a different program name uses a different directory name).
+On Windows it is `%APPDATA%\kinoklip\Kinoklip\plugins\`, and the installer copies the plugin there for you.
 
 | Method | How |
 |---|---|
 | Drag and drop | Drag `dist/io.github.monstorix.keytitler.kkplugin` onto the Kinoklip window |
 | Install… | Preferences > Plugins > **Install…**, then pick that `.kkplugin` |
 | Install Folder… | Preferences > Plugins > **Install Folder…**, then pick `io.github.monstorix.keytitler/` |
-| Manual | `mkdir -p ~/.local/share/Kinoklip/plugins && cp -a io.github.monstorix.keytitler ~/.local/share/Kinoklip/plugins/`, then press **Reload** under Preferences > Plugins |
+| Manual | `mkdir -p ~/.local/share/kinoklip/Kinoklip/plugins && cp -a io.github.monstorix.keytitler ~/.local/share/kinoklip/Kinoklip/plugins/`, then press **Reload** under Preferences > Plugins |
 
 Once installed, just press **Reload** under Preferences > Plugins; the shaders do not need enabling,
 and a 「字幕特效」 folder appears in the Effects library.
@@ -137,11 +159,11 @@ and a 「字幕特效」 folder appears in the Effects library.
 After editing files under `io.github.monstorix.keytitler/`:
 
 ```sh
-python3 pack.py          # regenerates dist/: the plugin .kkplugin + the timing app .zip
+python3 pack.py          # regenerates dist/: the plugin .kkplugin + three timing app zips
 ```
 
 Then install once more as described above. During development you can edit
-`~/.local/share/Kinoklip/plugins/io.github.monstorix.keytitler/` directly and press **Reload** under Preferences > Plugins.
+`~/.local/share/kinoklip/Kinoklip/plugins/io.github.monstorix.keytitler/` directly and press **Reload** under Preferences > Plugins.
 
 ## Plugin address and legacy identifiers
 
@@ -151,12 +173,14 @@ The plugin id is `io.github.monstorix.keytitler`, using the project's own namesp
 The following internal identifiers are deliberately left unchanged, so that existing projects, templates and installs keep working:
 
 - The Python package `titlefx_timing` and the document suffix `.titlefx.json`;
-- The config/data directories `~/.config/titlefx` and `~/.local/share/titlefx`;
+- The user directories: on Linux `~/.config/titlefx`, `~/.local/share/titlefx`, `~/.cache/titlefx`;
+  on Windows `%APPDATA%\titlefx` (config) and `%LOCALAPPDATA%\titlefx` (data, cache); the
+  `TITLEFX_CONFIG_DIR` / `TITLEFX_DATA_DIR` / `TITLEFX_CACHE_DIR` variables override them;
 - The clip markers published to the host, `titlefx:cues` / `titlefx:card:<id>` (scanning and light reconciliation depend on them).
 
 ## Self-check
 
-- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1062 items, all green).
+- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1105 items, all green).
 - Plugin: still needs `plugin validate` confirmed on a real machine (dual compile of GL 3.3 / ES 3.0), and
   `plugin render preview` (all four shaders produce output).
 

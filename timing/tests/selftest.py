@@ -6600,6 +6600,187 @@ def test_i18n():
         i18n.set_language(old)
 
 
+def test_paths_and_windows():
+    print("用户目录：Linux / Windows")
+    from titlefx_timing import paths, rules as rulemod, settings
+
+    original = paths._windows
+    saved = dict(os.environ)
+    base_config, base_data = paths.config_dir(), paths.data_dir()
+    try:
+        for name in ("TITLEFX_CONFIG_DIR", "TITLEFX_DATA_DIR", "TITLEFX_CACHE_DIR",
+                     "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+            os.environ.pop(name, None)
+        paths._windows = lambda: False
+        home = os.path.expanduser("~")
+        check("POSIX 配置目录", paths.config_dir() == os.path.join(home, ".config", "titlefx"),
+              paths.config_dir())
+        check("POSIX 数据目录",
+              paths.data_dir() == os.path.join(home, ".local", "share", "titlefx"),
+              paths.data_dir())
+        check("POSIX 缓存目录", paths.cache_dir() == os.path.join(home, ".cache", "titlefx"),
+              paths.cache_dir())
+        check("配置落在配置目录", settings.CONFIG == os.path.join(base_config, "ui.json"),
+              settings.CONFIG)
+        check("用户模板落在数据目录",
+              docmod.TEMPLATE_DIRS[-1] == os.path.join(base_data, "templates"),
+              docmod.TEMPLATE_DIRS[-1])
+        check("规则覆盖落在数据目录",
+              rulemod.USER_DIR == os.path.join(base_data, "data"), rulemod.USER_DIR)
+
+        os.environ["XDG_CONFIG_HOME"] = "/tmp/kk-xdg-config"
+        os.environ["XDG_DATA_HOME"] = "/tmp/kk-xdg-data"
+        os.environ["XDG_CACHE_HOME"] = "/tmp/kk-xdg-cache"
+        check("XDG 变量生效",
+              paths.config_dir() == "/tmp/kk-xdg-config/titlefx"
+              and paths.data_dir() == "/tmp/kk-xdg-data/titlefx"
+              and paths.cache_dir() == "/tmp/kk-xdg-cache/titlefx",
+              (paths.config_dir(), paths.data_dir(), paths.cache_dir()))
+        os.environ["TITLEFX_DATA_DIR"] = "/tmp/kk-docs"
+        check("TITLEFX_DATA_DIR 覆盖", paths.data_dir() == "/tmp/kk-docs", paths.data_dir())
+        os.environ.pop("TITLEFX_DATA_DIR")
+
+        paths._windows = lambda: True
+        os.environ["APPDATA"] = "C:\\Users\\me\\AppData\\Roaming"
+        os.environ["LOCALAPPDATA"] = "C:\\Users\\me\\AppData\\Local"
+        check("Windows 配置走 APPDATA",
+              paths.config_dir() == os.path.join("C:\\Users\\me\\AppData\\Roaming", "titlefx"),
+              paths.config_dir())
+        check("Windows 数据走 LOCALAPPDATA",
+              paths.data_dir() == os.path.join("C:\\Users\\me\\AppData\\Local", "titlefx"),
+              paths.data_dir())
+        check("Windows 缓存单独一层",
+              paths.cache_dir() == os.path.join("C:\\Users\\me\\AppData\\Local", "titlefx", "cache"),
+              paths.cache_dir())
+        os.environ["TITLEFX_CACHE_DIR"] = "D:\\kk-cache"
+        check("缓存目录也可覆盖", paths.cache_dir() == "D:\\kk-cache", paths.cache_dir())
+    finally:
+        paths._windows = original
+        os.environ.clear()
+        os.environ.update(saved)
+
+    package = os.path.dirname(docmod.__file__)
+    offenders = []
+    for name in sorted(os.listdir(package)):
+        if not name.endswith(".py"):
+            continue
+        with open(os.path.join(package, name), encoding="utf-8") as handle:
+            if "/tmp/" in handle.read():
+                offenders.append(name)
+    check("包里不再硬编码 /tmp", not offenders, offenders)
+
+
+def test_kino_windows():
+    print("控制连接：Windows 命名管道")
+    from titlefx_timing import kino as kinomod
+
+    original = kinomod._windows
+    saved = os.environ.pop("KK_CONTROL_SOCKET", None)
+    try:
+        kinomod._windows = lambda: True
+        check("Windows 的 socket 名用 0", kinomod.control_name() == "kinoklip-control-0.sock",
+              kinomod.control_name())
+        check("Windows 落在临时目录",
+              kinomod.socket_path() == os.path.join(tempfile.gettempdir(),
+                                                    "kinoklip-control-0.sock"),
+              kinomod.socket_path())
+        candidates = kinomod.socket_candidates(
+            "C:\\Users\\me\\AppData\\Local\\Temp\\kinoklip-control-0.sock")
+        check("候选都带管道前缀",
+              bool(candidates) and all(item.startswith("\\\\.\\pipe\\") for item in candidates),
+              candidates)
+        check("候选含 temp 全路径",
+              "\\\\.\\pipe\\C:/Users/me/AppData/Local/Temp/kinoklip-control-0.sock" in candidates,
+              candidates)
+        check("候选含裸名字",
+              "\\\\.\\pipe\\kinoklip-control-0.sock" in candidates
+              and "\\\\.\\pipe\\kinoklip-control-0" in candidates, candidates)
+        check("已带前缀原样返回",
+              kinomod.socket_candidates("\\\\.\\pipe\\kk") == ["\\\\.\\pipe\\kk"],
+              kinomod.socket_candidates("\\\\.\\pipe\\kk"))
+
+        class FakeHandle:
+            """一次 read 只给一块（模拟字节模式管道），write 每次只收 1 字节。"""
+
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+                self.data = bytearray()
+
+            def read(self, size):
+                return self.chunks.pop(0) if self.chunks else b""
+
+            def write(self, view):
+                self.data += bytes(view[:1])
+                return 1
+
+            def close(self):
+                pass
+
+        pipe = kinomod._PipeFile.__new__(kinomod._PipeFile)
+        pipe._handle = FakeHandle([b'{"a":1}\n{"b"', b':2}\n'])
+        pipe._pending = b""
+        check("管道按行返回",
+              pipe.readline() == b'{"a":1}\n' and pipe.readline() == b'{"b":2}\n',
+              pipe._pending)
+        pipe._handle = FakeHandle([b"tail"])
+        pipe._pending = b""
+        check("对端关闭交出残留",
+              pipe.readline() == b"tail" and pipe.readline() == b"", "EOF")
+        pipe._handle = FakeHandle([])
+        pipe.write(b"abcdef")
+        check("短写要写满", bytes(pipe._handle.data) == b"abcdef", bytes(pipe._handle.data))
+
+        kino = kinomod.Kino("C:\\Users\\me\\AppData\\Local\\Temp\\kinoklip-control-0.sock")
+        check("未连接时 connected 为假", not kino.connected)
+        ok, message = kino.connect()
+        check("连不上时列出候选",
+              not ok and "Kinoklip" in message and "\\\\.\\pipe\\" in message, message)
+    finally:
+        kinomod._windows = original
+        if saved is not None:
+            os.environ["KK_CONTROL_SOCKET"] = saved
+
+
+def test_packaging():
+    print("打包：双端安装脚本")
+    import importlib.util
+    import zipfile
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for rel in ("install/install.sh", "install/install.ps1", "install/install.cmd",
+                "install/keytitler.svg", "install/keytitler.ico"):
+        check("安装件存在：%s" % rel, os.path.isfile(os.path.join(root, rel)), rel)
+
+    with open(os.path.join(root, "install", "install.ps1"), "rb") as handle:
+        raw = handle.read()
+    check("install.ps1 带 UTF-8 BOM", raw.startswith(b"\xef\xbb\xbf"), raw[:3])
+    text = raw.decode("utf-8-sig")
+    for token in ("-m venv", "PySide6", "numpy", "kinoklip\\Kinoklip\\plugins",
+                  "winget install Gyan.FFmpeg", "WScript.Shell", "-m titlefx_timing"):
+        check("install.ps1 含 %s" % token, token in text)
+    with open(os.path.join(root, "install", "keytitler.ico"), "rb") as handle:
+        icon = handle.read()
+    check("图标是 ico", icon[:4] == b"\x00\x00\x01\x00" and len(icon) > 1000,
+          (icon[:4], len(icon)))
+
+    spec = importlib.util.spec_from_file_location("kk_pack", os.path.join(root, "pack.py"))
+    pack = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pack)
+    with tempfile.TemporaryDirectory() as tmp:
+        target = os.path.join(tmp, "windows.zip")
+        pack.write_app_zip(target, pack.WINDOWS_EXTRA)
+        names = zipfile.ZipFile(target).namelist()
+        check("Windows 包带安装脚本",
+              "install/install.ps1" in names and "install/install.cmd" in names, names)
+        check("Windows 包带图标", "install/keytitler.ico" in names, names)
+        check("Windows 包不带 Linux 脚本", "install/install.sh" not in names, names)
+        check("包里有程序入口", "timing/titlefx_timing/__main__.py" in names, names)
+        check("包里有样式与模板",
+              any(name.startswith("io.github.monstorix.keytitler/styles/") for name in names)
+              and any(name.startswith("io.github.monstorix.keytitler/templates/")
+                      for name in names), names)
+
+
 def main():
     print("titlefx 打轴台自检（不需要 Kinoklip）")
     test_time()
@@ -6703,6 +6884,9 @@ def main():
     test_tidy()
     test_retired()
     test_rules()
+    test_paths_and_windows()
+    test_kino_windows()
+    test_packaging()
     test_protocol()
     print("")
     if FAILED:

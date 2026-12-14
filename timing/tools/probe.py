@@ -5,7 +5,7 @@
     python3 tools/probe.py [帧号]
 
 输出：socket 路径、hello、version、session.info、project.info、frame.view 的图片尺寸，
-并把那一帧存到 /tmp/titlefx-probe.png。
+并把那一帧存到用户缓存目录（`titlefx-probe.png`）。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from titlefx_timing import paths
 from titlefx_timing.kino import Kino, KinoError, socket_path
 
 
@@ -24,7 +25,9 @@ def main() -> int:
     do_mix = "--mix" in sys.argv[1:]
     do_onsets = "--onsets" in sys.argv[1:]
     path = socket_path()
-    print("socket   :", path, "(存在)" if os.path.exists(path) else "(不存在)")
+    # Windows 的命名管道不能当普通文件探测，只能直接连。
+    mark = "" if os.name == "nt" else ("(存在)" if os.path.exists(path) else "(不存在)")
+    print("socket   :", path, mark)
     kino = Kino(path)
     ok, message = kino.connect()
     print("connect  :", ok, message)
@@ -51,7 +54,7 @@ def main() -> int:
         if not png:
             print("frame    : %d 没有返回图片（%r）" % (frame, data))
             return 1
-        target = "/tmp/titlefx-probe.png"
+        target = os.path.join(paths.ensure(paths.cache_dir()), "titlefx-probe.png")
         with open(target, "wb") as handle:
             handle.write(png)
         print("frame    : %d → %s × %s，%d 字节 → %s"
@@ -71,7 +74,7 @@ def main() -> int:
             if samples is None:
                 print("mix      : 失败（缺 numpy 或 ffmpeg）")
                 return 1
-            wav = "/tmp/titlefx-probe-cut.wav"
+            wav = os.path.join(paths.ensure(paths.cache_dir()), "titlefx-probe-cut.wav")
             cutlib.write_wav(samples, cutlib.MIX_RATE, wav)
             print("mix      : %.1f 秒 @ %d Hz，→ %s（%.1f MiB）"
                   % (len(samples) / cutlib.MIX_RATE, cutlib.MIX_RATE, wav,

@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1062** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1105** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -42,12 +42,13 @@ timing/
     templatelib.py   统一模板库（字幕+图文卡，缩略图/套用/新建卡/派生/导入导出）
     api.py           稿件系统客户端 + 段落→cue 映射 + 版本对等
     manuscriptdlg.py 「从稿件系统拉取」对话框
-    settings.py      本机 UI 偏好（~/.config/titlefx/ui.json）
+    settings.py      本机 UI 偏好（配置目录下的 ui.json）
+    paths.py         用户目录：XDG / Windows AppData，TITLEFX_*_DIR 可覆盖
     i18n.py          界面文案目录与运行时翻译（T / translate_widget_tree）
     rules.py         规则加载（按语言一份 JSON，三级合并）
     segmentation.py  断句（DP、行首禁则、words 模式）
     manuscript.py    稿件解析（标签/职务词/说话人/内容类型）
-    checkup.py 对帧体检、media.py 媒体、timeline.py 粗剪、audio.py 播放、kino.py 命令层
+    checkup.py 对帧体检、media.py 媒体、timeline.py 粗剪、audio.py 播放、kino.py 命令层（POSIX 套接字 / Windows 命名管道）
   data/
     languages/zh-Hans.json, en.json   断句 + 稿件 + 内容类型规则
     fields.json                       编辑器字段表（layout/kinds/clip/extras/animation）
@@ -55,7 +56,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   1062 项无界面自检（FakeKino）
+  tests/selftest.py                   1105 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -187,9 +188,15 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 
 ## 9. 本机配置与数据
 
-- `~/.config/titlefx/ui.json`：导入内容勾选（`contents`）等界面偏好，合并写、0600；
-- `~/.config/titlefx/api.json`：可选的 token（不推荐，优先环境变量/dotenv）；
-- `~/.local/share/titlefx/`：`templates/`（用户模板）、`languages/`（规则覆盖）、`data/`；
+目录统一由 `timing/titlefx_timing/paths.py` 算：Linux 走 XDG，Windows 走 `%APPDATA%` / `%LOCALAPPDATA%`；
+`TITLEFX_CONFIG_DIR` / `TITLEFX_DATA_DIR` / `TITLEFX_CACHE_DIR` 可整体覆盖（旧 POSIX 路径不变）。
+
+- 配置 `config_dir()`：Linux `~/.config/titlefx`，Windows `%APPDATA%\titlefx`；
+  `ui.json` 存导入内容勾选（`contents`）等界面偏好，合并写、0600；`api.json` 存可选 token（不推荐，优先环境变量/dotenv）；
+- 数据 `data_dir()`：Linux `~/.local/share/titlefx`，Windows `%LOCALAPPDATA%\titlefx`；
+  `templates/`（用户模板）、`data/`（规则覆盖，语言在 `data/languages/`）、`audio/`（拼出来的粗剪音轨）；
+- 缓存 `cache_dir()`：Linux `~/.cache/titlefx`，Windows `%LOCALAPPDATA%\titlefx\cache`；
+  对帧体检的 `check.txt`、`tools/probe.py` 的出图/出音都写这里；
 - 文档文件：`<工程名>.titlefx.json`，与 Kinoklip 工程并列。
 
 ## 10. 构建、测试、发布
@@ -197,8 +204,8 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1062 项，全绿才提交
-cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitler.kkplugin + keytitler-timing.zip
+python3 -B tests/selftest.py           # 1105 项，全绿才提交
+cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-timing{,-linux,-windows}.zip
 ```
 
 - **离屏测试**：`QT_QPA_PLATFORM=offscreen`；FakeKino 记录命令、剪辑、图层、marker、特效、生成器；
@@ -206,6 +213,10 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   沙箱里偶尔 `bwrap` 失败（写 `~/.ssh`）→ 用 `required_permissions=all`；
 - 提交：`git add -A`（**不要**提交 `dotenv`/`.env`/`dist`）；仓库是 SHA-256，旧 git 会报
   "接收端不支持这个哈希算法"。
+- 打轴台两种安装方式：`install/install.sh`（Linux，装到 `$PREFIX/share/titlefx`）与
+  `install/install.ps1` + `install.cmd`（Windows，venv 在 `%LOCALAPPDATA%\KeyTitler`）；
+  `pack.py` 把对应脚本塞进平台 zip，Windows 快捷方式图标用 `install/keytitler.ico`；
+- Windows 分支（`paths._windows`、命名管道）只能在自检里模拟，真机仍需跑一遍安装与连接。
 
 ## 11. 文档索引
 
@@ -356,7 +367,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 1062 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 1105 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -365,7 +376,7 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
 
 ## 16. 最近一次会话交接（2026-12-10 · Phase 5/6/7 单壳、时间线画布与底部浮层）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1062 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1105 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -518,6 +529,19 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   （用户自行修复），不要据此再改播放引擎。
 - 同日 UI 研判结论：主界面从「打轴 / 编排」两页切换收敛为「一个时间线 + 三任务」；
   图文与条仍是 Card（按 lane/template 分组），不新增数据模型。
+- 2026-12-15 Windows 兼容与双端安装：Kinoklip 兼容版发布后，打轴台开始同时照顾两端。
+  新增 `timing/titlefx_timing/paths.py`（配置/数据/缓存目录：Linux 走 XDG 原路径不变，
+  Windows 走 `%APPDATA%\titlefx` 与 `%LOCALAPPDATA%\titlefx`，三个 `TITLEFX_*_DIR` 可覆盖），
+  `settings/api/doc/rules/ui/tools/probe` 里写死的用户目录与 `/tmp` 全部改走它；
+  `kino.py` 去掉 `os.getuid()` 依赖（Windows 用 0，与 LiveProtocol 一致），Windows 分支改用
+  命名管道 + 自带行缓冲（`_PipeFile`），按 `KK_CONTROL_SOCKET` → temp 全路径 → 裸名字的顺序
+  探测 `\\.\pipe\` 候选，失败时把试过的地址全列出来；
+  新增 `install/install.ps1`（UTF-8 BOM，PowerShell 5.1 可读）与 `install/install.cmd`：
+  找 Python 3.10+、在 `%LOCALAPPDATA%\KeyTitler\venv` 装 PySide6/numpy、复制程序与插件、
+  写启动脚本、建开始菜单快捷方式（图标 `install/keytitler.ico`）、复制插件到
+  `%APPDATA%\kinoklip\Kinoklip\plugins`、FFmpeg 缺失时给 winget 命令、`-Uninstall` 只删程序；
+  `pack.py` 增加 `keytitler-timing-linux.zip` / `keytitler-timing-windows.zip`（通用包两端脚本都带）；
+  README 补双端安装、Windows 插件目录与用户目录说明。自检 1062→1105。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、
@@ -539,6 +563,9 @@ cd .. && python3 pack.py               # 产出 dist/io.github.monstorix.keytitl
   - `timing/titlefx_timing/hostctx.py`：`parse` 的 `unsaved`；
   - `timing/titlefx_timing/theme.py`：`apply / ensure / resolve / qss / icon / adapt_icon`、
     `_ensure_icon_theme / _ensure_style`；
+  - `timing/titlefx_timing/paths.py`：`config_dir / data_dir / cache_dir / ensure`；
+  - `timing/titlefx_timing/kino.py`：`socket_path / socket_candidates / _PipeFile`；
+  - `install/install.sh`（Linux）与 `install/install.ps1 / install.cmd`（Windows）；
   - `timing/titlefx_timing/timeline_sync.py`：`_update_summary` 的声音可用性门禁；
   - `timing/titlefx_timing/rundowndlg.py`：`FramesDialog`、`set_entry_time`、
     `RundownPanel.apply_time / edit_time / publish_segment / _context_menu`、

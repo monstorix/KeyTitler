@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """本机 UI 配置（不进文档、不进仓库）。
 
-只存界面偏好，不存 token 等敏感信息：`~/.config/titlefx/ui.json`。
+只存界面偏好，不存 token 等敏感信息：`<配置目录>/ui.json`（见 `paths.py`）。
 """
 
 from __future__ import annotations
@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 
-CONFIG = os.path.join(os.path.expanduser("~"), ".config", "titlefx", "ui.json")
+from . import paths
+
+CONFIG = os.path.join(paths.config_dir(), "ui.json")
 
 
 def load(path: str | None = None) -> dict:

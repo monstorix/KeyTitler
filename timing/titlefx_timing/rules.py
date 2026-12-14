@@ -6,7 +6,7 @@
 
 查找顺序（后者覆盖前者）：
 
-    代码内置最小默认值 → timing/data/languages/<语言>.json → ~/.local/share/titlefx/languages/<语言>.json
+    代码内置最小默认值 → timing/data/languages/<语言>.json → <用户数据目录>/data/languages/<语言>.json
 
 所以自定义规则不必动代码：拷一份 JSON 到用户目录改就行；
 换语言也只换 `doc.language`。
@@ -18,8 +18,10 @@ import copy
 import json
 import os
 
+from . import paths
+
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-USER_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "titlefx", "data")
+USER_DIR = os.path.join(paths.data_dir(), "data")
 LANG_DIR = os.path.join(DATA_DIR, "languages")
 USER_LANG_DIR = os.path.join(USER_DIR, "languages")
 

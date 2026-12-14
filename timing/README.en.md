@@ -50,6 +50,10 @@ cd KeyTitler/timing    # if you unzipped keytitler-timing.zip, this is cd timing
 python3 -m titlefx_timing
 ```
 
+On Windows do not type commands by hand: unzip and double-click `install\install.cmd`; it creates the virtual
+environment, installs the dependencies and adds a "KeyTitler 键幕" Start menu entry (see "Installing as a desktop app"
+in the parent `README.md`).
+
 Dependencies: Python 3.10+, PySide6, numpy, FFmpeg (`ffmpeg` / `ffprobe` / `ffplay` on PATH).
 Getting timeline audio and publishing both require a Kinoklip window to be open, with **Local Control** enabled in Preferences > System.
 
@@ -114,15 +118,17 @@ Snapping parameters (`snap_lead` / `snap_window_ms`) and QC thresholds (`qc_cps`
 - **Diagnostic tools** (cannot connect / no sound / want to confirm the picture):
 
 ```sh
-python3 tools/probe.py            # handshake + version + project info + grab one frame to /tmp/titlefx-probe.png
-python3 tools/probe.py --mix      # also assemble the rough cut into /tmp/titlefx-probe-cut.wav, report segment count/duration
+python3 tools/probe.py            # handshake + version + project info + grab one frame into the cache directory
+python3 tools/probe.py --mix      # also assemble the rough cut into titlefx-probe-cut.wav, report segment count/duration
 python3 tools/probe.py --onsets   # also add the number of onsets and the first few positions (the basis for the frame check)
 ```
+
+Cache directory: `~/.cache/titlefx` on Linux, `%LOCALAPPDATA%\titlefx\cache` on Windows.
 
 ### Frame check (Ctrl+K)
 
 It uses the assembled rough-cut audio track to find **onsets** (where speech/breathing starts), finds the nearest onset for each cue's in-point, and computes the deviation distribution.
-The report appears in a dialog and is also written to `/tmp/titlefx-check.txt`:
+The report appears in a dialog and is also written to `check.txt` in the cache directory:
 
 ```
 Frame check: 7 cues, 25 speech-segment onsets found
@@ -258,8 +264,11 @@ io.github.monstorix.keytitler/templates/    built-in templates (newsbar…)
 ~/.local/share/titlefx/data/       local rule overrides (same-key wins, not committed to the repo)
 ```
 
+On Windows those two are `%LOCALAPPDATA%\titlefx\templates` and `%LOCALAPPDATA%\titlefx\data` (config lives in
+`%APPDATA%\titlefx`); `TITLEFX_DATA_DIR` / `TITLEFX_CONFIG_DIR` / `TITLEFX_CACHE_DIR` move them anywhere.
+
 - The code contains only algorithms; **one config per language**: the `segmentation`
-  and `manuscript` sections in `data/languages/<language>.json`; user overrides go in `~/.local/share/titlefx/languages/<language>.json` (recursive merge);
+  and `manuscript` sections in `data/languages/<language>.json`; user overrides go in `<user data dir>/data/languages/<language>.json` (recursive merge);
 - Adding/changing a language: copy a JSON file and rename it (`mode: chars` splits by character, `mode: words` by word);
   after switching in "Subtitles → Language" it is written to `doc.language` and takes effect at publish;
 - **Line-start prohibitions**: characters in `no_line_start` (的/地/得/和/但/被/把/很/最…) are never placed at the start of a line,
