@@ -83,6 +83,7 @@ Both platforms install with one step and then start from the Start/Applications 
 
 ```sh
 cd KeyTitler
+chmod +x install/install.sh   # extracting from an archive often drops the exec bit
 ./install/install.sh          # installs to ~/.local; PREFIX=/usr/local changes the location
 ```
 
@@ -92,7 +93,7 @@ Search the menu for "KeyTitler" and double-click it, or run `keytitler-timing` f
 - What gets installed: `~/.local/share/titlefx/{timing,io.github.monstorix.keytitler}`, `~/.local/bin/keytitler-timing`,
   the desktop entry `~/.local/share/applications/keytitler.desktop`, and icons.
 - Updating: just overwrite `~/.local/share/titlefx/timing`; the menu entry does not need reinstalling.
-- Uninstalling: `./install/install.sh --uninstall` (your `.titlefx.json` and Kinoklip projects are left alone).
+- Uninstalling: `bash install/install.sh --uninstall` (your `.titlefx.json` and Kinoklip projects are left alone).
 
 **Windows (Kinoklip compatibility build)**
 
@@ -180,7 +181,7 @@ The following internal identifiers are deliberately left unchanged, so that exis
 
 ## Self-check
 
-- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1105 items, all green).
+- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1116 items, all green).
 - Plugin: still needs `plugin validate` confirmed on a real machine (dual compile of GL 3.3 / ES 3.0), and
   `plugin render preview` (all four shaders produce output).
 

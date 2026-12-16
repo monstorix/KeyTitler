@@ -103,6 +103,9 @@ If the whole subtitle needs to shift later (e.g. the opening is 10 frames longer
 | Ctrl+S / Ctrl+P / Ctrl+E | Save / publish / export SRT |
 | Ctrl+K | **Frame check**: measure how much the whole batch is early/late and which cues are relatively off (read-only, changes no settings) |
 | Ctrl+Alt+P | **Rebuild from host style**: keep clips and the base layer, redo only the text copies (use after changing font/position) |
+| Ctrl+Shift+B | Show / hide the bottom panel (objects list and publish page); with it hidden, Enter reminds you of this key in the status bar |
+| Ctrl+Shift+I | Show / hide the inspector (once closed with × or Esc, selection and Enter no longer pop it back) |
+| Ctrl+Shift+F | **Focus**: hides the inspector; during a continuous cue run it keeps the Objects list so progress stays visible |
 
 Clicking the waveform = seek (and pause). When the human ear is generally early/late, adjust the **delay calibration** (milliseconds) in the lower right.
 

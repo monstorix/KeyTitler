@@ -6600,6 +6600,86 @@ def test_i18n():
         i18n.set_language(old)
 
 
+def test_cue_focus_flow():
+    print("连续打轴：专注与侧面板动线")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.document = docmod.Document(fps=25.0)
+    window.document.cues = [docmod.Cue(uid=index + 1, start=index * 50,
+                                       end=index * 50 + 25, text="第%d句" % (index + 1))
+                            for index in range(8)]
+    window._refresh_all()
+    window.resize(1360, 880)
+    window.show()
+    application.processEvents()
+
+    window._show_bottom_tab("rundown")
+    application.processEvents()
+    window._set_focus_mode(True)
+    application.processEvents()
+    check("普通专注仍收底部抽屉", not window.bottom_drawer.isVisible())
+    window._set_focus_mode(False)
+    application.processEvents()
+
+    window.begin_cue_run(0)
+    application.processEvents()
+    check("连续打轴展开对象列表",
+          window.bottom_drawer.isVisible()
+          and window._bottom_key(window.bottom_tabs.currentWidget()) == "list")
+    check("打轴进行中标记", window._cue_running is True)
+
+    window._set_focus_mode(True)
+    application.processEvents()
+    check("打轴中专注保留列表",
+          window.bottom_drawer.isVisible() and not window.inspector_panel.isVisible(),
+          (window.bottom_drawer.isVisible(), window.inspector_panel.isVisible()))
+    check("专注提示说明保留列表", "Ctrl+Shift+F" in window.statusBar().currentMessage(),
+          window.statusBar().currentMessage())
+    window._set_focus_mode(False)
+    application.processEvents()
+    check("退出专注恢复检查器", window.inspector_panel.isVisible())
+
+    window._hide_inspector_by_user()
+    application.processEvents()
+    check("手关检查器提示调回", "Ctrl+Shift+I" in window.statusBar().currentMessage(),
+          window.statusBar().currentMessage())
+    window.step()
+    application.processEvents()
+    check("手关检查器后回车不弹开",
+          not window.inspector_panel.isVisible() and window._inspector_auto is False,
+          (window.inspector_panel.isVisible(), window._inspector_auto))
+    window.act_inspector_visible.setChecked(True)
+    application.processEvents()
+    check("再手动打开恢复自动",
+          window.inspector_panel.isVisible() and window._inspector_auto is True)
+
+    window.act_bottom_panel.setChecked(False)
+    application.processEvents()
+    window.step()
+    application.processEvents()
+    check("列表收起时提示调回",
+          "Ctrl+Shift+B" in window.statusBar().currentMessage(),
+          window.statusBar().currentMessage())
+    window.act_bottom_panel.setChecked(True)
+    application.processEvents()
+
+    window.set_lens("publish")
+    application.processEvents()
+    check("离开打轴镜头清标记", window._cue_running is False)
+
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_paths_and_windows():
     print("用户目录：Linux / Windows")
     from titlefx_timing import paths, rules as rulemod, settings
@@ -6813,6 +6893,7 @@ def main():
     test_composition_plate()
     test_main_menu()
     test_theme()
+    test_cue_focus_flow()
     test_player_stop_and_limit()
     test_perf_guards()
     test_gap_hold()

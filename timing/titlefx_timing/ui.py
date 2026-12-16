@@ -686,6 +686,8 @@ class MainWindow(QMainWindow):
         self._pip_hidden_for_drawer = False
         self._bottom_height = None      # 用户拖过/切过之后的高度；None 表示默认半屏
         self._selection_restoring = False
+        self._inspector_auto = True     # 用户手动关掉检查器后，不再被选中/回车弹开
+        self._cue_running = False       # 连续打轴进行中：进度可见优先于腾地方
         self._inline_edit = None
         self._inline_index = -1
         self._loading = False
@@ -1016,7 +1018,7 @@ class MainWindow(QMainWindow):
         self.act_inspector_visible.setChecked(False)
         self.act_inspector_visible.setShortcut(QKeySequence("Ctrl+Shift+I"))
         self.act_inspector_visible.setToolTip(T("显示或隐藏选中对象检查器"))
-        self.act_inspector_visible.toggled.connect(self._set_inspector_visible)
+        self.act_inspector_visible.toggled.connect(self._inspector_toggled)
         self.act_inspector_pin = QAction(T("固定检查器"), self)
         self.act_inspector_pin.setCheckable(True)
         self.act_inspector_pin.setToolTip(T("固定检查器：清空选中后仍保持打开"))
@@ -1193,7 +1195,7 @@ class MainWindow(QMainWindow):
         close_inspector.setText("×")
         close_inspector.setAutoRaise(True)
         close_inspector.setToolTip(T("关闭检查器"))
-        close_inspector.clicked.connect(lambda: self._set_inspector_visible(False))
+        close_inspector.clicked.connect(self._hide_inspector_by_user)
         header.addWidget(close_inspector)
         panel.addLayout(header)
         panel.addWidget(self._divider())
@@ -1923,6 +1925,17 @@ class MainWindow(QMainWindow):
             or (hasattr(self, "insert_palette") and not self.insert_palette.isHidden())
         self.point_label.setVisible(not crowded)
 
+    def _inspector_toggled(self, visible: bool) -> None:
+        """工具栏/菜单显式开关：记住用户的意愿，决定以后要不要自动展开。"""
+        self._inspector_auto = bool(visible)
+        self._set_inspector_visible(visible)
+
+    def _hide_inspector_by_user(self) -> None:
+        """用户点 × 或按 Esc 关掉检查器：别再因为选中/回车把它弹回来。"""
+        self._inspector_auto = False
+        self._set_inspector_visible(False)
+        self.statusBar().showMessage(T("检查器已收起 · Ctrl+Shift+I 打开"), 3000)
+
     def _set_inspector_visible(self, visible: bool) -> None:
         if not hasattr(self, "inspector_panel"):
             return
@@ -2012,16 +2025,26 @@ class MainWindow(QMainWindow):
         self.insert_palette.raise_()
 
     def _set_focus_mode(self, focused: bool) -> None:
-        """专注时间线：收起检查器与底部抽屉，退出时恢复。"""
+        """专注时间线：收起检查器与底部抽屉；连续打轴时保留对象列表。"""
         if not hasattr(self, "inspector_panel"):
             return
         if focused:
             self._focus_inspector = self.inspector_panel.isVisible()
             self._focus_bottom = self.bottom_tabs.isVisible()
+            # 打轴时进度就是专注对象：把列表一起收掉，下一句就看不见了。
+            keep_bottom = bool(
+                self._cue_running
+                and hasattr(self, "bottom_tabs")
+                and self._bottom_key(self.bottom_tabs.currentWidget()) == "list")
             self._set_inspector_visible(False)
-            self._set_bottom_visible(False)
+            if keep_bottom:
+                self._set_bottom_visible(True)
+                self.statusBar().showMessage(
+                    T("专注模式：保留打轴列表 · 再按 Ctrl+Shift+F 退出"), 5000)
+            else:
+                self._set_bottom_visible(False)
         else:
-            if getattr(self, "_focus_inspector", False):
+            if getattr(self, "_focus_inspector", False) and self._inspector_auto:
                 self._set_inspector_visible(True)
             if getattr(self, "_focus_bottom", True):
                 self._set_bottom_visible(True)
@@ -3086,6 +3109,7 @@ class MainWindow(QMainWindow):
             return
         self._close_inline_edit(commit=True)
         self.set_lens("timing")
+        self._cue_running = True
         self.select_rundown_object("cue", index, follow=True)
         self._show_cue_list_compact()
         row = self._row_of_cue.get(index)
@@ -3289,12 +3313,20 @@ class MainWindow(QMainWindow):
             else:
                 self.lane_timeline.clear_selected()
         if row >= 0:
-            self.table.scrollTo(self.table.model().index(row, 0))
+            if self._cue_running:
+                # 连续打轴：当前句钉在列表中部，下一句提前露出来，进度不丢。
+                self.table.scrollTo(self.table.model().index(row, 0),
+                                    QAbstractItemView.PositionAtCenter)
+            else:
+                self.table.scrollTo(self.table.model().index(row, 0))
         self._update_cue_label()
         self._update_meta()
         self._update_context_strip()
+        if kind != "cue":
+            self._cue_running = False
         if kind in ("cue", "card", "external") and hasattr(self, "inspector_panel") \
                 and not self._selection_restoring \
+                and self._inspector_auto \
                 and not self.act_focus_mode.isChecked():
             self._set_inspector_visible(True)
         elif kind not in ("cue", "card", "external") and hasattr(self, "inspector_panel") \
@@ -4567,8 +4599,12 @@ class MainWindow(QMainWindow):
             next_cue.end = max(next_cue.start + 1, next_cue.start + self.default_len)
         self.select_cue(row)
         done = sum(1 for cue in self.document.cues if cue.duration() > 0)
-        self.statusBar().showMessage(T("第 %d/%d 句 · 已打 %d 句")
-                                     % (row + 1, len(self.document.cues), done))
+        message = T("第 %d/%d 句 · 已打 %d 句") % (row + 1, len(self.document.cues), done)
+        if self._cue_running and hasattr(self, "bottom_drawer") \
+                and self.bottom_drawer.isHidden():
+            # 列表被收起时继续打轴不等于“看不见”，至少告诉用户怎么调回来。
+            message += T(" · 列表已收起（Ctrl+Shift+B 打开）")
+        self.statusBar().showMessage(message)
 
     def retime(self) -> None:
         self._gap_hold = False
@@ -5375,6 +5411,8 @@ class MainWindow(QMainWindow):
         lens = LENS_ALIASES.get(lens, lens)
         lens = lens if lens in LENS_ORDER else "timing"
         self.lens = lens
+        if lens != "timing":
+            self._cue_running = False
         if lens in ("graphics", "bars"):
             self._card_lens = lens
         self.workspace_mode = {"timing": "timing", "graphics": "graphics",
@@ -5718,7 +5756,7 @@ class MainWindow(QMainWindow):
         if keys == Qt.Key_Escape and mods == Qt.NoModifier:
             if hasattr(self, "inspector_panel") and not self.inspector_panel.isHidden() \
                     and not self.act_inspector_pin.isChecked():
-                self._set_inspector_visible(False)
+                self._hide_inspector_by_user()
                 return True
         if keys == Qt.Key_Space:
             self.toggle_play()

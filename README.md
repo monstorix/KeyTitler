@@ -88,6 +88,7 @@ Windows 与 Linux 都是一条命令，装完直接从开始菜单/应用菜单�
 
 ```sh
 cd KeyTitler
+chmod +x install/install.sh   # 从压缩包解压后执行位常常丢了，补一下
 ./install/install.sh          # 装到 ~/.local；PREFIX=/usr/local 可改位置
 ```
 
@@ -97,7 +98,7 @@ cd KeyTitler
 - 装什么：`~/.local/share/titlefx/{timing,io.github.monstorix.keytitler}`、`~/.local/bin/keytitler-timing`、
   桌面项 `~/.local/share/applications/keytitler.desktop`、图标。
 - 更新：覆盖 `~/.local/share/titlefx/timing` 即可，菜单项不用重装。
-- 卸载：`./install/install.sh --uninstall`（不碰你的 `.titlefx.json` 与 Kinoklip 工程）。
+- 卸载：`bash install/install.sh --uninstall`（不碰你的 `.titlefx.json` 与 Kinoklip 工程）。
 
 **Windows（Kinoklip 兼容版）**
 
@@ -185,7 +186,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 三个打轴�
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1105 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1116 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 
