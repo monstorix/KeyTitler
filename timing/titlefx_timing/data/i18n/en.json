@@ -1239,5 +1239,6 @@
   "已插入片段 %d 句": "Inserted %d snippet cues",
   "重新定时本句": "Retime current cue",
   "粘贴台词…": "Paste Lines…",
-  "合并下一句": "Merge Next Cue"
+  "合并下一句": "Merge Next Cue",
+  "对帧体检（Ctrl+K）": "Frame check (Ctrl+K)"
 }

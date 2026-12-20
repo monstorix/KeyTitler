@@ -779,6 +779,8 @@ class MainWindow(QMainWindow):
         self.act_publish = QAction(T("发布到 Kinoklip"), self)
         self.act_publish.setShortcut(QKeySequence("Ctrl+P"))
         self.act_publish.triggered.connect(self.do_publish)
+        self.act_check_host = QAction(T("检查宿主改动…"), self)
+        self.act_check_host.triggered.connect(self.check_host)
         self.act_export = QAction(T("导出 SRT"), self)
         self.act_export.setShortcut(QKeySequence("Ctrl+E"))
         self.act_export.triggered.connect(self.export_srt)
@@ -954,6 +956,13 @@ class MainWindow(QMainWindow):
         self.template_button.setMenu(self.template_menu)
         self.template_menu.aboutToShow.connect(self._rebuild_template_menu)
         self.template_action = bar.addWidget(self.template_button)
+        self.library_button = QToolButton(self)
+        self.library_button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self._assign_icon(self.library_button, "folder-open", "document-open")
+        self.library_button.setToolTip(T("模板库 / 标题设计器…"))
+        self.library_button.setAccessibleName(T("模板库"))
+        self.library_button.clicked.connect(self.open_library)
+        self.library_action = bar.addWidget(self.library_button)
 
         # 旧下拉仍保留为隐藏的同步控件，供现有逻辑/测试读取；不再占工具栏。
         self.timing_context = QWidget(self)
@@ -983,11 +992,6 @@ class MainWindow(QMainWindow):
         self.card_new_action = bar.addWidget(self.card_new_button)
         self.card_new_button.hide()
 
-        spacer = QWidget(self)
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        bar.addWidget(spacer)
-        bar.addSeparator()
-        bar.addAction(self.act_publish)
         more = QToolButton(self)
         more.setText(T("更多"))
         more.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -996,13 +1000,40 @@ class MainWindow(QMainWindow):
         more.setProperty("menuArrow", True)
         more.setToolTip(T("更多"))
         more_menu = QMenu(more)
-        for action in (self.act_export, self.act_check, self.act_snap_one, self.act_snap_all,
-                       self.act_resegment, self.act_resegment_all, self.act_tidy,
-                       self.act_rebuild):
-            more_menu.addAction(action)
+        more_menu.addAction(self.act_snap_one)
+        more_menu.addAction(self.act_snap_all)
+        more_menu.addSeparator()
+        more_menu.addAction(self.act_resegment)
+        more_menu.addAction(self.act_resegment_all)
+        more_menu.addAction(self.act_tidy)
+        more_menu.addSeparator()
+        more_menu.addAction(self.act_rebuild)
         more.setMenu(more_menu)
+        self.more_menu = more_menu
         self.more_button = more
         self.more_action = bar.addWidget(more)
+
+        spacer = QWidget(self)
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+        bar.addSeparator()
+        self.check_button = QToolButton(self)
+        self.check_button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self.check_button.setDefaultAction(self.act_check)
+        self.check_button.setToolTip(T("对帧体检（Ctrl+K）"))
+        self.check_button.setAccessibleName(T("对帧体检"))
+        self.check_action = bar.addWidget(self.check_button)
+        self.publish_button = QToolButton(self)
+        self.publish_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.publish_button.setDefaultAction(self.act_publish)
+        self.publish_button.setPopupMode(QToolButton.MenuButtonPopup)
+        self.publish_menu = QMenu(self.publish_button)
+        self.publish_menu.addAction(self.act_publish_all)
+        self.publish_menu.addAction(self.act_export)
+        self.publish_menu.addSeparator()
+        self.publish_menu.addAction(self.act_check_host)
+        self.publish_button.setMenu(self.publish_menu)
+        self.publish_action = bar.addWidget(self.publish_button)
         self.act_bottom_panel = QAction(T("底部面板"), self)
         self.act_bottom_panel.setCheckable(True)
         self.act_bottom_panel.setChecked(False)
@@ -1077,6 +1108,7 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(T("粘贴台词…（Ctrl+Shift+V）"), self.paste_lines)
         edit_menu.addAction(self.act_insert_snippet)
         edit_menu.addAction(self.act_save_snippet)
+        edit_menu.addSeparator()
         edit_menu.addAction(T("合并下一句（Ctrl+J）"), self.merge_next)
         edit_menu.addAction(self.act_resegment)
         edit_menu.addAction(self.act_resegment_all)
@@ -1171,7 +1203,7 @@ class MainWindow(QMainWindow):
         publish_menu.addAction(self.save_check)
         publish_menu.addAction(self.act_nameplate)
         publish_menu.addSeparator()
-        publish_menu.addAction(T("检查宿主改动…"), self.check_host)
+        publish_menu.addAction(self.act_check_host)
 
         help_menu = menus.addMenu(T("帮助"))
         self.act_shortcuts = QAction(T("快捷键…"), self)
@@ -5452,6 +5484,10 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         template_menu = menu.addMenu(T("卡片模板"))
         self._fill_card_template_menu(template_menu)
+        menu.addSeparator()
+        menu.addAction(T("在当前帧新建字幕句"), self.new_cue_at_current)
+        menu.addAction(T("粘贴台词…（Ctrl+Shift+V）"), self.paste_lines)
+        menu.addAction(self.act_insert_snippet)
 
     def insert_type(self, type_id: str, frame: int | None = None,
                     lane: str = "") -> None:
@@ -5560,11 +5596,15 @@ class MainWindow(QMainWindow):
             show_template = lens == "timing"
             show_more = lens in ("timing", "publish")
             self.template_action.setVisible(show_template)
+            self.library_action.setVisible(show_template)
             self.card_new_action.setVisible(False)
             self.more_action.setVisible(show_more)
+            self.check_action.setVisible(show_more)
             self.template_button.setVisible(show_template)
+            self.library_button.setVisible(show_template)
             self.card_new_button.setVisible(False)
             self.more_button.setVisible(show_more)
+            self.check_button.setVisible(show_more)
         if hasattr(self, "publish_scope_box"):
             self._set_publish_scope(LENS_PUBLISH[lens])
             if hasattr(self, "conflict_page"):

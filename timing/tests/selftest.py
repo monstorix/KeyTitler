@@ -2148,6 +2148,101 @@ def test_main_menu():
     application.processEvents()
 
 
+def test_toolbar_balance():
+    print("工具栏 / 菜单平衡：发布下拉、新建中枢、模板库/体检图标")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QToolButton
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    application.processEvents()
+    publish_actions = [action for action in window.publish_menu.actions()
+                       if not action.isSeparator()]
+    check("发布按钮是带下拉的默认动作",
+          window.publish_button.defaultAction() is window.act_publish
+          and window.publish_button.popupMode() == QToolButton.MenuButtonPopup,
+          (window.publish_button.defaultAction(), window.publish_button.popupMode()))
+    check("发布下拉含全部发布/导出/检查宿主",
+          publish_actions == [window.act_publish_all, window.act_export,
+                              window.act_check_host],
+          [action.text() for action in publish_actions])
+    window.act_publish.setText("发布字幕（3）")
+    check("发布按钮文字跟随动作", "3" in window.publish_button.text(),
+          window.publish_button.text())
+    window._update_publish_action()
+    more_actions = [action for action in window.more_menu.actions()
+                    if not action.isSeparator()]
+    check("更多菜单移除导出与体检并分组",
+          window.act_export not in more_actions and window.act_check not in more_actions
+          and more_actions == [window.act_snap_one, window.act_snap_all,
+                               window.act_resegment, window.act_resegment_all,
+                               window.act_tidy, window.act_rebuild]
+          and sum(1 for action in window.more_menu.actions() if action.isSeparator()) == 2,
+          [action.text() for action in more_actions])
+    insert_actions = window.insert_type_menu.actions()
+    insert_texts = [action.text() for action in insert_actions if not action.isSeparator()]
+    check("新建菜单含当前帧新建/粘贴台词/插入片段",
+          "在当前帧新建字幕句" in insert_texts
+          and any(text.startswith("粘贴台词") for text in insert_texts)
+          and any(action is window.act_insert_snippet for action in insert_actions)
+          and "卡片模板" in insert_texts,
+          insert_texts[-6:])
+    check("模板库图标入口可见且仅打轴镜头显示",
+          window.library_button.toolTip().startswith("模板库")
+          and window.library_button.accessibleName() == "模板库"
+          and not window.library_button.icon().isNull()
+          and not window.library_button.isHidden(),
+          (window.library_button.toolTip(), window.library_button.isHidden()))
+    check("体检为图标按钮并带提示",
+          window.check_button.defaultAction() is window.act_check
+          and window.check_button.toolButtonStyle() == Qt.ToolButtonIconOnly
+          and "对帧体检" in window.check_button.toolTip()
+          and "Ctrl+K" in window.check_button.toolTip()
+          and not window.check_button.icon().isNull()
+          and not window.check_button.isHidden(),
+          (window.check_button.toolTip(), window.check_button.toolButtonStyle()))
+    window.set_workspace_mode("graphics")
+    application.processEvents()
+    check("图文镜头隐藏模板库/更多/体检",
+          window.library_button.isHidden() and window.more_button.isHidden()
+          and window.check_button.isHidden()
+          and "卡片" in window.act_publish.text()
+          and "卡片" in window.publish_button.text(),
+          (window.library_button.isHidden(), window.more_button.isHidden(),
+           window.check_button.isHidden(), window.publish_button.text()))
+    window.set_workspace_mode("arrange")
+    application.processEvents()
+    check("发布镜头恢复更多与体检并隐藏模板库",
+          not window.check_button.isHidden() and not window.more_button.isHidden()
+          and window.library_button.isHidden()
+          and window.act_publish.text().endswith("发布全部"),
+          (window.check_button.isHidden(), window.more_button.isHidden(),
+           window.library_button.isHidden(), window.act_publish.text()))
+    edit_actions = window.menuBar().actions()[1].menu().actions()
+    groups = []
+    current = []
+    for action in edit_actions:
+        if action.isSeparator():
+            groups.append(current)
+            current = []
+        else:
+            current.append(action.text())
+    groups.append(current)
+    check("编辑菜单分成撤销/输入/整理三组",
+          [len(group) for group in groups] == [2, 3, 4],
+          [len(group) for group in groups])
+    window.dirty = False
+    window.close()
+    application.processEvents()
+
+
 def test_segment_bar():
     print("主界面当前段落")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -7320,6 +7415,7 @@ def main():
     test_generator_plate()
     test_composition_plate()
     test_main_menu()
+    test_toolbar_balance()
     test_theme()
     test_cue_focus_flow()
     test_player_stop_and_limit()
