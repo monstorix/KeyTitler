@@ -42,6 +42,7 @@ KeyTitler/                                  Repository directory (GitHub repo na
     visual-editor.md                        Visual template editing and the template library
     rules.md                                One ruleset per language (segmentation/kinsoku/tags/job titles) plus user overrides
     manuscript-api.md                       Manuscript system API integration
+    cue-reuse-assessment.md                 Cue snippet reuse assessment (fixed greetings, relative timing)
     handover.md                             Handover: architecture, contracts, decisions, pitfalls, TODOs
     kk-effects.md                           What can and cannot be borrowed from Kinoklip effects
   dist/

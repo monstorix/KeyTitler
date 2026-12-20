@@ -40,6 +40,7 @@ KeyTitler/                           仓库目录（GitHub 仓库名）
     visual-editor.md                 可视化模板编辑与模板库
     rules.md                         按语言一份规则（断句/禁则/标签/职务词）与用户覆盖
     manuscript-api.md                稿件系统 API 对接
+    cue-reuse-assessment.md          字幕片段复用（cue snippets）研判
     handover.md                      交接：架构、契约、决策、踩坑、待办
     kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/
