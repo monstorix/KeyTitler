@@ -80,7 +80,7 @@ docs/ 与 README.md                    仓库根文档
   `track_above(k)`），`V3` 指定已存在的轨；`clip.plate_track` 指定/共享底板轨，`auto` 时
   字幕首次自动腾轨（`migrate_for_plate`，记住 `doc.plate_track`）。显式轨缺失会在发布前拒绝，
   不会被删完旧剪辑才发现。
-- 特效/节点能力边界见 `docs/kk-effects.md`（上游 2026-12-05 再核 `13087de4`：仍无 `comp.*` 等缺口）。
+- 特效/节点能力边界见 `docs/kk-effects.md`（上游 2026-12-20 再核 `048dd43b`：1.16.1 issue #26 已接入，1.16.2–1.17.3 无新增；仍无 `comp.*`）。
 
 ## 4. 发布流程（`publish.py`）
 
@@ -261,11 +261,13 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 6. **画布与发布同源**：同一份 `resolve()`/绘制函数，底板压底必须两边一致。
 7. **图标不造资源**：主题优先、标准图标兜底。
 8. **token 不进日志/仓库**：只读环境或本地文件，错误信息打码。
-9. **上游能力暂缓（2026-12-05 明确，再核 `13087de4` 仍无）**：`playhead.get` / `title.get` /
-   `clip.duplicate` / `comp.*` / `transport.*` / 批量撤销分组等，上游仍在迭代，不主动推动、不在本地模拟；
-   W4 保持未启动。上游 `docs/roadmap.md` 的 1.2 待办亦无这些能力（见 `docs/kk-effects.md` §0），
-   印证暂缓是正确选择。经验：用“当前帧新建 + 时间线批量接管”覆盖半联动需求，
-   不靠猜选择集或改工程 JSON 绕过。
+9. **上游能力（2026-12-20 再核 `048dd43b`）**：v1.16.1 的 issue #26 已落地并**已于 2026-12-09 接入**
+   （`title.layer_list params/keyframes` 读回/样式核对/写回、live `session.info` 的 `hostctx` 轮询与
+   “定位宿主选中/当前帧新建”、`batch.run` 已有 id 更新批量、`undo.info` 发布前后记录；见 `upstream-1.16-assessment.md`）。
+   1.16.2–1.17.3（`de761d03..048dd43b`，282 commits）无新增命令/参数/插件 API，**没有新可借能力**；
+   仍无 `clip.duplicate` / `comp.*` / `transport.*` / change feed / `track.delete|move` / 插件 API 2
+   （`behavior-spec` 235.7 仍列未做）。插件已无预设/脚本，`preset.apply`/脚本参数不再相关；
+   原生 `subtitle.*` 不接入（与不变量 3 不兼容）。剩余缺口继续暂缓、不在本地模拟。
 
 ## 13. 踩坑清单（按出现过的问题）
 

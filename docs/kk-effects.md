@@ -29,17 +29,34 @@
 脚本仍无 argv / 对话框。本轮上游更新集中在 UI（Resolve 风格 hover/pressed）、滚轮缩放、
 启动 trace、反向缓存解码，**命令层与插件 API 零变化**。
 
-再对照上游 `docs/roadmap.md` 的「Now / Version 1.2」规划，与我们的命令层缺口**零交集**：
+再对照上游 `docs/roadmap.md` 的「Now / Version 1.2」规划（当时的 roadmap），与当时的命令层缺口零交集；
+当时判断“没有在推进这些缺口”。
 
-- 1.2 待办集中在 OpenTimelineIO、planar tracker、音频特效、缺失转场/特效/生成器、
-  stabilization、fade curves、hover preview、text title layers、emoji、Inspector 音频选项、
-  settings 导入导出、vim keys —— 没有 `title.get` / `playhead.get` / `clip.duplicate` /
-  `preset.apply` / `subtitle.*` / `comp.*` / 脚本参数；
-- 唯一沾边的「插件 API 2」（第二输入、mask 输入、multi-pass）是明确 `- [ ]` 未做，
-  且即便落地也不补上面这些缺口。
+2026-12-20 再核（HEAD `048dd43b`，Kinoklip **1.16.1 ~ 1.17.3**，458 commits）：
+GitHub issue #26 在 v1.16.1 落地，**命令层新增 9 个命令 + 2 处读回扩展**，缺口一半被补上：
 
-结论不变：**上游不需要动，也没有在推进这些缺口的计划**。能用的是“生成器 + 剪辑特效 + 关键帧”，
-不能用的是“脚本建节点图”。W4 继续暂缓是正确选择。
+| 新能力 | 形式 | 说明 |
+|---|---|---|
+| 读标题图层参数（title.get） | `title.layer_list params=true`（`keyframes=true`、`at=`） | 每层 `params` 返回完整有效参数（字体/字号/颜色/位置/对齐/描边/阴影/背景/间距…，格式同 `title.layer_set set`）；`keyframes` 附 `[{at,value,interp}]` |
+| 读播放头 / 选择集 / 撤销位置 | `session.info`（live）新增 `playhead{frame,timecode}`、`selection{clips,tracks,currentClip}`、`undo{index,count,undoText,redoText}`、`activeTimelineName`、`fps` | 与 `kinoklip mcp` 共用 `executeLive`（Local Control 也走这里，`ctx.selection` = 窗口选择模型），titlefx 现有 Local Control 连接可直接拿到 |
+| 批量命令 = 一个撤销步 | `batch.run`（`steps:[{command,arguments}]` ≤200 步） | 失败整批回滚；步骤间**不能引用上一步返回结果**；不能含 save/select timeline/render/create project |
+| 撤销历史 / 撤销 / 重做 | `undo.info`、`undo.undo`、`undo.redo`（`steps` + `expect`） | live only；`expect` 校验下一步名，防误撤 |
+| 原生字幕轨 cue 命令 | `subtitle.track_list`、`subtitle.cue_list`、`subtitle.cue_add`、`subtitle.cue_set`、`subtitle.cue_delete` | 可自动建 ST 轨、默认 3 秒、防重叠；`cue_set` 只改 text/start/end/enabled，**不改样式**；字幕轨仍是覆盖层（`ClipKind::Subtitle` 仍 `return false`，不参与图层合成、挂不上特效） |
+
+**这 1.16.1 的 make-ready 已在 2026-12-09 评估并接入**（见 `upstream-1.16-assessment.md` 与 `handover.md`）：
+`title.layer_list params`（读回/样式核对与写回）、live `session.info`（`hostctx.py` 轮询，状态栏播放头/选中数、
+定位宿主选中标题、宿主当前帧新建）、`batch.run`（已有 id 的更新/样式/标记批处理，≤200 步/批）、
+`undo.info`（发布前后记录撤销位置）。原生字幕命令未接入（与不变量 3 不兼容）。
+1.16.1 仍未做（`docs/behavior-spec.md` 235.7）：change feed（仍需轮询 `session.info`）、
+`clip.duplicate`、`track.delete/move`；插件预设/脚本已在 2026-12-05 随插件瘦身移除，
+`preset.apply` / `$last_clip` / 脚本参数对 titlefx 已不再需要。
+
+2026-12-20 再核 **1.16.2 ~ 1.17.3（`de761d03..048dd43b`，282 commits）**：**没有新可借能力**——
+命令名仍 83 个（无新增/删除）、无新增命令参数、`PresetRecipe`/插件 API 无变化；
+命令层代码 diff 只有 `transition.add/set` 的 overlap 语义（titlefx 不发 `transition.*`）、
+`.kinoklip` 输出防误写、`plugin.copy_builtin` 的 CRLF 容错；插件层是 Windows `python` 查找与 probe 容错。
+1.16.2–1.17.3 的发布说明集中在 UI/特效/追踪/Inspector 预设/性能/导出。
+结论：本轮上游更新**对 titlefx 无可借用新能力**；维持 1.16.1 已接入的读回/批量/撤销记录即可。
 
 ## 1. 可调用能力（有命令）
 

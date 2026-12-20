@@ -158,28 +158,50 @@ LibreTitle 的毛病不是能力不够，是**目标被一个接一个的宿主�
 3. **不抄非自由着色器**（Shadertoy 默认 CC BY-NC-SA）。
 4. **改宿主以外的世界**：不修改 Kinoklip 源码；需要的能力走"上游建议"。
 
-## 8. 命令层能力（随上游复核）
+## 8. 命令层能力（随上游复核，2026-12-20 HEAD `048dd43b`）
 
 打轴台只通过 Local Control 的行式 JSON 命令层与宿主交互（协议只有 `call` + 进度 + 图片返回），
-没有走带、选择集或拖放事件。已接入的命令分两类：
+没有拖放事件。`Local Control` 与 `kinoklip mcp` 共用 `executeLive`（live context，含窗口选择模型），
+所以不开 MCP 也能用 `session.info` 的读回字段、`batch.run`、`undo.*`。
 
 - **只读**：`project.info`、`track.list`、`clip.list`、`media.list`、`marker.list`、
-  `title.layer_list`、`keyframe.list`、`frame.view`（取帧 PNG）、`version` / `session.info`（握手）。
+  `title.layer_list`（`params=true` 读每层完整有效参数；`keyframes=true` 附关键帧；`at=` 取值时刻）、
+  `keyframe.list`、`frame.view`（取帧 PNG）、`subtitle.track_list` / `subtitle.cue_list`、
+  `session.info`（握手；live 下另返回 `playhead{frame,timecode}`、`selection{clips,tracks,currentClip}`、
+  `undo{index,count,undoText,redoText}`、`activeTimelineName`、`fps`）、`undo.info`。
 - **写**：`title.add / set / layer_add / layer_set / layer_move / layer_remove`、
   `keyframe.set`、`effect.add / set / remove`、`track.add`、`clip.add / move / trim / delete / set`、
-  `marker.add / delete`、`generator.add`、`transition.add`、`media.import`、`project.save`。
+  `marker.add / delete`、`generator.add`、`transition.add`、`media.import`、`project.save`、
+  `subtitle.cue_add / cue_set / cue_delete`、`batch.run`（≤200 步 = 1 个撤销步，失败整批回滚；
+  步间不能引用上一步返回 id）、`undo.undo / undo.redo`（live only，`steps` + `expect`）。
+- **已接入（2026-12-09）**：`title.layer_list params`（发布后读回/样式核对与显式写回）、
+  live `session.info`（`hostctx.py` 轮询：状态栏播放头/宿主选中数、定位宿主选中标题、宿主当前帧新建）、
+  `batch.run`（已有 id 的更新/样式写回/补标记批处理，≤200 步/批；创建与改时间仍单步）、
+  `undo.info`（发布前后记录撤销位置）。原生字幕命令未接入（不变量 3）。
 
-能力边界（复核自 `kinoklip/` 源码）：
+能力边界（2026-12-20 复核，Kinoklip 1.16.1 issue #26 后）：
 
-- **无 `transport.*` / `playhead.*`**：走带是打轴台自己的，画面靠 `frame.view` 单帧；
-- **无 `subtitle.*`**：字幕只能是 Title 剪辑（字幕轨挂不上特效）；
-- **无 `comp.*`**：节点合成只能在宿主界面建，台子按 composition 当媒体放置；
-- **读不回图层参数**：`title.layer_list` 只给文本/可见/名字，字号/颜色/位置/动效读不回，
-  接管后改样式只能按模板重绘。
+- **无 `transport.*` / `playhead.*` 控制命令**：走带仍由打轴台自己拥有；但 live 的
+  `session.info` 可读宿主 `playhead{frame,timecode}`（只读联动，不变量 2 仍以打轴台为准）。
+- **`subtitle.*` 已有命令**，但字幕轨仍是覆盖层：`ClipKind::Subtitle` 不参与图层合成、挂不上特效，
+  `subtitle.cue_set` 只改 text/start/end/enabled、不改样式。所以字幕/卡片仍只能是 Title 剪辑（不变量 3），
+  字幕轨命令不作为 titlefx 发布路径。
+- **无 `comp.*`**：节点合成只能在宿主界面建，台子按 composition 当媒体放置。
+- **无 `clip.duplicate` / `preset.apply`**：整条复制与预设应用仍无命令层入口（插件已无预设/脚本，后者不再需要）。
+- **仍无 `$last_clip` / 脚本参数 / 插件 API 2**（第二输入/multi-pass 仍 roadmap `- [ ]`）。
+- **图层参数已可读**：`title.layer_list params/keyframes` 返回 `title.layer_set set` 同格式的有效参数
+  （字体/字号/颜色/位置/对齐/描边/阴影/背景/间距…）与 `[{at,value,interp}]` 关键帧；
+  接管可保留宿主静态样式，动效需映射到 titlefx 自身 animation 模型。
 
 **确认不用**：`track.bounce`（会往工程加音轨+剪辑，且无删轨命令）、`frame.export`（写文件）、
 `export.edl|otio`、`import.otio`、`project.archive`、`log.export`、`media.*` 批量、
-`clip.align|stabilize`、`mask.follow`、`settings.*`、`plugin.*`、`track.set`。
+`clip.align|stabilize`、`mask.follow`、`settings.*`、`plugin.*`、`track.set`、
+`subtitle.*`（字幕轨挂不上特效，titlefx 不用它发布）。
+
+2026-12-20 再核 **1.16.2 ~ 1.17.3（`de761d03..048dd43b`，282 commits）**：命令名仍 83 个（无增删）、
+无新增命令参数、插件 API 无变化，**没有新可借能力**；命令层差异只有 `transition.add/set` 的 overlap 语义
+（titlefx 不发 `transition.*`）、`.kinoklip` 输出防误写、`plugin.copy_builtin` 的 CRLF 容错。
+`behavior-spec` 235.7 仍列 change feed / `clip.duplicate` / `track.delete|move` 未做。
 
 ## 9. 下一步（按北极星排序）
 
@@ -194,8 +216,9 @@ LibreTitle 的毛病不是能力不够，是**目标被一个接一个的宿主�
 **明确暂不做**：竖排/路径排（等宿主）、逐字卡拉OK（要拆图层，v2）、应用内渲染、多宿主适配、
 字幕轨、AI 转写、**双语/对照列（已定：不做）**、模板包格式、**SRT/ASS 导入（现流程没有预打轴，见 §4.1）**。
 
-**等上游（backlog，不主动推动）**：Kinoklip 加 `clip.duplicate`（复制整条字幕条）或读图层参数的命令后，
-可做“设计一条字幕条 → 复制 N 份 → 换词”的真模板；当前靠“基础层副本 + 重发”等效。
+**等上游（backlog，不主动推动）**：`clip.duplicate`（复制整条字幕条，真模板“设计一条 → 复制 N 份 → 换词”）、
+`comp.*`（节点图命令）、`transport.*`（走带控制）、change feed、`track.delete|move`。
+读图层参数 / 播放头·选择 / 批处理与撤销已由 1.16.1 提供（2026-12-09 已接入）。
 
 **已加（2026-12-02）：对帧体检（Ctrl+K）**——用人声的**语音段起点**（不是任意能量上升）量这批轴的一致性：
 整批提前/滞后多少、哪几句相对偏了；匹配率不够就直接说“不适合自动体检”。

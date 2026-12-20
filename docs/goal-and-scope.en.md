@@ -110,9 +110,12 @@ see [`visual-editor.md`](visual-editor.md); animation is still delegated to exte
 **Effects integration (assessed)**: the clip effect chain (`effect.*` + keyframes, including OFX/DCTL) is usable; node compositing
 (Composition) is powerful but has no `comp.*` commands, so the user can only build it in the host and the desk can place it, see
 [`kk-effects.md`](kk-effects.md). **P1 implemented**: `effects` + `keys` on template clips (relative to the clip head).
-Upstream recheck (2026-12-03 `cd73050`, rechecked 2026-12-05 `13087de4`): the command layer matches the local fork, still no
-`comp.*`; generators (gradient/solid colour/`composition_clip`) are usable directly and need no upstream change;
-gaps such as `playhead.* / title.get / clip.duplicate / preset.apply` are still not landed.
+Upstream recheck (2026-12-03 `cd73050`, 2026-12-05 `13087de4`, 2026-12-20 `048dd43b`): still no `comp.*`;
+generators (gradient/solid colour/`composition_clip`) are usable directly. 1.16.1 issue #26 landed
+layer parameter read-back (`title.layer_list params/keyframes`), live `session.info` playhead/selection/undo,
+`batch.run` and `undo.*` — integrated 2026-12-09 (see `upstream-1.16-assessment.md`); 1.16.2–1.17.3
+(`de761d03..048dd43b`, 282 commits) added no new commands, parameters or plugin API.
+Still missing: `clip.duplicate`, `comp.*`, `transport.*` control, change feed, `track.delete|move`.
 
 ## 5. Fences torn out of LibreTitle
 
@@ -156,28 +159,51 @@ Two more that **we ourselves** almost carried in, recorded as well:
 3. **Do not copy non-free shaders** (Shadertoy defaults to CC BY-NC-SA).
 4. **Change the world outside the host**: do not modify Kinoklip's source; capabilities we need go through "upstream suggestions".
 
-## 8. Command-layer capabilities (rechecked with upstream)
+## 8. Command-layer capabilities (rechecked with upstream, 2026-12-20 HEAD `048dd43b`)
 
-The timing desk interacts with the host only through the Local Control line-oriented JSON command layer (the protocol has only `call` + progress + image returns),
-with no transport, selection-set or drag-drop events. The wired commands fall into two classes:
+The timing desk interacts with the host only through the Local Control line-oriented JSON command layer (the protocol has only `call` + progress + image returns).
+`Local Control` and `kinoklip mcp` share `executeLive` (live context, with the window's selection model), so `session.info`'s read-back fields,
+`batch.run` and `undo.*` work without MCP.
 
 - **Read-only**: `project.info`, `track.list`, `clip.list`, `media.list`, `marker.list`,
-  `title.layer_list`, `keyframe.list`, `frame.view` (frame capture as PNG), `version` / `session.info` (handshake).
+  `title.layer_list` (`params=true` reads full effective parameters per layer; `keyframes=true` adds keyframes; `at=` reads at a time),
+  `keyframe.list`, `frame.view` (frame capture as PNG), `subtitle.track_list` / `subtitle.cue_list`,
+  `session.info` (handshake; in live mode also `playhead{frame,timecode}`, `selection{clips,tracks,currentClip}`,
+  `undo{index,count,undoText,redoText}`, `activeTimelineName`, `fps`), `undo.info`.
 - **Write**: `title.add / set / layer_add / layer_set / layer_move / layer_remove`,
   `keyframe.set`, `effect.add / set / remove`, `track.add`, `clip.add / move / trim / delete / set`,
-  `marker.add / delete`, `generator.add`, `transition.add`, `media.import`, `project.save`.
+  `marker.add / delete`, `generator.add`, `transition.add`, `media.import`, `project.save`,
+  `subtitle.cue_add / cue_set / cue_delete`, `batch.run` (≤200 steps = one undo step, all-or-nothing;
+  a step cannot use an earlier step's returned id), `undo.undo / undo.redo` (live only, `steps` + `expect`).
+- **Already integrated (2026-12-09)**: `title.layer_list params` (read-back/style inspection and explicit write-back),
+  live `session.info` (`hostctx.py` polling: playhead/selection count in the status bar, locate host-selected title,
+  create at host playhead), `batch.run` (updates/style write-back/marking of existing ids, ≤200 steps per batch;
+  creation and retiming stay single steps), `undo.info` (undo position recorded before/after publish).
+  Native subtitle commands are not used (invariant 3).
 
-Capability boundaries (rechecked from the `kinoklip/` source):
+Capability boundaries (rechecked 2026-12-20, after Kinoklip 1.16.1 issue #26):
 
-- **No `transport.*` / `playhead.*`**: transport belongs to the timing desk itself; the picture comes from single frames via `frame.view`;
-- **No `subtitle.*`**: subtitles can only be Title clips (subtitle tracks cannot carry effects);
-- **No `comp.*`**: node compositing can only be built in the host UI, and the desk places a composition as media;
-- **Layer parameters cannot be read back**: `title.layer_list` gives only text/visibility/name; font size/colour/position/animation cannot be read back,
-  so after a takeover, styles can only be redrawn from templates.
+- **No `transport.*` / `playhead.*` control commands**: transport still belongs to the timing desk; live `session.info`
+  can read the host `playhead{frame,timecode}` (read-only, invariant 2 still puts time in the desk).
+- **`subtitle.*` commands exist**, but subtitle tracks remain an overlay: `ClipKind::Subtitle` does not join layer
+  compositing and cannot carry effects; `subtitle.cue_set` only changes text/start/end/enabled, not styles.
+  So subtitles/cards remain Title clips only (invariant 3), and subtitle commands are not a publish path.
+- **No `comp.*`**: node compositing can only be built in the host UI, and the desk places a composition as media.
+- **No `clip.duplicate` / `preset.apply`**: no command-layer entry for whole-clip duplication or preset application
+  (the plugin no longer has presets/scripts, so `preset.apply` is irrelevant).
+- **Still no `$last_clip` / script parameters / plugin API 2** (second input/multi-pass still `- [ ]` on the roadmap).
+- **Layer parameters can now be read**: `title.layer_list params/keyframes` returns effective values in the same
+  `title.layer_set set` form (font/size/colour/position/alignment/outline/shadow/background/tracking…) and
+  `[{at,value,interp}]` keyframes; take-over can keep host static styles, animation needs mapping to titlefx's own model.
 
 **Confirmed not used**: `track.bounce` (it adds an audio track + clip to the project, and there is no track-delete command), `frame.export` (writes files),
 `export.edl|otio`, `import.otio`, `project.archive`, `log.export`, `media.*` in batch,
-`clip.align|stabilize`, `mask.follow`, `settings.*`, `plugin.*`, `track.set`.
+`clip.align|stabilize`, `mask.follow`, `settings.*`, `plugin.*`, `track.set`, `subtitle.*` (subtitle tracks cannot carry effects).
+
+2026-12-20 recheck of **1.16.2 ~ 1.17.3 (`de761d03..048dd43b`, 282 commits)**: still 83 command names (none added/removed),
+no new parameters, no plugin API change, **no new borrowable capability**; the only command-layer diffs are `transition.add/set`
+overlap semantics (titlefx never sends `transition.*`), the `.kinoklip` output guard and `plugin.copy_builtin` CRLF handling.
+`behavior-spec` 235.7 still lists change feed / `clip.duplicate` / `track.delete|move` as not done.
 
 ## 9. Next steps (ordered by the north star)
 
@@ -192,8 +218,10 @@ Milestone implementation records and current TODOs are governed by [`handover.md
 **Explicitly not doing yet**: vertical/path layout (waiting on the host), per-character karaoke (requires splitting layers, v2), in-app rendering, multi-host adaptation,
 subtitle tracks, AI transcription, **bilingual/parallel columns (settled: not doing)**, template package formats, **SRT/ASS import (the current flow has no pre-timing, see §4.1)**.
 
-**Waiting on upstream (backlog, not actively pushed)**: once Kinoklip adds `clip.duplicate` (duplicate a whole subtitle bar) or a command to read layer parameters,
-a real template of "design one subtitle bar → duplicate it N times → swap the words" becomes possible; today it is emulated with "base-layer copies + republish".
+**Waiting on upstream (backlog, not actively pushed)**: `clip.duplicate` (duplicate a whole subtitle bar, for a real
+"design one → duplicate N times → swap words" template), `comp.*` (node-graph commands), `transport.*` (transport control),
+change feed, `track.delete|move`. Layer-parameter read-back, playhead/selection and batching/undo were provided by 1.16.1
+(integrated 2026-12-09).
 
 **Added (2026-12-02): frame check (Ctrl+K)** — measures the consistency of this batch of cues using the **speech-segment onsets** of the voice (not arbitrary energy rises):
 how much the whole batch is early/late, which cues are relatively off; if the match rate is too low it says outright "not suitable for automatic checking".

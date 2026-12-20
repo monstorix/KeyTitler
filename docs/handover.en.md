@@ -81,7 +81,7 @@ docs/ and README.md                   repository-root docs
   `track_above(k)`), `V3` names an existing track; `clip.plate_track` names/shares the plate track, and with
   `auto` the subtitle track is vacated automatically on first use (`migrate_for_plate`, remembered in `doc.plate_track`). A missing explicit track is rejected before publishing,
   rather than discovered only after all the old clips have been deleted.
-- Effect/node capability boundaries: see `docs/kk-effects.md` (upstream re-checked on 2026-12-05 at `13087de4`: gaps such as no `comp.*` remain).
+- Effect/node capability boundaries: see `docs/kk-effects.md` (upstream re-checked on 2026-12-20 at `048dd43b`: 1.16.1 issue #26 integrated, 1.16.2–1.17.3 added nothing new; still no `comp.*`).
 
 ## 4. Publish flow (`publish.py`)
 
@@ -267,11 +267,14 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
 6. **Canvas and publishing share one source**: the same `resolve()`/drawing functions, and the plate-at-bottom rule must be consistent on both sides.
 7. **Do not invent icon resources**: theme first, standard icons as fallback.
 8. **Tokens never enter logs/repositories**: read from the environment or a local file only, and mask them in error messages.
-9. **Upstream capabilities deferred (made explicit 2026-12-05, re-checked at `13087de4` and still absent)**: `playhead.get` / `title.get` /
-   `clip.duplicate` / `comp.*` / `transport.*` / batched undo grouping, etc. Upstream is still iterating; we do not actively push and do not simulate them locally;
-   W4 remains unstarted. The 1.2 to-dos in upstream `docs/roadmap.md` also lack these capabilities (see `docs/kk-effects.md` §0),
-   confirming that deferring was the right call. Lesson: cover semi-linked needs with "create at the current frame + batch takeover from the timeline",
-   instead of guessing the selection set or editing the project JSON to work around it.
+9. **Upstream capabilities (re-checked 2026-12-20 at `048dd43b`)**: v1.16.1 issue #26 landed and **was integrated on 2026-12-09**
+   (`title.layer_list params/keyframes` read-back/style inspection/write-back, live `session.info` `hostctx` polling and
+   "locate host-selected / create at host playhead", `batch.run` updates of existing ids, `undo.info` recorded before/after publish;
+   see `upstream-1.16-assessment.md`). 1.16.2–1.17.3 (`de761d03..048dd43b`, 282 commits) added no commands, parameters or
+   plugin API, so **nothing new to borrow**. Still missing: `clip.duplicate`, `comp.*`, `transport.*`, change feed,
+   `track.delete|move`, plugin API 2 (`behavior-spec` 235.7 still lists them as not done). The plugin has no presets/scripts,
+   so `preset.apply`/script arguments no longer matter; native `subtitle.*` is not integrated (incompatible with invariant 3).
+   Remaining gaps stay deferred and are not simulated locally.
 
 ## 13. Pitfall list (by problem that has occurred)
 

@@ -604,11 +604,13 @@ Windows 上这两处是 `%LOCALAPPDATA%\titlefx\templates` 与 `%LOCALAPPDATA%\t
 - **关键帧的合法范围是 `[剪辑起点, 剪辑起点+时长-1]`**：`at` 等于“结束帧”会被拒
   （`The time must inside clip N`）。所有出场动画都落在末帧，而不是下一帧。
 - 传输：`$XDG_RUNTIME_DIR/kinoklip-control-<uid>.sock`（`KK_CONTROL_SOCKET` 可覆盖）
-- 每条命令是一个撤销步（命令层没有批处理），所以一次发布会在撤销栈里留 N 步。
+- 单条命令默认一个撤销步；发布时已有 id 的更新/样式/标记走 `batch.run`（≤200 步/批），
+  创建与改时间仍单步，所以一次发布会在撤销栈里留若干步（发布报告记录 `undo_before/undo_after`）。
 
 ## 限制（v1）
 
-- **不跟随 Kinoklip 的播放头/走带**（命令层没有 `playhead.get` / `transport.*`），走带是台子自己的。
+- **不跟随 Kinoklip 的播放头/走带**：live 下只读 `session.info` 的播放头/选择（状态栏、定位宿主选中标题、
+  宿主当前帧新建），没有 `transport.*`，走带仍是台子自己的。
 - 预览是**按需单帧**：播放中不刷画面（每次一往返，而且 live 服务对同一连接串行）；看连续画面用 Kinoklip 时间线。
 - 体检靠**能量起音**：连续的背景音乐、环境声多时匹配会少；它给的是统计建议，不替代耳朵。
 - 拼出来的声不是最终混音：忽略片段效果（降噪/EQ）与轨道推子，只按**片段音量 + 淡入淡出**拼，16 kHz 单声道。

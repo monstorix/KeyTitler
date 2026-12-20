@@ -594,11 +594,14 @@ See `docs/manuscript-api.md` for interface and mapping details.
 - **The legal keyframe range is `[clip start, clip start + duration - 1]`**: `at` equal to the "end frame" is rejected
   (`The time must inside clip N`). All out animations land on the last frame, not the next one.
 - Transport: `$XDG_RUNTIME_DIR/kinoklip-control-<uid>.sock` (`KK_CONTROL_SOCKET` can override)
-- Every command is one undo step (the command layer has no batching), so one publish leaves N steps on the undo stack.
+- One command is one undo step by default; on publish, updates/style/marking of existing ids go through `batch.run`
+  (≤200 steps per batch), while creation and retiming stay single steps, so one publish leaves several steps on the undo
+  stack (the publish report records `undo_before/undo_after`).
 
 ## Limitations (v1)
 
-- **Does not follow Kinoklip's playhead/transport** (the command layer has no `playhead.get` / `transport.*`); transport belongs to the desk itself.
+- **Does not follow Kinoklip's playhead/transport**: in live mode it only reads `session.info`'s playhead/selection
+  (status bar, locate host-selected title, create at host playhead); there is no `transport.*`, and transport belongs to the desk itself.
 - Preview is **on-demand single frames**: no picture refresh during playback (each one is a round trip, and the live service is serial per connection); for continuous pictures use the Kinoklip timeline.
 - The check relies on **energy onsets**: with continuous background music or lots of ambient sound the match rate drops; it gives statistical advice and does not replace your ears.
 - The assembled audio is not the final mix: clip effects (noise reduction/EQ) and track faders are ignored, only **clip volume + fades** are applied, 16 kHz mono.

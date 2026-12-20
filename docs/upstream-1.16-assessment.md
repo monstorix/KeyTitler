@@ -310,3 +310,23 @@ KeyTitler 当前仍是“本地文档 + Title 剪辑发布”：
 - `clip.duplicate` 与 `track.delete/move`；清理和重排仍不完整。
 
 KeyTitler 不应把“全量原生字幕工作流”或“整次发布一步撤销”作为对外承诺；原生字幕只保留可选的纯文本导出。
+
+## 七、2026-12-20 复核：1.16.2 ~ 1.17.3（HEAD `048dd43b`）
+
+基线：Kinoklip `de761d03`（1.16.1）→ `048dd43b`（1.17.3，282 commits）。
+
+- **命令层无新增**：命令名仍 83 个（无增删）；`title.*` / `session.info` / `batch.run` / `undo.*` /
+  `subtitle.*` 的参数没有变化。
+- **插件 API 无变化**：`PresetRecipe` 占位符仍是 `$clip/$start/$end/$duration/$playhead/$last_effect`（无 `$last_clip`），
+  `ScriptRunner` 仍无 argv；`PluginManifest` 无 API 2（第二输入 / multi-pass 仍 roadmap `- [ ]`）。
+  diff 仅：Windows `python` 查找（`ScriptRunner.cpp`）与 plugin probe 的坏插件容错（`ProbeFailure.h` 等）。
+- **命令层代码差异只有三处，对 titlefx 都无收益**：
+  1. `transition.add/set` 的 overlap 模式语义（`TransitionCommands.cpp`；titlefx 不发 `transition.*`）；
+  2. `.kinoklip` 输出名防误写（`Command.cpp`，file/CLI 模式）；
+  3. `plugin.copy_builtin` 的 CRLF 归一（`PluginCommands.cpp`）。
+- 发布说明 1.16.2–1.17.3 集中在 UI、特效/转场、追踪、Inspector 预设、性能与导出；
+  `docs/behavior-spec.md` 235.7 仍列 change feed / `clip.duplicate` / `track.delete|move` 未做。
+
+结论：**本轮没有 titlefx 可借用的新能力**；维持 1.16.1 已接入的读回 / 宿主上下文 / 批量更新 / 撤销位置记录即可。
+本文件列出的“阶段 3 未做项”（`keyframe.delete`/`clip.delete` 批处理、自动撤销保护）与“阶段 4 可选原生字幕导出”
+是 titlefx 自己的后续项，不因本轮上游更新而改变。

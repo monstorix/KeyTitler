@@ -134,20 +134,29 @@ title_typewriter / title_text_box`）只是一组标题参数默认值，打轴�
   不原地改原文件；字幕↔图文卡↔人名条都可复制。
 - 测试：`test_nameplate_template`（模板读写/文档持久化/设计器规则/模板库套用/跨用途转换）。
 
-## 5. 上游建议清单（按收益排序，不主动推动）
+## 5. 上游建议清单（2026-12-20 复核 `048dd43b`；原清单状态）
 
-1. `playhead.get`（读当前帧）——让“当前帧新建/吸附到帧”不再手抄。
-2. `title.get` / 读图层参数——接管后能保留宿主样式，不必按模板重绘。
-3. `clip.duplicate`（复制整条标题）——真模板：设计一条 → 复制 N 份 → 换词。
-4. 读选择集 / `preset.apply`——脚本或预设能作用于“当前选中”。
-5. 脚本参数 / 对话框——把插件脚本变成可交互工具。
-6. 批量命令 / 撤销分组——一次发布 = 一个撤销步。
+v1.16.1 的 GitHub issue #26 已把原清单的一半落地：
 
-在这些落地之前，W1–W3 已经能把“宿主建 → 打轴台拉取/编辑/打轴/发布”的主链路走通，
-代价只是“宿主里的样式改不回、要按模板重绘”与“时间不能从播放头直接取”。
+1. `playhead.get`（读当前帧）—— ✅ live `session.info` → `playhead{frame,timecode}`。
+2. `title.get` / 读图层参数—— ✅ `title.layer_list params=true`（`keyframes=true` 附关键帧）。
+3. `clip.duplicate`（复制整条标题）—— ❌ 仍无。
+4. 读选择集 / `preset.apply`—— 读选择集 ✅ `session.info` → `selection{clips,tracks,currentClip}`；
+   `preset.apply` ❌ 仍无（插件已无预设/脚本，对 titlefx 不再需要）。
+5. 脚本参数 / 对话框—— ❌ 仍无（插件已无脚本，对 titlefx 不再需要）。
+6. 批量命令 / 撤销分组—— ✅ `batch.run`（≤200 步 = 1 撤销步，失败回滚）+ `undo.info / undo / redo`。
 
-> 2026-12-05 明确：上述上游能力**不主动推动、不在本地模拟**。上游仍在迭代，
-> 现在绕工程文件或猜选择集，等接口一变更得还债；W4 保持未启动。经验记录见 HANDOVER。
+仍缺且会卡 titlefx 的：`clip.duplicate`、`comp.*`、`transport.*`（走带控制）。
+上游 `subtitle.*` 已有，但字幕轨仍是覆盖层、不挂特效，与不变量 3 不兼容，不借用。
+
+**已接入（2026-12-09，阶段 1/2 + 阶段 3 部分；见 `upstream-1.16-assessment.md`）**：
+`title.layer_list params/keyframes`（读回/样式核对与显式写回）、live `session.info`（`hostctx.py` 轮询、
+状态栏播放头/选中数、定位宿主选中标题、宿主当前帧新建）、`batch.run`（已有 id 的更新/样式/标记批处理，
+≤200 步/批）、`undo.info`（发布前后记录撤销位置）。创建与改时间仍单步；`keyframe.delete`/`clip.delete`
+批量合并与自动撤销保护仍未做；原生字幕导出是可选阶段 4，未做。
+
+**2026-12-20 再核 1.16.2 ~ 1.17.3（`de761d03..048dd43b`，282 commits）**：命令名仍 83 个、无新增参数、
+无插件 API 变化，没有新可借能力；维护现状即可。
 
 ## 6. 边界与不变量（不破）
 
