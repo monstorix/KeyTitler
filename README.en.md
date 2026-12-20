@@ -44,6 +44,7 @@ KeyTitler/                                  Repository directory (GitHub repo na
     manuscript-api.md                       Manuscript system API integration
     cue-reuse-assessment.md                 Cue snippet reuse assessment and landing record
     ui-usability-audit.md                   UI usability audit after adding the snippet library
+    toolbar-menu-balance.md                 Toolbar / menu balance assessment (candidates and landing plan)
     handover.md                             Handover: architecture, contracts, decisions, pitfalls, TODOs
     kk-effects.md                           What can and cannot be borrowed from Kinoklip effects
   dist/

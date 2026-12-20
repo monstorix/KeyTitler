@@ -42,6 +42,7 @@ KeyTitler/                           仓库目录（GitHub 仓库名）
     manuscript-api.md                稿件系统 API 对接
     cue-reuse-assessment.md          字幕片段复用（cue snippets）研判与落地
     ui-usability-audit.md            加入片段库后的界面易用性审计
+    toolbar-menu-balance.md          工具栏 / 菜单栏平衡研判（候选与落点）
     handover.md                      交接：架构、契约、决策、踩坑、待办
     kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/

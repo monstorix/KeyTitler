@@ -255,6 +255,7 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
 | `docs/workflow-ideal.md` | Target workflow and phases (W1–W4) for host quick clip creation → cueing desk linkage pull/edit/cue/publish |
 | `docs/cue-reuse-assessment.md` | Cue snippet reuse: current state, options, snippet format, architecture assessment and landing record |
 | `docs/ui-usability-audit.md` | UI usability audit after adding the snippet library (menus/toolbar/shortcuts measured and handled) |
+| `docs/toolbar-menu-balance.md` | Toolbar/menu balance assessment: current state, per-candidate verdicts and P0/P1 landing plan (2026-12-20) |
 | `docs/main-ui-review.md` | Assessment of "mixing graphic cards into the cueing list" in the main UI and A/B/C/D plans (A/B/C/D implemented) |
 | `docs/timeline-audio-takeover-review.md` | Assessment of whether taking sound/waveform and taking over titles should merge into "Sync from timeline" (recommends a single entry, two optional stages) |
 | `docs/review-2026-12-04.md` | Read-only retrospective of the previous IDE (gaps + spec deviations + fix order) |
@@ -465,6 +466,12 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
   "Save as Snippet…" is disabled when the document has no cues. Self-tests 1133→1186 (+53). UI audit in
   `docs/ui-usability-audit.md`: only +2 Edit-menu entries, toolbar/top-level/other menus unchanged, `Ctrl+Shift+P`
   is unique; shortcut sheet now lists paste/merge/resegment/snap/tidy/host-rebuild/R.
+- 2026-12-20 toolbar/menu balance assessment (`docs/toolbar-menu-balance.md`, docs only): measured toolbar
+  `sizeHint` 770 px (zh) / 936 px (en), leaving only ~88 px at 1024 en; recommends fewer standalone buttons,
+  more dropdowns/hubs: split Publish (Publish All / Export SRT / Check host changes), add Paste Lines /
+  Insert snippet / New cue at current frame to the `New` menu, restore the template-library icon, and make
+  **Check timing (对帧体检)** the only new standalone button (left of Publish, timing/publish lenses only;
+  text vs icon TBD). Snap/resegment/tidy/rebuild/undo/open-save/language/settings stay in menus.
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
   - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `DARK_PAGE_QSS / DARK_CHROME_QSS / DARK_MENU_QSS`, `rail / inspector_panel / timeline_page`, `params_page` (hidden by default, shown with Document Settings), `begin_cue_run / _show_cue_list_compact / edit_current_text`, `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`, `zoom_to_selection`, `_assign_icon / _refresh_icons / _refresh_theme / _theme_changed / theme_box`, `_inspector_toggled / _hide_inspector_by_user / _inspector_auto / _cue_running`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `context_label / _update_context_strip / _pending_bottom`, `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`, `insert_type_menu / _fill_card_template_menu / card_fields_button`, `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`, `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed / _reset_slot_defaults / _update_slot_summary`, `open_document_settings / act_document_settings`;

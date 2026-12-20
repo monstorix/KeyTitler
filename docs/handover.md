@@ -248,6 +248,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
 | `docs/cue-reuse-assessment.md` | 字幕片段复用（cue snippets）：现状、方案比较、片段格式、架构评估与落地记录 |
 | `docs/ui-usability-audit.md` | 加入片段库后的界面易用性审计（菜单/工具栏/快捷键实测与处置） |
+| `docs/toolbar-menu-balance.md` | 工具栏/菜单栏平衡研判：现状、候选逐项判定与 P0/P1 落点（2026-12-20） |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
@@ -580,6 +581,11 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   选择器带搜索/预览/重命名/删除/导入导出；空文档禁用「保存为片段…」。自检 1133→1186（+53）。
   界面审计 `docs/ui-usability-audit.md`：仅编辑菜单 +2，工具栏/顶层菜单/其它菜单零变化，`Ctrl+Shift+P` 无冲突；
   快捷键表补齐粘贴台词/合并/重断/吸附/整理/按宿主样式重建/R。
+- 2026-12-20 工具栏/菜单栏平衡研判（`docs/toolbar-menu-balance.md`，仅文档）：实测工具栏 `sizeHint`
+  中文 770 / 英文 936 px（1024 英文仅余 ~88px）；建议“少加按钮、改下拉/中枢”：发布按钮带下拉
+  （全部发布/导出 SRT/检查宿主改动）、`新建▾` 补粘贴台词/从片段插入/当前帧新建句、恢复模板库 icon、
+  仅「对帧体检」作为独立按钮（在发布左侧，打轴/发布镜头可见，文字 vs 图标待拍板）；
+  吸附/断句/整理/重建/撤销/打开保存/语言/设置等留菜单。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、
