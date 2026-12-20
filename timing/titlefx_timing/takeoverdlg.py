@@ -103,10 +103,10 @@ class TakeoverDialog(QDialog):
         self._fill()
         marked = sum(1 for row in self.rows if row["clip"].get("marked"))
         self.summary.setText(
-            T("扫描到 %d 条候选（%d 条带本工具标记，%d 条未标记）。勾选后点「确定」接管。")
+            T("已扫描到 %d 个候选（%d 个带本工具标记，%d 个未标记）；请勾选后确认接管。")
             % (len(self.rows), marked, len(self.rows) - marked))
         if not self.rows:
-            self.summary.setText(T("时间线上没有可接管的标题（只扫描画面轨以上）。"))
+            self.summary.setText(T("时间线上未发现可接管的标题（仅扫描画面轨以上）。"))
 
     def _fill(self) -> None:
         fps = max(self.document.fps, 1e-6)
@@ -133,7 +133,7 @@ class TakeoverDialog(QDialog):
             for spec in specs:
                 if spec["text"] not in texts:
                     texts.append(spec["text"])
-            preview = " / ".join(texts)[:120] or T("（没有可读文字）")
+            preview = " / ".join(texts)[:120] or T("（无可读文字）")
             if len(specs) > 1:
                 preview = T("%d 句：%s") % (len(specs), preview)
             item = QTableWidgetItem(preview)
@@ -166,13 +166,12 @@ class TakeoverDialog(QDialog):
     def _accept(self) -> None:
         clips = self.selected_clips()
         if not clips:
-            QMessageBox.information(self, T("从时间线接管"), T("先勾选要接管的标题。"))
+            QMessageBox.information(self, T("从时间线接管"), T("请先勾选要接管的标题。"))
             return
         mode = T("图文卡") if self.wants_card() else T("字幕句")
         answer = QMessageBox.question(
             self, T("确认接管"),
-            T("把选中的 %d 条标题接管为%s？\n\n会删除宿主上的原剪辑，且不能撤销；"
-            "下次发布会按当前模板重绘。") % (len(clips), mode),
+            T("将选中的 %d 个标题接管为%s？\n\n此操作会删除宿主上的原剪辑且无法撤销；后续发布将按当前模板重绘。") % (len(clips), mode),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return

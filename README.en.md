@@ -45,6 +45,7 @@ KeyTitler/                                  Repository directory (GitHub repo na
     cue-reuse-assessment.md                 Cue snippet reuse assessment and landing record
     ui-usability-audit.md                   UI usability audit after adding the snippet library
     toolbar-menu-balance.md                 Toolbar / menu balance assessment (candidates and landing plan)
+    ui-copy-style.md                        UI copy style guide (terms, banned informal wording, guard test)
     handover.md                             Handover: architecture, contracts, decisions, pitfalls, TODOs
     kk-effects.md                           What can and cannot be borrowed from Kinoklip effects
   dist/
@@ -184,7 +185,7 @@ The following internal identifiers are deliberately left unchanged, so that exis
 
 ## Self-check
 
-- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1196 items, all green).
+- Timing app: `cd timing && python3 -B tests/selftest.py` (currently 1199 items, all green).
 - Plugin: still needs `plugin validate` confirmed on a real machine (dual compile of GL 3.3 / ES 3.0), and
   `plugin render preview` (all four shaders produce output).
 

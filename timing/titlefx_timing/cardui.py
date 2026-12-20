@@ -157,7 +157,7 @@ class CardDialog(QDialog):
         form.addRow(T("开始"), self.start_spin)
         form.addRow(T("结束"), self.end_spin)
         form.addRow(T("轨道"), self.track_edit)
-        form.addRow(T("绑定台词"), self.cue_box)
+        form.addRow(T("绑定字幕句"), self.cue_box)
         form.addRow(T("转场"), self.transition_box)
         form.addRow(T("转场时长"), self.frames_spin)
         self.look_button = QPushButton(T("看开始帧"))
@@ -248,7 +248,7 @@ class CardDialog(QDialog):
     def _preview_ready(self, _frame: int, png: bytes) -> None:
         image = QImage.fromData(png, "PNG")
         if image.isNull():
-            self.frame_preview.set_message(T("这一帧解不出来"))
+            self.frame_preview.set_message(T("无法解码当前帧"))
             return
         self.frame_preview.set_image(image)
 
@@ -276,7 +276,7 @@ class CardDialog(QDialog):
     def _save_template(self) -> None:
         template = self._template()
         if not template:
-            QMessageBox.warning(self, T("存为模板"), T("当前模板不存在，不能另存"))
+            QMessageBox.warning(self, T("存为模板"), T("当前模板不存在，无法另存"))
             return
         base = docmod.unique_card_template_id(
             "card_%s" % str(self.template_box.currentData() or "copy").split("/")[-1])
@@ -293,7 +293,7 @@ class CardDialog(QDialog):
         try:
             path = docmod.save_card_template(template_id, draft, name=template_id)
         except OSError as error:
-            QMessageBox.warning(self, T("存为模板"), T("写不了模板文件：%s") % error)
+            QMessageBox.warning(self, T("存为模板"), T("无法写入模板文件：%s") % error)
             return
         self.template_box.blockSignals(True)
         self.template_box.addItem(template_id, template_id)
@@ -343,11 +343,11 @@ class CardDialog(QDialog):
         self.field_widgets: dict = {}
         self.pages_table: QTableWidget | None = None
         if not template:
-            self.mode_label.setText(T("模板不存在，请检查 templates/cards 下的文件。"))
+            self.mode_label.setText(T("模板不存在，请检查 templates/cards 目录下的文件。"))
             return
         if mode == "pages":
             columns = [element for element in elements if element.get("id") != "page_label"]
-            self.mode_label.setText(T("翻页卡：每行一页；页码由发布器自动生成。"))
+            self.mode_label.setText(T("翻页卡：每行一页，页码由发布器自动生成。"))
             self.pages_table = QTableWidget(0, len(columns))
             self.pages_table.setHorizontalHeaderLabels(
                 [str(element.get("name") or element.get("id")) for element in columns])
@@ -373,7 +373,7 @@ class CardDialog(QDialog):
             holder.setLayout(bar)
             self.fields_layout.addRow(holder)
             return
-        self.mode_label.setText(T("单条卡：每个字段一层文字；留空则不显示该层。"))
+        self.mode_label.setText(T("单条卡：每个字段对应一个文字图层，留空则隐藏该层。"))
         for element in elements:
             key = str(element.get("id") or "")
             if not key:
@@ -391,7 +391,7 @@ class CardDialog(QDialog):
             self.field_widgets[key] = widget
             self.fields_layout.addRow(label, widget)
         if not self.field_widgets:
-            self.fields_layout.addRow(QLabel(T("没有文字层")))
+            self.fields_layout.addRow(QLabel(T("无文字图层")))
 
     def _remove_page(self) -> None:
         if self.pages_table is None:
@@ -423,7 +423,7 @@ class CardDialog(QDialog):
                 if pages:
                     values["pages"] = pages
                 elif not quiet:
-                    raise ValueError(T("翻页卡至少要有 一页内容"))
+                    raise ValueError(T("翻页卡至少需要一页内容"))
             else:
                 for key, widget in self.field_widgets.items():
                     if isinstance(widget, QPlainTextEdit):
@@ -552,7 +552,7 @@ class CardDialog(QDialog):
         try:
             self._result = self.values()
         except ValueError as error:
-            QMessageBox.warning(self, T("还不能确定"), "%s" % error)
+            QMessageBox.warning(self, T("尚无法确定"), "%s" % error)
             return
         super().accept()
 
@@ -656,7 +656,7 @@ class CardPanel(QWidget):
             "lower_third" if "lower_third" in docmod.card_template_ids() else (
                 docmod.card_template_ids()[0] if docmod.card_template_ids() else ""))
         if not template:
-            QMessageBox.warning(self, T("没有模板"), T("templates/cards 下没有可用的卡片模板。"))
+            QMessageBox.warning(self, T("无模板"), T("templates/cards 目录下无可用卡片模板。"))
             return None
         if start_frame is None and callable(self.current_frame):
             try:
@@ -711,7 +711,7 @@ class CardPanel(QWidget):
         card = self._selected_card()
         if card is None or self.document is None:
             return
-        answer = QMessageBox.question(self, T("删除图文卡"), T("删除这张卡？下次发布会清掉它的旧剪辑。"),
+        answer = QMessageBox.question(self, T("删除图文卡"), T("是否删除此卡片？下次发布时将清理其旧剪辑。"),
                                       QMessageBox.Yes | QMessageBox.No)
         if answer != QMessageBox.Yes:
             return

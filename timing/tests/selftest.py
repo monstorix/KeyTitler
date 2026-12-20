@@ -976,7 +976,7 @@ def test_dialog():
     dialog.clip_box.setCurrentIndex(0)
     dialog.remove_clip()
     check("字幕剪辑不能删",
-          dialog.clip_box.count() == 3 and "不能删" in dialog.clip_warning.text(),
+          dialog.clip_box.count() == 3 and "不可删除" in dialog.clip_warning.text(),
           (dialog.clip_box.count(), dialog.clip_warning.text()))
     dialog.clip_box.setCurrentIndex(1)
     dialog.remove_clip()
@@ -1804,7 +1804,7 @@ def test_plate_media():
         check("底板按块对齐",
               kino.media_clips and kino.media_clips[0][1:3] == (25, 85), kino.media_clips)
         check("报告写了腾轨与计数",
-              report.plates == 1 and any("腾给底板" in note for note in report.notes),
+              report.plates == 1 and any("释放为底板轨" in note for note in report.notes),
               (report.summary(), report.notes))
 
         style["clips"][0]["media"] = "/tmp/short.mov"
@@ -1872,7 +1872,7 @@ def test_plate_ownership():
         check("原有剪辑还在", [clip["id"] for clip in kino.clip_list("V3")] == [900],
               kino.clip_list("V3"))
         check("腾轨成功并有提示", fresh.plate_track == "V2"
-              and any("腾给底板" in note for note in report.notes), report.notes)
+              and any("释放为底板轨" in note for note in report.notes), report.notes)
 
         # 底板轨有别人的剪辑：先报错，不覆盖
         busy = make_doc("block", 2)
@@ -2188,9 +2188,9 @@ def test_toolbar_balance():
           [action.text() for action in more_actions])
     insert_actions = window.insert_type_menu.actions()
     insert_texts = [action.text() for action in insert_actions if not action.isSeparator()]
-    check("新建菜单含当前帧新建/粘贴台词/插入片段",
+    check("新建菜单含当前帧新建/粘贴文本/插入片段",
           "在当前帧新建字幕句" in insert_texts
-          and any(text.startswith("粘贴台词") for text in insert_texts)
+          and any(text.startswith("粘贴文本") for text in insert_texts)
           and any(action is window.act_insert_snippet for action in insert_actions)
           and "卡片模板" in insert_texts,
           insert_texts[-6:])
@@ -3089,11 +3089,11 @@ def test_view_filter_and_card_band():
 
     window = MainWindow()
     check("发布页签空状态",
-          "还没有内容" in tree_text(window.review_tree),
+          "当前无内容" in tree_text(window.review_tree),
           tree_text(window.review_tree))
     check("空文档显示列表空状态",
           not window.empty_hint.isHidden()
-          and "还没有内容" in window.empty_hint.text(),
+          and "当前无内容" in window.empty_hint.text(),
           (window.empty_hint.isHidden(), window.empty_hint.text()))
     window.document.cues = [docmod.Cue(start=0, end=25, text="第一句"),
                             docmod.Cue(start=30, end=55, text="第二句")]
@@ -3298,7 +3298,7 @@ def test_view_filter_and_card_band():
     window._select_card(0)
     check("卡片检查器只放常用项、高级编辑有明确入口",
           "高级编辑" in window.card_fields_button.text()
-          and "完整卡片编辑器" in window.card_fields_button.toolTip(),
+          and "卡片高级编辑器" in window.card_fields_button.toolTip(),
           (window.card_fields_button.text(), window.card_fields_button.toolTip()))
     window.dirty = False
     window.close()
@@ -4325,13 +4325,13 @@ def test_checkup():
     check("基本重合", abs(report.median_ms) <= 20.0, report.median_ms)
     check("结果可信", not report.unreliable and report.coverage >= 0.99, report.coverage)
     check("没有相对偏出", not report.outliers, report.outliers)
-    check("报告不提改设置", "体检不改任何设置" in report.text(fps), report.text(fps))
+    check("报告不提改设置", "体检不修改任何设置" in report.text(fps), report.text(fps))
 
     early = [docmod.Cue(start=int(round(t * fps)) - 4, end=int(round((t + 0.5) * fps)), text="句")
              for t in (1.0, 2.4, 4.0)]
     report = checkup.check(early, fps, samples, rate)
     check("量出整批提前", report.median_ms > 60, report.median_ms)
-    check("报告说“早”", "比话音起点早" in report.text(fps), report.text(fps).splitlines()[1])
+    check("报告说“早”", "比语音起点早" in report.text(fps), report.text(fps).splitlines()[1])
 
     skewed = [docmod.Cue(start=int(round(t * fps)), end=int(round((t + 0.5) * fps)), text="句")
               for t in (1.0, 2.4, 4.0)]
@@ -5824,7 +5824,7 @@ def test_cards():
     check("卡片轨被占时只报错不中断", report.errors and not busy.clip_ids,
           (report.errors, busy.clip_ids))
     check("占用错误码是 track_busy",
-          any("track_busy" in error or "已经有别的剪辑" in error
+          any("track_busy" in error or "已有其他剪辑" in error
               for error in report.errors), report.errors)
 
     document.cards = []
@@ -6819,6 +6819,54 @@ def test_i18n():
         i18n.set_language(old)
 
 
+def test_copy_style():
+    """界面文案风格守卫：口语、旧术语、提示词式口吻不再回流。"""
+    print("界面文案风格守卫")
+    import ast
+    banned = ["吧", "靠耳朵", "腾轨", "腾给", "建不上", "没有建上", "删不掉",
+              "写不了", "解不出来", "看看位置", "对不对", "话音", "孤儿",
+              "不用重断", "不用整理", "换个轨道", "拼声音", "粘贴台词", "绑定台词"]
+    package = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "titlefx_timing")
+    hits = []
+    total = 0
+    for name in sorted(os.listdir(package)):
+        if not name.endswith(".py"):
+            continue
+        tree = ast.parse(open(os.path.join(package, name), encoding="utf-8").read())
+        skip = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)) and node.body:
+                first = node.body[0]
+                if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) \
+                        and isinstance(first.value.value, str):
+                    skip.add(id(first.value))
+            if isinstance(node, ast.JoinedStr):
+                for child in ast.walk(node):
+                    skip.add(id(child))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+                continue
+            if id(node) in skip or not re.search(r"[\u4e00-\u9fff]", node.value):
+                continue
+            total += 1
+            for word in banned:
+                if word in node.value:
+                    hits.append((name, node.lineno, word, node.value))
+                    break
+    check("界面文案无口语/旧术语残留", not hits, hits[:5])
+    check("中文界面文案已覆盖", total > 900, total)
+    with open(os.path.join(package, "data", "i18n", "en.json"), encoding="utf-8") as handle:
+        catalog = json.load(handle)
+    pattern = re.compile(
+        r"Use your ears|Can't |nothing here yet|extra lines are uncued|"
+        r"Check them and click|click OK|the ones to take over", re.I)
+    informal = [key for key, value in catalog.items()
+                if isinstance(value, str) and pattern.search(value)]
+    check("英文文案无口语残留", not informal, informal[:5])
+
+
 def test_cue_focus_flow():
     print("连续打轴：专注与侧面板动线")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -7098,7 +7146,7 @@ def test_snippet_dialog():
                   for index in range(tree.topLevelItemCount())}
         check("快捷键表补全片段/粘贴/合并",
               ("插入片段…", "Ctrl+Shift+P") in listed
-              and ("粘贴台词…", "Ctrl+Shift+V") in listed
+              and ("粘贴文本…", "Ctrl+Shift+V") in listed
               and ("合并下一句", "Ctrl+J") in listed
               and ("按宿主样式重建", "Ctrl+Alt+P") in listed,
               sorted(listed)[:4])
@@ -7115,7 +7163,7 @@ def test_snippet_dialog():
         check("搜索按台词过滤", insert.list.count() == 1
               and insert._selected().id == "开篇问候", insert.list.count())
         insert.search_edit.setText("不存在的词")
-        check("无匹配显示空态", "没有匹配" in insert.title_label.text()
+        check("无匹配显示空态", "无匹配" in insert.title_label.text()
               and not insert.insert_button.isEnabled(), insert.title_label.text())
         insert.search_edit.setText("过场")
         check("按标签过滤", insert.list.count() == 1
@@ -7430,6 +7478,7 @@ def main():
     test_api()
     test_settings()
     test_i18n()
+    test_copy_style()
     test_snippet_library()
     test_snippet_dialog()
     test_manuscript_dialog()

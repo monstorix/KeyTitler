@@ -72,7 +72,7 @@ class ManuscriptDialog(QDialog):
         for spec in manuscript.content_types():
             box = QCheckBox(str(spec.get("label") or spec.get("id")), self)
             box.setChecked(str(spec.get("id")) in wanted)
-            box.setToolTip(T("只导入勾选的内容类型；取消勾选后不生成对应的 cue"))
+            box.setToolTip(T("仅导入勾选的内容类型；未勾选类型不生成字幕句"))
             box.toggled.connect(lambda *_: self._filters_changed())
             kinds_row.addWidget(box)
             self.content_boxes.append((str(spec.get("id")), box))
@@ -82,7 +82,7 @@ class ManuscriptDialog(QDialog):
 
         self.preview = QPlainTextEdit(self)
         self.preview.setReadOnly(True)
-        self.preview.setPlaceholderText(T("选中一篇稿件后，这里显示段落统计与开头几行"))
+        self.preview.setPlaceholderText(T("选中稿件后显示段落统计与内容预览"))
         outer.addWidget(self.preview, 1)
 
         self.note = QLabel("", self)
@@ -100,7 +100,7 @@ class ManuscriptDialog(QDialog):
             self.mode_box.model().item(1).setEnabled(False)
             self.mode_box.model().item(2).setEnabled(False)
         self.mode_box.model().item(2).setEnabled(False)
-        self.mode_box.setToolTip(T("替换会清空当前 cue 列表；已发布的文档不能直接替换"))
+        self.mode_box.setToolTip(T("替换将清空当前字幕句列表；已发布的文档不可直接替换"))
         bottom.addWidget(self.mode_box)
         bottom.addStretch(1)
         self.buttons = QDialogButtonBox(self)
@@ -262,7 +262,7 @@ class ManuscriptDialog(QDialog):
         if note:
             lines.append(T("审核：%s") % note)
         if self.same_as_current:
-            lines.insert(0, T("这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。")
+            lines.insert(0, T("稿件与当前文档一致（ver %s），已阻止追加；如需重新导入请选择“替换”。")
                          % (self.meta.get("ver") or "?"))
             lines.insert(1, "")
         lines.append("")
@@ -275,7 +275,7 @@ class ManuscriptDialog(QDialog):
     # ---- 结果 ----
     def _accept(self) -> None:
         if not self.cues:
-            QMessageBox.information(self, T("没有可导入的内容"), T("这篇稿件没有生成任何句子。"))
+            QMessageBox.information(self, T("无可导入内容"), T("该稿件未生成任何字幕句。"))
             return
         self.mode = str(self.mode_box.currentData() or "append")
         super().accept()

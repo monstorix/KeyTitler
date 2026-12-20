@@ -116,7 +116,7 @@ class TimelineSyncDialog(QDialog):
                 try:
                     self.cut = timeline.read(self.kino)
                 except KinoError as error:
-                    self.summary.setText(T("读不到时间线：%s") % error.message)
+                    self.summary.setText(T("无法读取时间线：%s") % error.message)
                     return
             clips = publish.scan_titles(self.kino, self.document, marked_only=False,
                                         candidates=self.cut.title_clips)
@@ -130,7 +130,7 @@ class TimelineSyncDialog(QDialog):
 
     def _update_summary(self) -> None:
         if self.cut is None:
-            self.summary.setText(T("读不到时间线。"))
+            self.summary.setText(T("无法读取时间线。"))
             return
         fps = max(float(self.cut.fps), 1e-6)
         spans = self.cut.usable()
@@ -178,7 +178,7 @@ class TimelineSyncDialog(QDialog):
             for spec in specs:
                 if spec["text"] not in texts:
                     texts.append(spec["text"])
-            preview = " / ".join(texts)[:120] or T("（没有可读文字）")
+            preview = " / ".join(texts)[:120] or T("（无可读文字）")
             if len(specs) > 1:
                 preview = T("%d 句：%s") % (len(specs), preview)
             item = QTableWidgetItem(preview)
@@ -222,18 +222,17 @@ class TimelineSyncDialog(QDialog):
 
     def _accept(self) -> None:
         if not self.wants_audio() and not self.wants_titles():
-            QMessageBox.information(self, T("从时间线同步"), T("至少选一段：声音/波形或接管标题。"))
+            QMessageBox.information(self, T("从时间线同步"), T("请至少选择一项：声音/波形或接管标题。"))
             return
         clips = self.selected_clips()
         if self.wants_titles() and not clips:
-            QMessageBox.information(self, T("从时间线同步"), T("勾选要接管的标题。"))
+            QMessageBox.information(self, T("从时间线同步"), T("请勾选要接管的标题。"))
             return
         if clips:
             mode = T("图文卡") if self.wants_card() else T("字幕句")
             answer = QMessageBox.question(
                 self, T("确认接管"),
-                T("把选中的 %d 条标题接管为%s？\n\n会删除宿主上的原剪辑，且不能撤销；"
-                "下次发布会按当前模板重绘。") % (len(clips), mode),
+                T("将选中的 %d 个标题接管为%s？\n\n此操作会删除宿主上的原剪辑且无法撤销；后续发布将按当前模板重绘。") % (len(clips), mode),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return

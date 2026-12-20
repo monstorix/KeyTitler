@@ -43,6 +43,7 @@ KeyTitler/                           仓库目录（GitHub 仓库名）
     cue-reuse-assessment.md          字幕片段复用（cue snippets）研判与落地
     ui-usability-audit.md            加入片段库后的界面易用性审计
     toolbar-menu-balance.md          工具栏 / 菜单栏平衡研判（候选与落点）
+    ui-copy-style.md                 界面文案规范（术语、禁用口语与守卫测试）
     handover.md                      交接：架构、契约、决策、踩坑、待办
     kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/
@@ -189,7 +190,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 三个打轴�
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1196 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1199 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 

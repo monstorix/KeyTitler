@@ -93,7 +93,7 @@ def _default_transport(url: str, headers: dict, timeout: float) -> tuple:
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode("utf-8", "replace")
     except urllib.error.URLError as error:
-        raise ApiError(T("连不上稿件系统：%s") % error.reason, "network")
+        raise ApiError(T("无法连接稿件系统：%s") % error.reason, "network")
 
 
 class Client:
@@ -110,7 +110,7 @@ class Client:
                           retry: bool = True) -> dict:
         """按 v1.5 信封 `{ok, data, meta?}` 发请求；`meta` 在顶层（不在 data 里）。"""
         if not self.token:
-            raise ApiError(T("没有配置 token：设 TITLEFX_API_TOKEN，或在仓库根 .env 写一行 token"),
+            raise ApiError(T("未配置 token：请设置 TITLEFX_API_TOKEN，或在仓库根目录 .env 中写入 token"),
                            "no_token")
         url = self.base + path
         query = {key: value for key, value in (params or {}).items()

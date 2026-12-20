@@ -544,7 +544,7 @@ class TemplateLibrary(QDialog):
             return
         template_id, usage = docmod.import_any_template(path)
         if not template_id:
-            QMessageBox.warning(self, T("导入失败"), T("这个文件不是有效的模板 JSON。"))
+            QMessageBox.warning(self, T("导入失败"), T("该文件不是有效的模板 JSON。"))
             return
         self.note = T("已导入%s模板「%s」") % (USAGE_LABEL.get(usage, ""), template_id)
         self.usage_box.setCurrentIndex(self.usage_box.findData(usage))

@@ -220,7 +220,7 @@ def _csv_int(value, label: str) -> int:
 def segments_from_csv(rows) -> list:
     """从导出 CSV 中读取段落；同一段落的多行自动去重。只导入段落，不动内容。"""
     if not rows:
-        raise ValueError(T("CSV 没有数据行。"))
+        raise ValueError(T("CSV 中无数据行。"))
     missing = [key for key in ("segment_name", "segment_start", "segment_end")
                if key not in rows[0]]
     if missing:
@@ -234,7 +234,7 @@ def segments_from_csv(rows) -> list:
         start = _csv_int(row.get("segment_start"), T("开始"))
         end = _csv_int(row.get("segment_end"), T("结束"))
         if start < 0 or end <= start:
-            raise ValueError(T("段落数据无效：%s") % T("结束必须大于开始"))
+            raise ValueError(T("段落数据无效：%s") % T("结束帧必须大于开始帧"))
         key = (name, start, end)
         if key in seen:
             continue
@@ -242,7 +242,7 @@ def segments_from_csv(rows) -> list:
         segments.append(docmod.Segment(id=len(segments) + 1, name=name,
                                        start=start, end=end))
     if not segments:
-        raise ValueError(T("没有可导入的段落。"))
+        raise ValueError(T("无可导入的段落。"))
     ordered = sorted(segments, key=lambda segment: (segment.start, segment.id))
     for previous, current in zip(ordered, ordered[1:]):
         if current.start < previous.end:
@@ -356,8 +356,8 @@ class FramesDialog(QDialog):
         self.start_spin.valueChanged.connect(self._sync_end)
         form.addRow(T("开始"), self.start_spin)
         form.addRow(T("结束"), self.end_spin)
-        hint = QLabel(T("字幕段只改开始时间，整段一起平移。") if shift_only
-                      else T("只改这个条目的时间，不移动其他内容。"), self)
+        hint = QLabel(T("字幕段仅修改开始时间，整段一起平移。") if shift_only
+                      else T("仅修改该条目的时间，不移动其他内容。"), self)
         hint.setWordWrap(True)
         form.addRow(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
@@ -414,22 +414,22 @@ class ConflictDialog(QDialog):
         self.time_button.clicked.connect(self._action_time)
         actions.addWidget(self.time_button)
         self.lane_button = QPushButton(T("换车道"), self)
-        self.lane_button.setToolTip(T("只对图文卡生效；换车道后立即重新检查。"))
+        self.lane_button.setToolTip(T("仅对图文卡生效；更换车道后自动重新检查。"))
         self.lane_button.clicked.connect(self._action_lane)
         actions.addWidget(self.lane_button)
         self.override_button = QPushButton(T("确认覆盖"), self)
         self.override_button.setToolTip(
-            T("只在跨层覆盖提示时可用；不删除字幕，只记录覆盖意图。"))
+            T("仅用于跨层覆盖提示；不删除字幕，仅记录覆盖意图。"))
         self.override_button.clicked.connect(self._action_override)
         actions.addWidget(self.override_button)
         self.suppress_button = QPushButton(T("改为抑制"), self)
         self.suppress_button.setToolTip(
-            T("只在完整覆盖时可用；让高车道卡片隐藏低车道内容，不删除字幕。"))
+            T("仅在完整覆盖时可用；由高车道卡片覆盖低车道内容，不删除字幕。"))
         self.suppress_button.clicked.connect(self._action_suppress)
         actions.addWidget(self.suppress_button)
         layout.addLayout(actions)
 
-        hint = QLabel(T("改时间或换车道后立即重新检查；没有冲突时窗口自动关闭。"), self)
+        hint = QLabel(T("修改时间或车道后自动重新检查；无冲突时自动关闭窗口。"), self)
         hint.setWordWrap(True)
         layout.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.Close, self)
@@ -617,7 +617,7 @@ class RundownPanel(QWidget):
         layout = QVBoxLayout(self)
         bar = QHBoxLayout()
         self.add_segment_button = QPushButton(T("+ 段落"), self)
-        self.add_segment_button.setToolTip(T("新建一个段落/场景；不移动已有内容"))
+        self.add_segment_button.setToolTip(T("新建段落/场景，不移动已有内容"))
         self.add_segment_button.clicked.connect(self.add_segment)
         bar.addWidget(self.add_segment_button)
 
@@ -645,19 +645,19 @@ class RundownPanel(QWidget):
         self.delete_segment_button.clicked.connect(self.delete_segment)
         bar.addWidget(self.delete_segment_button)
         self.time_button = QPushButton(T("改时间"), self)
-        self.time_button.setToolTip(T("只改这个条目的时间，不移动其他内容。"))
+        self.time_button.setToolTip(T("仅修改该条目的时间，不移动其他内容。"))
         self.time_button.setEnabled(False)
         self.time_button.clicked.connect(self.edit_time)
         bar.addWidget(self.time_button)
         self.publish_button = QPushButton(T("发布本段"), self)
         self.publish_button.setToolTip(
-            T("只发布当前段落的字幕与图文卡，不移动其他内容。"))
+            T("仅发布当前段落的字幕与图文卡，不移动其他内容。"))
         self.publish_button.setEnabled(False)
         self.publish_button.clicked.connect(self.publish_segment)
         bar.addWidget(self.publish_button)
         self.ripple_check = QCheckBox(T("移动后顺延"), self)
         self.ripple_check.setToolTip(
-            T("拖拽或改时间时，把本段后续内容一起后移/前移。"))
+            T("拖动或修改时间时，将本段后续内容一并前移或后移。"))
         bar.addWidget(self.ripple_check)
         self.io_button = QToolButton(self)
         self.io_button.setText(T("导入/导出"))
@@ -671,7 +671,7 @@ class RundownPanel(QWidget):
         self.check_button.clicked.connect(self.check_conflicts)
         bar.addWidget(self.check_button)
         self.filter_box = QComboBox(self)
-        self.filter_box.setToolTip(T("按冲突/发布状态过滤节目单；不影响内容。"))
+        self.filter_box.setToolTip(T("按冲突或发布状态过滤节目单；不影响内容。"))
         self.filter_box.addItem(T("全部"), "all")
         self.filter_box.addItem(T("只看冲突"), "conflict")
         self.filter_box.addItem(T("只看未发布"), "unpublished")
@@ -713,7 +713,7 @@ class RundownPanel(QWidget):
         self.detail.setMinimumHeight(42)
         self.detail.setForegroundRole(QPalette.WindowText)
         layout.addWidget(self.detail)
-        self.hint = QLabel(T("单击只选中；双击定位并编辑。插入卡片不会移动已有字幕。"), self)
+        self.hint = QLabel(T("单击选中，双击定位并编辑；插入卡片不影响已有字幕的时间。"), self)
         theme.muted(self.hint)
         layout.addWidget(self.hint)
 
@@ -760,7 +760,7 @@ class RundownPanel(QWidget):
             if int(segment.id) in bad_segments:
                 for column in range(5):
                     root.setForeground(column, QBrush(status_color("error")))
-                root.setToolTip(0, T("与相邻段落范围重叠；发布前需要调整。"))
+                root.setToolTip(0, T("与相邻段落范围重叠，发布前需调整。"))
             self.tree.addTopLevelItem(root)
             root.setFirstColumnSpanned(True)
             roots[int(segment.id)] = root
@@ -955,9 +955,9 @@ class RundownPanel(QWidget):
                                    _tc(issue.start, self.document.fps),
                                    _tc(issue.end, self.document.fps)))
         elif not self.document.cues and not self.document.cards:
-            self.detail.setText(T("还没有字幕或图文卡。"))
+            self.detail.setText(T("暂无字幕或图文卡。"))
         else:
-            self.detail.setText(T("没有发现冲突。"))
+            self.detail.setText(T("未发现冲突。"))
 
     # ------------------------------------------------------------------ 选择/定位
     def _selection_changed(self) -> None:
@@ -1095,7 +1095,7 @@ class RundownPanel(QWidget):
         if not move_entry_with_ripple(self.document, entry, new_start,
                                       new_start + duration, ripple=ripple,
                                       before_change=self.main._snapshot):
-            self.detail.setText(T("无法顺延：会把条目推出段落范围。"))
+            self.detail.setText(T("无法顺延：条目将超出段落范围。"))
             return
         self.main.dirty = True
         self.main._refresh_all()
@@ -1111,7 +1111,7 @@ class RundownPanel(QWidget):
             with open(path, "w", newline="", encoding="utf-8-sig") as handle:
                 csv.writer(handle).writerows(rows)
         except OSError as error:
-            QMessageBox.warning(self, T("导出节目单"), T("写不了文件：%s") % error)
+            QMessageBox.warning(self, T("导出节目单"), T("无法写入文件：%s") % error)
             return
         self.detail.setText(T("已导出 %d 行到 %s") % (len(rows) - 1, path))
 
@@ -1128,7 +1128,7 @@ class RundownPanel(QWidget):
             return
         if QMessageBox.question(
                 self, T("导入段落"),
-                T("将用 %d 个段落替换当前段落；不移动字幕或图文卡。继续？")
+                T("将用 %d 个段落替换当前段落，不移动字幕或图文卡。是否继续？")
                 % len(segments),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
@@ -1236,7 +1236,7 @@ class RundownPanel(QWidget):
             return
         if QMessageBox.question(
                 self, T("删除段落"),
-                T("只删除段落记录，不删除字幕或图文卡。确定删除“%s”？")
+                T("仅删除段落记录，不删除字幕或图文卡。确认删除“%s”？")
                 % (segment.name or T("未命名")),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
@@ -1282,7 +1282,7 @@ class RundownPanel(QWidget):
     def check_conflicts(self) -> None:
         self.reload()
         if not self._issues:
-            QMessageBox.information(self, T("冲突检查"), T("没有发现冲突。"))
+            QMessageBox.information(self, T("冲突检查"), T("未发现冲突。"))
             return
         panel = ConflictDialog(self.document, self._issues, self.document.fps, self,
                                before_change=self.main._snapshot)

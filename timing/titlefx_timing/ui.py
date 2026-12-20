@@ -106,7 +106,7 @@ class Waveform(QWidget):
         self.playhead_s = 0.0
         self.cursor_s = 0.0
         self.document = None
-        self.message = T("波形未载入：先「获取时间轴声音…」或「打开文件…」")
+        self.message = T("波形未载入：请先执行「获取时间轴声音…」或「打开文件…」")
         self.starts: list = []      # 语音段起点（秒），在波形上画成细虚线
         self.view_start = 0.0       # 时间窗起点（秒）；view_span=0 表示全览
         self.view_span = 0.0
@@ -773,7 +773,7 @@ class MainWindow(QMainWindow):
         self.act_insert_snippet.triggered.connect(self.insert_snippet_dialog)
         self.addAction(self.act_insert_snippet)
         self.act_save_snippet = QAction(T("保存为片段…"), self)
-        self.act_save_snippet.setToolTip(T("把当前文档的一段存进片段库，供其它工程复用"))
+        self.act_save_snippet.setToolTip(T("将当前文档片段存入片段库，供其他工程复用"))
         self.act_save_snippet.triggered.connect(self.save_snippet_dialog)
         self.addAction(self.act_save_snippet)
         self.act_publish = QAction(T("发布到 Kinoklip"), self)
@@ -1038,7 +1038,7 @@ class MainWindow(QMainWindow):
         self.act_bottom_panel.setCheckable(True)
         self.act_bottom_panel.setChecked(False)
         self.act_bottom_panel.setShortcut(QKeySequence("Ctrl+Shift+B"))
-        self.act_bottom_panel.setToolTip(T("显示或收起节目单与发布面板"))
+        self.act_bottom_panel.setToolTip(T("显示/收起节目单与发布面板"))
         self._assign_icon(self.act_bottom_panel, "view-bottom-pane", "view-split-top-bottom")
         self.act_bottom_panel.toggled.connect(self._set_bottom_visible)
         bar.addAction(self.act_bottom_panel)
@@ -1052,14 +1052,14 @@ class MainWindow(QMainWindow):
         self.act_palette_visible = QAction(T("类型"), self)
         self.act_palette_visible.setCheckable(True)
         self.act_palette_visible.setChecked(False)
-        self.act_palette_visible.setToolTip(T("显示或隐藏类型面板"))
+        self.act_palette_visible.setToolTip(T("显示/隐藏类型面板"))
         self.act_palette_visible.setShortcut(QKeySequence("Ctrl+Shift+L"))
         self.act_palette_visible.toggled.connect(self._set_palette_visible)
         self.act_inspector_visible = QAction(T("检查器"), self)
         self.act_inspector_visible.setCheckable(True)
         self.act_inspector_visible.setChecked(False)
         self.act_inspector_visible.setShortcut(QKeySequence("Ctrl+Shift+I"))
-        self.act_inspector_visible.setToolTip(T("显示或隐藏选中对象检查器"))
+        self.act_inspector_visible.setToolTip(T("显示/隐藏选中对象检查器"))
         self.act_inspector_visible.toggled.connect(self._inspector_toggled)
         self.act_inspector_pin = QAction(T("固定检查器"), self)
         self.act_inspector_pin.setCheckable(True)
@@ -1068,17 +1068,17 @@ class MainWindow(QMainWindow):
         self.act_preview_pip.setCheckable(True)
         self.act_preview_pip.setChecked(True)
         self.act_preview_pip.setShortcut(QKeySequence("Ctrl+Shift+M"))
-        self.act_preview_pip.setToolTip(T("显示或隐藏悬浮预览"))
+        self.act_preview_pip.setToolTip(T("显示/隐藏悬浮预览"))
         self.act_preview_pip.toggled.connect(self._set_preview_pip_visible)
         self.act_preview_reset = QAction(T("重置预览位置"), self)
-        self.act_preview_reset.setToolTip(T("把悬浮预览放回时间线右下角"))
+        self.act_preview_reset.setToolTip(T("将悬浮预览复位到时间线右下角"))
         self.act_preview_reset.triggered.connect(self._reset_preview_pip)
 
         self.kino_label = QToolButton(self)
         self.kino_label.setText(T("○ 未连接"))
         self.kino_label.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.kino_label.setAutoRaise(True)
-        self.kino_label.setToolTip(T("点击重新连接 Kinoklip（Local Control）"))
+        self.kino_label.setToolTip(T("重新连接 Kinoklip（Local Control）"))
         self._assign_icon(self.kino_label, "network-transmit-receive")
         self.kino_label.clicked.connect(lambda: self._connect(quiet=False))
         self.statusBar().addPermanentWidget(self.kino_label)
@@ -1105,7 +1105,7 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.act_undo)
         edit_menu.addAction(self.act_redo)
         edit_menu.addSeparator()
-        edit_menu.addAction(T("粘贴台词…（Ctrl+Shift+V）"), self.paste_lines)
+        edit_menu.addAction(T("粘贴文本…（Ctrl+Shift+V）"), self.paste_lines)
         edit_menu.addAction(self.act_insert_snippet)
         edit_menu.addAction(self.act_save_snippet)
         edit_menu.addSeparator()
@@ -1164,11 +1164,11 @@ class MainWindow(QMainWindow):
         subtitle_menu.addAction(T("在当前帧新建字幕句"), self.new_cue_at_current)
         subtitle_menu.addSeparator()
         self.act_locate_host = QAction(T("定位宿主选中的标题"), self)
-        self.act_locate_host.setToolTip(T("只选中列表行，不移动宿主播放头"))
+        self.act_locate_host.setToolTip(T("仅选中列表行，不移动宿主播放头"))
         self.act_locate_host.triggered.connect(self.locate_host_selection)
         subtitle_menu.addAction(self.act_locate_host)
         self.act_new_host = QAction(T("在宿主当前帧新建字幕句"), self)
-        self.act_new_host.setToolTip(T("以宿主播放头为起点新建一句"))
+        self.act_new_host.setToolTip(T("以宿主播放头为起点新建字幕句"))
         self.act_new_host.triggered.connect(self.new_cue_at_host)
         subtitle_menu.addAction(self.act_new_host)
         subtitle_menu.addSeparator()
@@ -1301,7 +1301,7 @@ class MainWindow(QMainWindow):
         card_form.addRow(T("轨道"), self.card_track_edit)
         self.card_cue_box = QComboBox()
         self.card_cue_box.currentIndexChanged.connect(self._card_meta_changed)
-        card_form.addRow(T("绑定台词"), self.card_cue_box)
+        card_form.addRow(T("绑定字幕句"), self.card_cue_box)
         self.card_transition_box = QComboBox()
         for item in TRANSITIONS:
             self.card_transition_box.addItem(item, item)
@@ -1316,10 +1316,10 @@ class MainWindow(QMainWindow):
         self.card_fields_layout.setContentsMargins(0, 0, 0, 0)
         card_form.addRow(self.card_fields_box)
         self.card_fields_button = QPushButton(T("高级编辑（翻页 / 字段）…"), self.card_inspector)
-        self.card_fields_button.setToolTip(T("打开完整卡片编辑器：翻页、滚动、字段与位置"))
+        self.card_fields_button.setToolTip(T("打开卡片高级编辑器（翻页、滚动、字段与位置）"))
         self.card_fields_button.clicked.connect(self._edit_card_fields)
         card_form.addRow(self.card_fields_button)
-        hint = QLabel(T("常用属性在检查器；翻页、滚动、字段与位置用高级编辑。"),
+        hint = QLabel(T("常用属性在检查器中编辑；翻页、滚动、字段与位置请使用高级编辑。"),
                       self.card_inspector)
         hint.setWordWrap(True)
         theme.muted(hint)
@@ -1359,7 +1359,7 @@ class MainWindow(QMainWindow):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditKeyPressed)
-        self.table.setToolTip(T("双击字幕进入连续打轴；F2 改文字"))
+        self.table.setToolTip(T("双击字幕进入连续打轴；F2 编辑文本"))
         self.table.verticalHeader().setVisible(False)
         self.table.setWordWrap(False)
         self.table.horizontalHeader().setSectionResizeMode(COL_TEXT, QHeaderView.Stretch)
@@ -1431,7 +1431,7 @@ class MainWindow(QMainWindow):
         area_box.addLayout(segment_bar)
         area_box.addWidget(self.table, 1)
         self.empty_hint = QLabel(
-            T("还没有内容：按 Ctrl+N 新建字幕，或用“新建图文”加卡。"),
+            T("当前无内容：按 Ctrl+N 新建字幕，或通过“新建”添加图文卡。"),
             self.table.viewport())
         self.empty_hint.setAlignment(Qt.AlignCenter)
         self.empty_hint.setWordWrap(True)
@@ -1653,8 +1653,7 @@ class MainWindow(QMainWindow):
             return widget
 
         self.anchor_spin = spin(-1000000, 1000000,
-                                T("整段字幕在时间线上的额外偏移（帧）。对着粗剪打轴时保持 0；"
-                                "整体平移已发布字幕"), self._anchor_changed)
+                                T("整段字幕相对时间线的帧偏移。对粗剪打轴时保持 0；用于整体平移已发布字幕"), self._anchor_changed)
         offset = QHBoxLayout()
         offset.setSpacing(4)
         offset.addWidget(self.anchor_spin, 1)
@@ -1667,26 +1666,26 @@ class MainWindow(QMainWindow):
         grid.addWidget(QLabel(T("偏移")), 0, 0)
         grid.addLayout(offset, 0, 1)
 
-        self.block_spin = spin(1, 20, T("每块最多几句（Title 纹理缓存 24 个状态，超过会掉帧）"),
+        self.block_spin = spin(1, 20, T("每块最大句数（Title 纹理缓存为 24 个状态，超出将导致掉帧）"),
                                self._block_changed)
         grid.addWidget(QLabel(T("块句")), 0, 2)
         grid.addWidget(self.block_spin, 0, 3)
 
-        self.gap_spin = spin(0, 25, T("回车步进时上一句提前这么多帧结束；0 = 首尾相接"),
+        self.gap_spin = spin(0, 25, T("回车步进时上一句提前结束的帧数；0 表示首尾相接"),
                              self._gap_changed)
         grid.addWidget(QLabel(T("留帧")), 1, 0)
         grid.addWidget(self.gap_spin, 1, 1)
 
-        self.chars_spin = spin(8, 30, T("每句最多多少字（导入与重新断句都用它）"),
+        self.chars_spin = spin(8, 30, T("单句最大字数（用于稿件导入与重新断句）"),
                                self._chars_changed)
         grid.addWidget(QLabel(T("字数")), 1, 2)
         grid.addWidget(self.chars_spin, 1, 3)
 
-        self.lanes_spin = spin(1, 6, T("逐条模式用的视频轨数量"), self._lanes_changed)
+        self.lanes_spin = spin(1, 6, T("逐条模式使用的视频轨数量"), self._lanes_changed)
         grid.addWidget(QLabel(T("车道")), 2, 0)
         grid.addWidget(self.lanes_spin, 2, 1)
 
-        self.latency_spin = spin(-500, 500, T("起播延迟校准：人耳听偏早就把这个调大"),
+        self.latency_spin = spin(-500, 500, T("起播延迟校准：按听感微调（帧）"),
                                  self._latency_changed)
         self.latency_spin.setSuffix(" ms")
         grid.addWidget(QLabel(T("延迟")), 2, 2)
@@ -1699,11 +1698,11 @@ class MainWindow(QMainWindow):
         self.cue_len_spin.setSuffix(T(" 秒"))
         self.cue_len_spin.setMinimumWidth(70)
         self.cue_len_spin.setToolTip(
-            T("新建/回车步进时空句的默认时长；长视频里 1 秒太短，默认 3 秒"))
+            T("新建或回车步进时空句的默认时长；长视频建议 3 秒"))
         self.cue_len_spin.valueChanged.connect(self._cue_len_changed)
         grid.addWidget(QLabel(T("新句时长")), 3, 0)
         grid.addWidget(self.cue_len_spin, 3, 1)
-        hint = QLabel(T("回车/新建沿用此时长；时间线上拖动两端可随时改"), page)
+        hint = QLabel(T("回车步进与新建句沿用此时长；可在时间线上拖动两端修改"), page)
         hint.setWordWrap(True)
         theme.muted(hint)
         grid.addWidget(hint, 3, 2, 1, 2)
@@ -1712,11 +1711,11 @@ class MainWindow(QMainWindow):
         for label, key in ((T("跟随系统"), "auto"), (T("深色"), "dark"),
                            (T("浅色"), "light")):
             self.theme_box.addItem(label, key)
-        self.theme_box.setToolTip(T("界面主题：跟随系统明暗，或固定深色/浅色"))
+        self.theme_box.setToolTip(T("界面主题：跟随系统，或固定深色/浅色"))
         self.theme_box.currentIndexChanged.connect(self._theme_changed)
         grid.addWidget(QLabel(T("界面")), 4, 0)
         grid.addWidget(self.theme_box, 4, 1)
-        theme_hint = QLabel(T("所有窗口与对话框统一；文件选择保留系统原生"), page)
+        theme_hint = QLabel(T("窗口与对话框主题统一；文件选择器保留系统原生样式"), page)
         theme_hint.setWordWrap(True)
         theme.muted(theme_hint)
         grid.addWidget(theme_hint, 4, 2, 1, 2)
@@ -1743,14 +1742,14 @@ class MainWindow(QMainWindow):
         lane_grid.addWidget(self.slot_fullscreen_spin, 1, 1)
         self.slot_reset_button = QPushButton(T("恢复默认"), lanes)
         self.slot_reset_button.setToolTip(
-            T("恢复为按车道数推导的默认槽位（辅助 0、叠加 1、其余给全屏）"))
+            T("恢复按车道数推导的默认槽位（辅助 0、叠加 1、其余为全屏）"))
         self.slot_reset_button.clicked.connect(self._reset_slot_defaults)
         lane_grid.addWidget(self.slot_reset_button, 1, 3)
         self.slot_summary = QLabel("", lanes)
         self.slot_summary.setWordWrap(True)
         self.slot_summary.setProperty("role", "muted")
         self.slot_summary.setToolTip(
-            T("发布时按顺序把宿主图文轨切成辅助、叠加、全屏三个池；峰值超过槽位会溢出。"))
+            T("发布时按顺序将宿主图文轨划分为辅助、叠加、全屏三个池；并发峰值超出槽位时溢出。"))
         lane_grid.addWidget(self.slot_summary, 2, 0, 1, 4)
         box.addWidget(lanes)
         box.addStretch(1)
@@ -1979,7 +1978,7 @@ class MainWindow(QMainWindow):
         """用户点 × 或按 Esc 关掉检查器：别再因为选中/回车把它弹回来。"""
         self._inspector_auto = False
         self._set_inspector_visible(False)
-        self.statusBar().showMessage(T("检查器已收起 · Ctrl+Shift+I 打开"), 3000)
+        self.statusBar().showMessage(T("检查器已收起（Ctrl+Shift+I 展开）"), 3000)
 
     def _set_inspector_visible(self, visible: bool) -> None:
         if not hasattr(self, "inspector_panel"):
@@ -2085,7 +2084,7 @@ class MainWindow(QMainWindow):
             if keep_bottom:
                 self._set_bottom_visible(True)
                 self.statusBar().showMessage(
-                    T("专注模式：保留打轴列表 · 再按 Ctrl+Shift+F 退出"), 5000)
+                    T("专注模式：保留打轴列表（Ctrl+Shift+F 退出）"), 5000)
             else:
                 self._set_bottom_visible(False)
         else:
@@ -2114,8 +2113,8 @@ class MainWindow(QMainWindow):
         tree.clear()
         if not cues and not cards:
             tree.addTopLevelItem(QTreeWidgetItem(
-                [T("还没有内容：先在时间线上新建字幕或图文。"), "", ""]))
-            self.conflict_summary.setText(T("还没有内容"))
+                [T("当前无内容。请先在时间线上创建字幕或图文。"), "", ""]))
+            self.conflict_summary.setText(T("当前无内容"))
             if hasattr(self, "publish_all_button"):
                 self.publish_all_button.setEnabled(False)
             self._set_review_tab_count(0)
@@ -2161,7 +2160,7 @@ class MainWindow(QMainWindow):
                 T("字幕 %d · 图文 %d") % (row["cues"], row["cards"]),
                 " / ".join(state), data=("segment", segment_id),
                 level="error" if row["errors"] else ("warning" if row["warnings"] else ""))
-            item.setToolTip(1, T("点击定位到段落起点，双击打开节目单段落"))
+            item.setToolTip(1, T("单击定位到段落起点，双击打开节目单段落"))
 
         capacity = rundown.lane_capacity(self.document)
         if capacity:
@@ -2197,7 +2196,7 @@ class MainWindow(QMainWindow):
 
         issue_section = self._review_section(T("冲突明细"))
         if not issues:
-            self._review_child(issue_section, T("没有发现冲突。"), "", "", level="")
+            self._review_child(issue_section, T("未发现冲突。"), "", "", level="")
         reason_labels = {"same_lane": T("同车道重叠"), "covers": T("覆盖"),
                          "aux": T("辅助车道"), "explicit_error": T("显式错误")}
         for index, issue in enumerate(issues):
@@ -2241,7 +2240,7 @@ class MainWindow(QMainWindow):
         item = QTreeWidgetItem([label, detail, status])
         if data is not None:
             item.setData(0, Qt.UserRole, data)
-            item.setToolTip(0, T("点击定位，双击打开"))
+            item.setToolTip(0, T("单击定位，双击打开"))
         if level == "error":
             item.setForeground(2, QBrush(theme.color("danger")))
         elif level == "warning":
@@ -2337,7 +2336,7 @@ class MainWindow(QMainWindow):
         self.cue_label = QLabel("", page)
         bar.addWidget(self.cue_label, 1)
         self.arrange_ripple = QCheckBox(T("移动后顺延"), page)
-        self.arrange_ripple.setToolTip(T("拖拽或改时间时，把本段后续内容一起平移。"))
+        self.arrange_ripple.setToolTip(T("拖动或修改时间时，将本段后续内容一并平移。"))
         bar.addWidget(self.arrange_ripple)
         self.point_label = QLabel(T("空格 播放 · I/O 入出点 · 回车 步进 · Z 定位"), page)
         self.point_label.setWordWrap(False)
@@ -2417,7 +2416,7 @@ class MainWindow(QMainWindow):
         """换文档/关窗前确认：有改动就先问，别静默丢掉。"""
         if not self.dirty:
             return True
-        answer = QMessageBox.question(self, T("还没保存"), T("文档有改动，保存吗？"),
+        answer = QMessageBox.question(self, T("未保存"), T("文档有未保存的更改，是否保存？"),
                                       QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
         if answer == QMessageBox.Cancel:
             return False
@@ -2428,7 +2427,7 @@ class MainWindow(QMainWindow):
     def open_document(self) -> None:
         if not self._confirm_discard():
             return
-        path, _ = QFileDialog.getOpenFileName(self, T("打开 cue 文档"), "",
+        path, _ = QFileDialog.getOpenFileName(self, T("打开字幕文档"), "",
                                               "titlefx cues (*.titlefx.json);;JSON (*.json)")
         if not path:
             return
@@ -2457,7 +2456,7 @@ class MainWindow(QMainWindow):
         path = self.document.path
         if ask or not path:
             path, _ = QFileDialog.getSaveFileName(
-                self, T("保存 cue 文档"),
+                self, T("保存字幕文档"),
                 self.document.path or docmod.default_doc_path(self.document.media),
                 "titlefx cues (*.titlefx.json)")
             if not path:
@@ -2489,7 +2488,7 @@ class MainWindow(QMainWindow):
         if set_source:
             self.document.source = "file"
             self.document.media = path
-        message = T("解码失败：检查 ffmpeg") if len(samples) == 0 else ""
+        message = T("解码失败：请检查 FFmpeg") if len(samples) == 0 else ""
         self.wave.set_media(samples, media.RATE, duration or (len(samples) / media.RATE), message)
         self.wave.set_starts(checkup.speech_starts(samples, media.RATE) if len(samples) else [])
         if hasattr(self, "lane_timeline"):
@@ -2498,7 +2497,7 @@ class MainWindow(QMainWindow):
         self.wave.reset_view()
         self.wave.set_document(self.document)
         self.frame_count = 0
-        self.preview.set_message(T("预览取自时间线：先在 Kinoklip 打开粗剪并「获取时间轴声音」"))
+        self.preview.set_message(T("预览来自时间线：需先在 Kinoklip 打开粗剪并执行「获取时间轴声音」"))
         self.statusBar().showMessage(T("媒体：%s（%.1f 秒）") % (os.path.basename(path), duration))
 
     # ------------------------------------------------------------------ 粗剪
@@ -2561,23 +2560,23 @@ class MainWindow(QMainWindow):
             return False
         spans = cut.usable()
         if not spans:
-            self.statusBar().showMessage(T("粗剪里没有可用的音频片段（静音、关掉或没有声轨）"))
+            self.statusBar().showMessage(T("粗剪中无可用音频片段（可能已静音、关闭或无音轨）"))
             return False
         if not self._adopt_fps(cut.fps):
             return False
 
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            self.statusBar().showMessage(T("正在从粗剪拼声音：%d 段…") % len(spans))
+            self.statusBar().showMessage(T("正在合成时间线音频：%d 段…") % len(spans))
             QApplication.processEvents()
 
             def progress(done, total):
-                self.statusBar().showMessage(T("正在从粗剪拼声音：%d / %d 段…") % (done, total))
+                self.statusBar().showMessage(T("正在合成时间线音频：%d / %d 段…") % (done, total))
                 QApplication.processEvents()
 
             samples = timeline.mix(cut, timeline.MIX_RATE, progress=progress)
             if samples is None:
-                self.statusBar().showMessage(T("拼声音失败：缺 numpy 或 ffmpeg"))
+                self.statusBar().showMessage(T("音频合成失败：缺少 numpy 或 FFmpeg"))
                 return False
             wav = timeline.write_wav(samples, timeline.MIX_RATE, self._audio_cache_path())
         finally:
@@ -2599,7 +2598,7 @@ class MainWindow(QMainWindow):
         self.wave.set_document(self.document)
         self.dirty = True
         self._update_title()
-        note = "" if cut.timelines <= 1 else T("（工程有 %d 条时间线，只读当前活动这条）") % cut.timelines
+        note = "" if cut.timelines <= 1 else T("（工程含 %d 条时间线，仅读取当前活动时间线）") % cut.timelines
         if not self.document.path and cut.path:
             base = cut.path[:-len(".kkproj")] if cut.path.endswith(".kkproj") else cut.path
             self.document.path = base + ".titlefx.json"
@@ -2627,7 +2626,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.Accepted:
             return
         if dialog.cut is None:
-            self.statusBar().showMessage(T("没有读到时间线"))
+            self.statusBar().showMessage(T("未读取到时间线"))
             return
         clips = dialog.selected_clips()
         if dialog.wants_audio():
@@ -2636,7 +2635,7 @@ class MainWindow(QMainWindow):
                     return
                 answer = QMessageBox.question(
                     self, T("从时间线同步"),
-                    T("声音/波形同步失败。仍接管选中的 %d 条标题？") % len(clips),
+                    T("声音/波形同步失败。是否仍接管选中的 %d 个标题？") % len(clips),
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
                 if answer != QMessageBox.Yes:
                     return
@@ -2665,7 +2664,7 @@ class MainWindow(QMainWindow):
         if notes:
             self.statusBar().showMessage(T("同步完成：") + "；".join(notes))
         else:
-            self.statusBar().showMessage(T("没有同步任何内容"))
+            self.statusBar().showMessage(T("未同步任何内容"))
 
     def _adopt_fps(self, new_fps: float) -> bool:
         """工程帧率与文档不一致时，问一句要不要换算已经打好的句子。"""
@@ -2687,7 +2686,7 @@ class MainWindow(QMainWindow):
             return True
         answer = QMessageBox.question(
             self, T("帧率不一致"),
-            T("工程是 %g fps，文档是 %g fps。要按比例换算已经打好的 %d 句吗？")
+            T("工程帧率为 %g fps，文档为 %g fps。是否按比例换算已打轴的 %d 句？")
             % (new_fps, old, len(self.document.cues)))
         if answer != QMessageBox.Yes:
             return False
@@ -2721,7 +2720,7 @@ class MainWindow(QMainWindow):
             self.preview.set_message(T("预览需要连接 Kinoklip（Local Control）"))
             return
         if self.document.source != "timeline" or self.frame_count <= 0:
-            self.preview.set_message(T("预览取自时间线：先「获取时间轴声音」"))
+            self.preview.set_message(T("预览来自时间线：请先执行「获取时间轴声音」"))
             return
         frame = max(0, min(self._now_frames(), self.frame_count - 1))
         self.previewer.request(self.kino, frame, 640)
@@ -2729,7 +2728,7 @@ class MainWindow(QMainWindow):
     def _preview_ready(self, frame: int, png: bytes) -> None:
         image = QImage.fromData(png, "PNG")
         if image.isNull():
-            self.preview.set_message(T("这一帧解不出来"))
+            self.preview.set_message(T("无法解码当前帧"))
             return
         self.preview.set_image(image)
 
@@ -3163,7 +3162,7 @@ class MainWindow(QMainWindow):
             self.table.scrollTo(self.model.index(row, 0))
             self.table.setFocus(Qt.OtherFocusReason)
         self.statusBar().showMessage(
-            T("连续打轴：空格播放 · I/O 入出点 · 回车断句 · Shift+回车留白 · F2 改字"),
+            T("连续打轴：空格 播放/暂停 · I/O 入出点 · 回车 断句步进 · Shift+回车 留白 · F2 编辑文本"),
             8000)
 
     def _cue_list_height(self) -> int:
@@ -3789,7 +3788,7 @@ class MainWindow(QMainWindow):
     def undo(self) -> None:
         self._gap_hold = False
         if not self._undo:
-            self.statusBar().showMessage(T("没有可撤销的步骤"))
+            self.statusBar().showMessage(T("无可撤销的操作"))
             return
         self._redo.append({
             "cues": self._copy_cues(self.document.cues),
@@ -3804,12 +3803,12 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         if 0 <= self.current < len(self.document.cues):
             self.select_cue(self.current)
-        self.statusBar().showMessage(T("撤销（还能撤 %d 步）") % len(self._undo))
+        self.statusBar().showMessage(T("已撤销（剩余 %d 步）") % len(self._undo))
 
     def redo(self) -> None:
         self._gap_hold = False
         if not self._redo:
-            self.statusBar().showMessage(T("没有可重做的步骤"))
+            self.statusBar().showMessage(T("无可重做的操作"))
             return
         self._undo.append({
             "cues": self._copy_cues(self.document.cues),
@@ -3834,7 +3833,7 @@ class MainWindow(QMainWindow):
         lines = [line.strip() for line in text.split("\n")]
         lines = [line for line in lines if line]
         if not lines:
-            self.statusBar().showMessage(T("剪贴板里没有文字"))
+            self.statusBar().showMessage(T("剪贴板中无文本"))
             return
         # 长行也按上屏长度补切（一逗到底的稿子不该整行成一句）
         wide = []
@@ -3852,12 +3851,12 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self._refresh_all()
         self.select_cue(min(first + len(lines) - 1, len(self.document.cues) - 1))
-        self.statusBar().showMessage(T("粘贴 %d 行；多出来的行是未打轴的，按回车逐句打") % len(lines))
+        self.statusBar().showMessage(T("已粘贴 %d 行；超出部分未打轴，可在回车步进时逐句打轴") % len(lines))
 
     # ------------------------------------------------------------------ 片段库
     def save_snippet_dialog(self) -> None:
         if not self.document.cues:
-            self.statusBar().showMessage(T("当前文档还没有字幕句"))
+            self.statusBar().showMessage(T("当前文档暂无字幕句"))
             return
         from .snippetdlg import SaveSnippetDialog
         dialog = SaveSnippetDialog(self.document, self.current, self)
@@ -3871,7 +3870,7 @@ class MainWindow(QMainWindow):
         target = base_id
         if snippetmod.is_user(base_id):
             answer = QMessageBox.question(
-                self, T("覆盖片段"), T("已有同名片段「%s」，覆盖吗？") % snippet.name,
+                self, T("覆盖片段"), T("已存在同名片段「%s」，是否覆盖？") % snippet.name,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 target = snippetmod.unique_id(base_id)
@@ -3898,12 +3897,12 @@ class MainWindow(QMainWindow):
         specs, _replace_from, _replace_to, overlaps = self._snippet_plan(
             dialog.snippet, dialog.anchor, action, chosen)
         if not specs:
-            self.statusBar().showMessage(T("片段里没有可插入的字幕句"))
+            self.statusBar().showMessage(T("片段中无可插入的字幕句"))
             return
         if overlaps:
             answer = QMessageBox.question(
                 self, T("插入片段"),
-                T("新片段有 %d 句与现有字幕在时间上重叠，仍要写入吗？") % overlaps,
+                T("新片段中有 %d 句与现有字幕时间重叠，是否仍写入？") % overlaps,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
             if answer != QMessageBox.Yes:
                 return
@@ -3966,7 +3965,7 @@ class MainWindow(QMainWindow):
         """【正文】/【同期声】稿件 → 待打轴的 cue（带 kind / speaker）。"""
         pieces = manuscript.parse(text, self.document.cue_max_chars)
         if not pieces:
-            self.statusBar().showMessage(T("没有从稿件里读到句子"))
+            self.statusBar().showMessage(T("未从稿件中解析出字幕句"))
             return
         self._snapshot()
         fresh = not any(cue.duration() > 0 or cue.clip for cue in self.document.cues)
@@ -3985,7 +3984,7 @@ class MainWindow(QMainWindow):
         short = sum(1 for cue in self.document.cues
                     if 0 < len(cue.text) < segmentation.MIN_TAIL)
         if short:
-            message += T("；有 %d 句短于 6 字，Ctrl+Shift+T 整理") % short
+            message += T("；%d 句少于 6 字，可按 Ctrl+Shift+T 整理") % short
         self.statusBar().showMessage(message)
 
     def fetch_manuscript(self) -> None:
@@ -4000,24 +3999,24 @@ class MainWindow(QMainWindow):
             return
         if dialog.mode == "update":
             if int(dialog.meta.get("id") or 0) != int(self.document.api.get("id") or 0):
-                self.statusBar().showMessage(T("增量更新只能用于当前文档的同一篇稿件"))
+                self.statusBar().showMessage(T("增量更新仅适用于当前文档的同一篇稿件"))
                 return
             if dialog.selected_contents() != dialog.all_content_ids():
-                self.statusBar().showMessage(T("增量更新需勾选全部内容类型（导语/正文/同期声/现场声）"))
+                self.statusBar().showMessage(T("增量更新需勾选全部内容类型（导语 / 正文 / 同期声 / 现场声）"))
                 return
             if published:
-                self.statusBar().showMessage(T("文档已发布：增量更新前请先取消发布"))
+                self.statusBar().showMessage(T("文档已发布：增量更新前需先取消发布"))
                 return
             self._apply_incremental(dialog)
             return
         if dialog.same_as_current and dialog.mode == "append":
             self.statusBar().showMessage(
-                T("这篇与当前文档一致（ver %s），未重复导入；需要重导请选“替换”")
+                T("稿件与当前文档一致（ver %s），已跳过重复导入；如需重新导入请选择“替换”")
                 % (dialog.meta.get("ver") or "?"))
             return
         if dialog.mode == "replace":
             if published:
-                self.statusBar().showMessage(T("文档已发布：替换前请先取消发布（避免孤儿剪辑）"))
+                self.statusBar().showMessage(T("文档已发布：替换前需先取消发布，以避免残留旧剪辑"))
                 return
             self.document.cues = []
         self._snapshot()
@@ -4058,7 +4057,7 @@ class MainWindow(QMainWindow):
         new_paragraphs = dict(dialog.paragraph_texts or {})
         added, changed, removed = api_mod.diff_paragraphs(old_paragraphs, new_paragraphs)
         if not (added or changed or removed):
-            self.statusBar().showMessage(T("稿件内容没有变化（ver %s）")
+            self.statusBar().showMessage(T("稿件内容无变化（ver %s）")
                                          % (dialog.meta.get("ver") or "?"))
             return
         old_map = meta.get("index_map") or {}
@@ -4242,7 +4241,7 @@ class MainWindow(QMainWindow):
             (T("缩放到选中块"), "F"),
             (T("时间线缩放"), T("Shift+滚轮")),
             (T("重新定时本句"), "R"),
-            (T("粘贴台词…"), "Ctrl+Shift+V"),
+            (T("粘贴文本…"), "Ctrl+Shift+V"),
             (T("合并下一句"), "Ctrl+J"),
         ]
         actions = [self.act_save, self.act_undo, self.act_redo,
@@ -4278,11 +4277,9 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         QMessageBox.about(
             self, T("关于 KeyTitler 键幕"),
-            T("KeyTitler 键幕 — 字幕打轴与图文编排\n\n"
-            "打轴、字幕设计、图文卡与发布，都在同一份文档里完成。\n\n"
-            "插件目录：%s\n样式目录：%s\n本文档：%s")
+            T("KeyTitler 键幕 — 字幕打轴与图文编排\n\n字幕打轴、样式设计、图文卡与发布均在单一文档中完成。\n\n插件目录：%s\n样式目录：%s\n当前文档：%s")
             % (docmod.PLUGIN_DIR, docmod.STYLE_DIR,
-               self.document.path or T("（还没保存）")))
+               self.document.path or T("（未保存）")))
 
     def _table_menu(self, position) -> None:
         if self.current_card >= 0:
@@ -4349,7 +4346,7 @@ class MainWindow(QMainWindow):
         clip = self._external[self.current_external]
         answer = QMessageBox.question(
             self, T("接管外部标题"),
-            T("把「%s」读成%s？\n\n会删除宿主上的原剪辑，下次发布按当前模板重绘。")
+            T("将「%s」接管为%s？\n\n此操作会删除宿主上的原剪辑；下次发布将按当前模板重绘。")
             % (clip["name"], T("图文卡") if as_card else T("字幕句")),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
@@ -4358,11 +4355,11 @@ class MainWindow(QMainWindow):
         if as_card:
             template = docmod.load_card_template("lower_third")
             if not template:
-                self.statusBar().showMessage(T("找不到 lower_third 卡片模板"))
+                self.statusBar().showMessage(T("未找到 lower_third 卡片模板"))
                 return
             fields = publish.title_card_fields(self.kino, clip, template)
             if not fields:
-                self.statusBar().showMessage(T("这条标题没有可读的可见文字，先不接管"))
+                self.statusBar().showMessage(T("该标题无可读文本，已跳过接管"))
                 return
             card = docmod.Card(id=self.document.next_card_id(), kind="card",
                                start=max(0, clip["start"] - anchor),
@@ -4372,23 +4369,23 @@ class MainWindow(QMainWindow):
             try:
                 self.kino.call("clip.delete", clip=[str(clip["id"])])
             except KinoError as error:
-                self.statusBar().showMessage(T("删不掉宿主的旧剪辑：%s") % error.message)
+                self.statusBar().showMessage(T("无法删除宿主的旧剪辑：%s") % error.message)
                 return
             self.document.cards.append(card)
             self.dirty = True
             self._refresh_all()
             self._select_card(len(self.document.cards) - 1)
-            self.statusBar().showMessage(T("已接管为图文卡；下次发布会重绘"))
+            self.statusBar().showMessage(T("已接管为图文卡；下次发布将重绘"))
             return
         specs = publish.title_cue_specs(self.kino, clip)
         if not specs:
-            self.statusBar().showMessage(T("这条标题没有可读的可见文字，先不接管"))
+            self.statusBar().showMessage(T("该标题无可读文本，已跳过接管"))
             return
         self._snapshot()
         try:
             self.kino.call("clip.delete", clip=[str(clip["id"])])
         except KinoError as error:
-            self.statusBar().showMessage(T("删不掉宿主的旧剪辑：%s") % error.message)
+            self.statusBar().showMessage(T("无法删除宿主的旧剪辑：%s") % error.message)
             return
         added = []
         for spec in specs:
@@ -4403,7 +4400,7 @@ class MainWindow(QMainWindow):
         indexes = [index for index, cue in enumerate(self.document.cues) if cue in added]
         if indexes:
             self.select_cue(indexes[0])
-        self.statusBar().showMessage(T("已接管 %d 句；下一个发布会按模板重绘") % len(added))
+        self.statusBar().showMessage(T("已接管 %d 句；下次发布将按模板重绘") % len(added))
 
     def takeover_from_timeline(self) -> None:
         """W1：扫描 V2+ 上未记录的标题，勾选后批量接管为字幕/图文卡。"""
@@ -4422,7 +4419,7 @@ class MainWindow(QMainWindow):
         if result["errors"]:
             QMessageBox.warning(self, T("从时间线接管"), "\n".join(result["errors"][:12]))
         if not result["cues"] and not result["cards"]:
-            self.statusBar().showMessage(T("没有接管任何标题"))
+            self.statusBar().showMessage(T("未接管任何标题"))
             return
         self.dirty = True
         self._refresh_all()
@@ -4431,7 +4428,7 @@ class MainWindow(QMainWindow):
         elif result["new_cards"]:
             self._select_card(len(self.document.cards) - 1)
         self.statusBar().showMessage(
-            T("已接管：%d 句字幕 / %d 张图文卡；下次发布会按模板重绘")
+            T("已接管：%d 句字幕 / %d 张图文卡；下次发布将按模板重绘")
             % (result["cues"], result["cards"]))
 
     def resegment(self, all_cues: bool) -> None:
@@ -4441,11 +4438,11 @@ class MainWindow(QMainWindow):
         else:
             cue = self._cue()
             if cue is None or not cue.text.strip():
-                self.statusBar().showMessage(T("先选中一句有字的"))
+                self.statusBar().showMessage(T("请先选中一句含文本的字幕"))
                 return
             targets = [cue]
         if not targets:
-            self.statusBar().showMessage(T("没有可重断的句子"))
+            self.statusBar().showMessage(T("无可重新断句的字幕"))
             return
         wanted = {id(cue) for cue in targets}
         max_chars = self.document.cue_max_chars
@@ -4474,7 +4471,7 @@ class MainWindow(QMainWindow):
         if changed == 0:
             if self._undo:
                 self._undo.pop()
-            self.statusBar().showMessage(T("每句都没超过 %d 字，不用重断") % max_chars)
+            self.statusBar().showMessage(T("所有句子均未超过 %d 字，无需重新断句") % max_chars)
             return
         before = len(self.document.cues)
         self.document.cues = rebuilt
@@ -4485,7 +4482,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             T("重新断句：%d 句 → %d 句%s")
             % (before, len(rebuilt),
-               T("（含 %d 句已上屏，发布会重建）") % published if published else ""))
+               T("（含 %d 句已上屏，发布时将重建）") % published if published else ""))
 
     def _show_all_columns(self) -> None:
         self.document.hidden_columns = []
@@ -4549,7 +4546,7 @@ class MainWindow(QMainWindow):
         if len(tidied) == len(cues) and all(
                 tidied[index] == (cue.text, cue.start, cue.end)
                 for index, cue in enumerate(cues)):
-            self.statusBar().showMessage(T("没有短于 %d 字的句子，不用整理")
+            self.statusBar().showMessage(T("无短于 %d 字的句子，无需整理")
                                          % segmentation.MIN_TAIL)
             return
         self._snapshot()
@@ -4577,7 +4574,7 @@ class MainWindow(QMainWindow):
         self.select_cue(min(self.current, len(self.document.cues) - 1))
         note = ""
         if self.document.retired:
-            note = T("；%d 个旧剪辑下次发布时清理") % len(set(self.document.retired))
+            note = T("；%d 个旧剪辑将在下次发布时清理") % len(set(self.document.retired))
         self.statusBar().showMessage(T("整理：%d 句 → %d 句%s") % (before, len(rebuilt), note))
 
     def skip_to_sync(self, direction: int) -> None:
@@ -4593,7 +4590,7 @@ class MainWindow(QMainWindow):
                                          % (index + 1,
                                             KIND_LABELS.get(self.document.cues[index].kind, "")))
         else:
-            self.statusBar().showMessage(T("这一边没有同期声了"))
+            self.statusBar().showMessage(T("此方向已无同期声"))
 
     # ------------------------------------------------------------------ 视口
     def _tick(self) -> None:
@@ -4643,7 +4640,7 @@ class MainWindow(QMainWindow):
         """逐句巡检：从入点前一段播到出点后 0.2 s。Shift+P 用 2 秒预卷。"""
         cue = self._cue()
         if cue is None or cue.duration() <= 0:
-            self.statusBar().showMessage(T("这一句还没有时间"))
+            self.statusBar().showMessage(T("当前句尚未设置时间"))
             return
         fps = max(self.document.fps, 1e-6)
         preroll = 2.0 if long_preroll else 0.3
@@ -4657,7 +4654,7 @@ class MainWindow(QMainWindow):
     def merge_next(self) -> None:
         """把下一句并进当前句（文本用换行连接，结尾取更晚的那个）。"""
         if not (0 <= self.current < len(self.document.cues) - 1):
-            self.statusBar().showMessage(T("没有下一句可合并"))
+            self.statusBar().showMessage(T("无下一句可合并"))
             return
         self._snapshot()
         cue = self.document.cues[self.current]
@@ -4721,7 +4718,7 @@ class MainWindow(QMainWindow):
             self.model.refresh_cue(self.current)
             self._cue_changed()
         self._gap_hold = True
-        self.statusBar().showMessage(T("已收句留白 · 播到下一句开口按回车"))
+        self.statusBar().showMessage(T("已保留句尾留白 · 播放至下一句起始时按回车"))
 
     def step(self) -> None:
         """每按一次 = 一句的边界：关当前、开下一句。"""
@@ -4747,7 +4744,7 @@ class MainWindow(QMainWindow):
         row = self.current + 1
         if row >= len(self.document.cues):
             if not append:
-                self.statusBar().showMessage(T("已到最后一句 · Ctrl+N 新建"))
+                self.statusBar().showMessage(T("已是最后一句 · Ctrl+N 新建"))
                 return
             at = open_at if open_at is not None else self._now_frames()
             self.document.insert(len(self.document.cues), at, at + self.default_len)
@@ -4764,7 +4761,7 @@ class MainWindow(QMainWindow):
         if self._cue_running and hasattr(self, "bottom_drawer") \
                 and self.bottom_drawer.isHidden():
             # 列表被收起时继续打轴不等于“看不见”，至少告诉用户怎么调回来。
-            message += T(" · 列表已收起（Ctrl+Shift+B 打开）")
+            message += T(" · 列表已收起（Ctrl+Shift+B 展开）")
         self.statusBar().showMessage(message)
 
     def retime(self) -> None:
@@ -4840,7 +4837,7 @@ class MainWindow(QMainWindow):
         """停住播放头，在当前帧开一句空白字幕（沿用默认时长）。"""
         self.player.pause()
         self.add_cue()
-        self.statusBar().showMessage(T("已在当前帧新建一句（%s）")
+        self.statusBar().showMessage(T("已在当前帧新建字幕句（%s）")
                                      % docmod.format_tc(self._now_frames(),
                                                         self.document.fps))
 
@@ -4892,7 +4889,7 @@ class MainWindow(QMainWindow):
             self._host_timer.stop()
             self._update_host_label()
             if not quiet:
-                QMessageBox.information(self, T("连不上 Kinoklip"), message)
+                QMessageBox.information(self, T("无法连接 Kinoklip"), message)
             return False
         try:
             version = self.kino.version().get("version") or "?"
@@ -4913,7 +4910,7 @@ class MainWindow(QMainWindow):
             suffix = ""
             if mode and mode != "live":
                 suffix = T(" · 非 live 模式")
-                self.statusBar().showMessage(T("Kinoklip 不在 live 模式：发布可能不会生效"))
+                self.statusBar().showMessage(T("Kinoklip 未处于 live 模式，发布可能不生效"))
             self.kino_label.setText(T("● 已连接 · Kinoklip %s · %s%s%s ")
                                     % (version, name,
                                        " · %g fps" % fps if fps else "", suffix))
@@ -5050,7 +5047,7 @@ class MainWindow(QMainWindow):
         context = self.host_ctx or {}
         ids = hostctx.selected_ids(context)
         if not ids:
-            self.statusBar().showMessage(T("宿主当前没有选中标题"))
+            self.statusBar().showMessage(T("宿主当前未选中标题"))
             return
         frame = int(context.get("frame") or 0) - int(self.document.anchor)
         candidates = [index for index, cue in enumerate(self.document.cues)
@@ -5078,7 +5075,7 @@ class MainWindow(QMainWindow):
         """以宿主当前播放头为起点新建一句；不移动宿主。"""
         context = self.host_ctx or {}
         if not hostctx.is_live(context):
-            self.statusBar().showMessage(T("宿主不在 live 模式，读不到播放头"))
+            self.statusBar().showMessage(T("宿主未处于 live 模式，无法读取播放头"))
             return
         frame = int(context.get("frame") or 0) - int(self.document.anchor)
         if frame < 0:
@@ -5193,7 +5190,7 @@ class MainWindow(QMainWindow):
         if clip:
             self.document.mode = "clips" if clip.get("copies") == "per_cue" else "block"
         self._refresh_all()
-        self.statusBar().showMessage(note + T("：下次发布生效（块内原地刷新，时间不动）"))
+        self.statusBar().showMessage(note + T("：下次发布生效（块内原地刷新，时间不变）"))
 
     def _reload_styles(self) -> None:
         current = self.document.style
@@ -5248,7 +5245,7 @@ class MainWindow(QMainWindow):
         self.document.cue_default_seconds = seconds
         self.default_len = max(1, int(round(seconds * self.document.fps)))
         self.dirty = True
-        self.statusBar().showMessage(T("新句默认 %.1f 秒（%d 帧）")
+        self.statusBar().showMessage(T("新句默认时长 %.1f 秒（%d 帧）")
                                      % (seconds, self.default_len), 3000)
 
     def _chars_changed(self, value: int) -> None:
@@ -5256,7 +5253,7 @@ class MainWindow(QMainWindow):
             return
         self.document.cue_max_chars = value
         self.dirty = True
-        self.statusBar().showMessage(T("每句上限 %d 字；选中句子后 Ctrl+Shift+D 重新断句") % value)
+        self.statusBar().showMessage(T("单句上限 %d 字；选中字幕后可按 Ctrl+Shift+D 重新断句") % value)
 
     def _lanes_changed(self, value: int) -> None:
         if self._loading:
@@ -5292,7 +5289,7 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self._update_slot_summary()
         self._refresh_conflict_tab()
-        self.statusBar().showMessage(T("已恢复默认图文车道槽位（随车道数推导）"))
+        self.statusBar().showMessage(T("已恢复默认图文车道槽位（按车道数推导）"))
 
     def _update_slot_summary(self) -> None:
         if not hasattr(self, "slot_summary"):
@@ -5338,7 +5335,7 @@ class MainWindow(QMainWindow):
             return
         self.document.clean_punctuation = bool(checked)
         self.dirty = True
-        self.statusBar().showMessage(T("上屏%s标点；下次发布时生效（文档里保留，SRT 导出仍带标点）")
+        self.statusBar().showMessage(T("上屏%s标点；下次发布生效（文档保留标点，SRT 导出仍带标点）")
                                      % (T("去") if checked else T("保留")))
 
     def _nameplate_changed(self, checked: bool) -> None:
@@ -5346,24 +5343,24 @@ class MainWindow(QMainWindow):
             return
         self.document.nameplate = bool(checked)
         self.dirty = True
-        self.statusBar().showMessage(T("人名条%s；下次发布会生成（需要第二条视频轨）")
+        self.statusBar().showMessage(T("人名条%s；下次发布时生成（需第二条视频轨）")
                                      % (T("开") if checked else T("关")))
 
     def check_host(self, auto: bool = False) -> bool:
         """轻对账：只比文档里已记录的标题，差异先列出来让用户选。"""
         if not getattr(self.kino, "connected", True):
             if not auto:
-                QMessageBox.information(self, T("检查宿主改动"), T("先连接 Kinoklip。"))
+                QMessageBox.information(self, T("检查宿主改动"), T("请先连接 Kinoklip。"))
             return not auto
         try:
             diffs = publish.inspect_host(self.kino, self.document)
         except KinoError as error:
-            self.statusBar().showMessage(T("检查宿主失败：%s") % error.message)
+            self.statusBar().showMessage(T("检查宿主改动失败：%s") % error.message)
             return not auto
         if not diffs:
             if not auto:
                 QMessageBox.information(self, T("检查宿主改动"),
-                                        T("本次涉及的标题与宿主一致。"))
+                                        T("所涉标题与宿主一致。"))
             return True
         shown = diffs[:20]
         lines = [T("%s · %s：文档 %s；宿主 %s")
@@ -5376,10 +5373,10 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle(T("宿主与文档不一致"))
         box.setIcon(QMessageBox.Warning)
-        box.setText(T("发现 %d 处差异。要以哪边为准？") % len(diffs))
+        box.setText(T("发现 %d 处差异，请选择以哪边为准。") % len(diffs))
         box.setInformativeText(
-            T("以宿主为准会改文档（块模式的文本差异不套用）；以文档为准只补剪辑标记。")
-            + T("样式差异不自动套用，可用“按文档修宿主样式”写回。"))
+            T("以宿主为准将修改文档（块模式文本差异不套用）；以文档为准仅补写剪辑标记。")
+            + T("样式差异不自动套用，可通过“按文档修宿主样式”写回。"))
         box.setDetailedText("\n".join(lines))
         doc_button = box.addButton(T("以文档为准"), QMessageBox.AcceptRole)
         host_button = box.addButton(T("以宿主为准"), QMessageBox.ActionRole)
@@ -5397,7 +5394,7 @@ class MainWindow(QMainWindow):
             try:
                 fixed = publish.apply_style_to_host(self.kino, style_diffs)
             except KinoError as error:
-                self.statusBar().showMessage(T("修宿主样式失败：%s") % error.message)
+                self.statusBar().showMessage(T("修正宿主样式失败：%s") % error.message)
                 return False
             self.statusBar().showMessage(T("已按文档修正 %d 层的样式") % fixed)
         elif clicked is host_button:
@@ -5456,7 +5453,7 @@ class MainWindow(QMainWindow):
     def _fill_card_template_menu(self, menu: QMenu) -> None:
         entries = docmod.template_entries("card")
         if not entries:
-            action = menu.addAction(T("（没有卡片模板）"))
+            action = menu.addAction(T("（无卡片模板）"))
             action.setEnabled(False)
         for entry in entries:
             action = menu.addAction(entry["name"])
@@ -5486,7 +5483,7 @@ class MainWindow(QMainWindow):
         self._fill_card_template_menu(template_menu)
         menu.addSeparator()
         menu.addAction(T("在当前帧新建字幕句"), self.new_cue_at_current)
-        menu.addAction(T("粘贴台词…（Ctrl+Shift+V）"), self.paste_lines)
+        menu.addAction(T("粘贴文本…（Ctrl+Shift+V）"), self.paste_lines)
         menu.addAction(self.act_insert_snippet)
 
     def insert_type(self, type_id: str, frame: int | None = None,
@@ -5645,7 +5642,7 @@ class MainWindow(QMainWindow):
                 T("有 %d 条标题未接管") % count)
         else:
             self.act_takeover.setToolTip(
-                T("获取时间线声音后，扫描画面轨以上未记录的标题，勾选后接管为字幕句/图文卡"))
+                T("获取时间线音频后，扫描画面轨以上未记录的标题，勾选后可接管为字幕句或图文卡"))
 
     def _set_publish_scope(self, key: str) -> None:
         if not hasattr(self, "publish_scope_box"):
@@ -5728,8 +5725,7 @@ class MainWindow(QMainWindow):
         if hostctx.is_live(context) and context.get("unsaved"):
             answer = QMessageBox.question(
                 self, T("工程尚未保存"),
-                T("Kinoklip 当前工程还没有保存。发布会写入宿主，但关闭后不会保留。\n\n"
-                  "建议先在 Kinoklip 里保存工程。仍要继续发布吗？"),
+                T("Kinoklip 工程尚未保存。发布内容将写入宿主，但未保存的更改在关闭后不会保留。\n\n建议先保存工程。是否继续发布？"),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
@@ -5739,7 +5735,7 @@ class MainWindow(QMainWindow):
             if not self._adopt_fps(self.host_fps):
                 QMessageBox.warning(
                     self, T("帧率不一致"),
-                    T("工程帧率与文档不一致，已取消发布。请先按比例换算文档帧率，或新建文档。"))
+                    T("工程与文档帧率不一致，发布已取消。请先换算文档帧率或新建文档。"))
                 return
         if not self.check_host(auto=True):
             return
@@ -5753,7 +5749,7 @@ class MainWindow(QMainWindow):
             if segment_problems:
                 self.open_rundown()
                 QMessageBox.critical(self, T("段落重叠"),
-                                     T("段落范围重叠，已停止发布：") + "\n"
+                                     T("段落范围重叠，发布已停止：") + "\n"
                                      + self._segment_text(segment_problems))
                 return
         issues = rundown.preflight(self.document, scope=scope, segment_id=segment)
@@ -5768,7 +5764,7 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(
                 self, T("节目单覆盖提示"),
                 self._conflict_text(warnings, T("继续发布会覆盖以下内容：")) + "\n\n"
-                + T("这是视觉覆盖，不会删除字幕。继续发布？"),
+                + T("此操作仅覆盖画面，不删除字幕。是否继续发布？"),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
@@ -5817,7 +5813,7 @@ class MainWindow(QMainWindow):
         """把「整体偏移」同步为已发布块现在的位置（拖过块之后用，避免重发时跳回去）。"""
         cues = [cue for cue in self.document.cues if cue.block > 0 and cue.clip > 0]
         if not cues:
-            self.statusBar().showMessage(T("还没有发布过的块"))
+            self.statusBar().showMessage(T("尚无已发布块"))
             return
         if not self._connect(quiet=True):
             return
@@ -5839,11 +5835,11 @@ class MainWindow(QMainWindow):
         samples = self.wave.samples
         if samples is None or len(samples) == 0:
             QMessageBox.information(self, T("对帧体检"),
-                                    T("先「获取时间轴声音」：体检用的是拼出来的那条音轨。"))
+                                    T("需先执行「获取时间轴声音」；体检基于时间线合成音频。"))
             return
         cues = [cue for cue in self.document.cues if cue.duration() > 0 and cue.text.strip()]
         if not cues:
-            QMessageBox.information(self, T("对帧体检"), T("还没有打好时间的句子。"))
+            QMessageBox.information(self, T("对帧体检"), T("尚无已打轴的字幕句。"))
             return
         report = checkup.check(cues, self.document.fps, samples, self.wave.rate)
         text = report.text(self.document.fps)
@@ -5863,18 +5859,18 @@ class MainWindow(QMainWindow):
         """把入点吸到语音段起点（结尾跟着平移，时长不变）。"""
         samples = self.wave.samples
         if samples is None or len(samples) == 0:
-            QMessageBox.information(self, T("吸附"), T("先「获取时间轴声音」：吸附靠拼出来的那条音轨。"))
+            QMessageBox.information(self, T("吸附"), T("需先执行「获取时间轴声音」；吸附基于时间线合成音频。"))
             return
         if all_cues:
             targets = [cue for cue in self.document.cues if cue.duration() > 0]
         else:
             cue = self._cue()
             if cue is None or cue.duration() <= 0:
-                self.statusBar().showMessage(T("先选中一句有时间的话"))
+                self.statusBar().showMessage(T("请先选中一句已打轴的字幕"))
                 return
             targets = [cue]
         if not targets:
-            self.statusBar().showMessage(T("还没有打好时间的句子"))
+            self.statusBar().showMessage(T("尚无已打轴的字幕句"))
             return
         self._snapshot()
         report = checkup.snap(targets, self.document.fps, samples, self.wave.rate,
@@ -5949,7 +5945,7 @@ class MainWindow(QMainWindow):
         if keys == Qt.Key_N and mods == Qt.ControlModifier:
             self._gap_hold = False
             self.add_cue()
-            self.statusBar().showMessage(T("已在当前帧新建一句"))
+            self.statusBar().showMessage(T("已在当前帧新建字幕句"))
             return True
         if keys == Qt.Key_R and mods == Qt.NoModifier:
             self.retime()

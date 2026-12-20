@@ -111,10 +111,9 @@ class Check:
     def text(self, fps: float) -> str:
         if self.error:
             return T("对帧体检：%s") % self.error
-        head = T("对帧体检：%d 句，找到 %d 个语音段起点") % (self.cues, self.starts)
+        head = T("对帧体检：%d 句，检测到 %d 个语音段起点") % (self.cues, self.starts)
         if self.unreliable:
-            return T("%s\n只有 %d/%d 句（%.0f%%）附近找到语音段起点：这条素材可能几乎没有停顿，\n" \
-                   "或底噪太大，不适合自动体检。靠耳朵听吧。") \
+            return T("%s\n仅 %d/%d 句（%.0f%%）附近检测到语音段起点：素材可能缺少停顿或底噪较高，不适合自动体检，建议人工听校。") \
                    % (head, self.matched_start, self.cues, self.coverage * 100.0)
         early = self.median_ms >= 0
         if abs(self.frames(self.median_ms, fps)) < 1.0:
@@ -122,13 +121,13 @@ class Check:
                     % (self.matched_start, self.cues, self.median_ms,
                        self.frames(self.std_ms, fps))
         else:
-            first = T("入点匹配 %d/%d 句：整批字幕比话音起点%s %.1f 帧（%+.0f ms），相对离散 %.1f 帧") \
+            first = T("入点匹配 %d/%d 句：整批字幕比语音起点%s %.1f 帧（%+.0f ms），相对离散 %.1f 帧") \
                     % (self.matched_start, self.cues, T("早") if early else T("晚"),
                        abs(self.frames(self.median_ms, fps)), self.median_ms,
                        self.frames(self.std_ms, fps))
         lines = [head, first]
         if self.matched_end:
-            lines.append(T("出点参考：%d/%d 句附近有语音段起点（话音不一定在句尾立刻停）")
+            lines.append(T("出点参考：%d/%d 句附近检测到语音段起点（语音未必在句尾立即结束）")
                          % (self.matched_end, self.cues))
         if self.outliers:
             lines.append(T("相对整批偏出 ±%d 帧的：") % TOLERANCE_FRAMES)
@@ -137,9 +136,8 @@ class Check:
             if len(self.outliers) > 12:
                 lines.append(T("  …… 还有 %d 处") % (len(self.outliers) - 12))
         else:
-            lines.append(T("没有相对偏出的句子：这批轴的节奏是一致的。"))
-        lines.append(T("说明：整批一致地提前/滞后，常见于“字幕先于话音”的习惯；"
-                     "体检不改任何设置。"))
+            lines.append(T("无相对偏出的句子：本批字幕节奏一致。"))
+        lines.append(T("说明：整批一致提前或滞后，通常源于字幕先于语音的偏移习惯；体检不修改任何设置。"))
         return "\n".join(lines)
 
 
@@ -155,14 +153,14 @@ class SnapReport:
     def text(self, fps: float) -> str:
         if self.error:
             return T("吸附：%s") % self.error
-        lines = [T("吸附：移动 %d 句，跳过 %d 句（附近没有语音段起点）") % (self.moved, self.skipped)]
+        lines = [T("吸附：移动 %d 句，跳过 %d 句（附近未检测到语音段起点）") % (self.moved, self.skipped)]
         if self.moved:
             shifts = [(new or 0) - (old or 0) for _n, old, new in self.details if old is not None]
             if shifts:
                 lines.append(T("位移中位 %+.1f 帧，范围 %+d … %+d 帧")
                              % (statistics.median(shifts), min(shifts), max(shifts)))
         if self.published:
-            lines.append(T("其中 %d 句已经上屏：下次发布会重建它们所在的块") % self.published)
+            lines.append(T("其中 %d 句已上屏：下次发布将重建其所在块") % self.published)
         return "\n".join(lines)
 
 
@@ -178,7 +176,7 @@ def snap(cues, fps: float, samples, rate: int, lead_frames: int = 2,
         return report
     times = speech_starts(samples, rate)
     if not times:
-        report.error = T("没有找到语音段起点（音轨可能没声音）")
+        report.error = T("未检测到语音段起点（音轨可能无声音）")
         return report
     fps = max(float(fps), 1e-6)
     previous_end = -1
@@ -217,7 +215,7 @@ def check(cues, fps: float, samples, rate: int,
     times = speech_starts(samples, rate)
     result.starts = len(times)
     if not times:
-        result.error = T("没有找到语音段起点（音轨可能没声音）")
+        result.error = T("未检测到语音段起点（音轨可能无声音）")
         return result
     fps = max(float(fps), 1e-6)
     deltas: list = []
@@ -232,7 +230,7 @@ def check(cues, fps: float, samples, rate: int,
     result.matched_start = len(deltas)
     result.coverage = len(deltas) / max(1, result.cues)
     if not deltas:
-        result.error = T("没有一句的入点附近有语音段起点")
+        result.error = T("各句入点附近均未检测到语音段起点")
         return result
     result.median_ms = statistics.median(value for _number, value in deltas)
     result.std_ms = (statistics.pstdev(value for _number, value in deltas)

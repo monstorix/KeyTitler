@@ -54,10 +54,10 @@ class Player:
     def _launch(self, from_s: float, length_s: float | None) -> bool:
         self.stop()
         if not self.path:
-            self.error = T("没有媒体文件")
+            self.error = T("无媒体文件")
             return False
         if not self.available:
-            self.error = T("找不到 ffplay（安装 FFmpeg 后可试听）")
+            self.error = T("未找到 ffplay（安装 FFmpeg 后支持试听）")
             return False
         from_s = max(0.0, float(from_s))
         args = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",

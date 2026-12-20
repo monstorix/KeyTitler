@@ -82,7 +82,7 @@ def new_shape(tool: str, start: QPointF, end: QPointF, frame: QRectF,
     return element
 
 
-SAMPLE_LINES = (T("这是一条字幕示例"), T("看看位置对不对"))
+SAMPLE_LINES = (T("这是一条字幕示例"), T("请检查显示位置"))
 
 
 def _as_rect(frame) -> QRectF:

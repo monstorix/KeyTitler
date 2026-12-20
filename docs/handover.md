@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1196** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1199** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -56,7 +56,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   1196 项无界面自检（FakeKino）
+  tests/selftest.py                   1199 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -211,7 +211,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1196 项，全绿才提交
+python3 -B tests/selftest.py           # 1199 项，全绿才提交
 cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-timing{,-linux,-windows}.zip
 ```
 
@@ -249,6 +249,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 | `docs/cue-reuse-assessment.md` | 字幕片段复用（cue snippets）：现状、方案比较、片段格式、架构评估与落地记录 |
 | `docs/ui-usability-audit.md` | 加入片段库后的界面易用性审计（菜单/工具栏/快捷键实测与处置） |
 | `docs/toolbar-menu-balance.md` | 工具栏/菜单栏平衡研判：现状、候选逐项判定与 P0/P1 落点（2026-12-20） |
+| `docs/ui-copy-style.md` | 界面文案规范：原则、术语表、禁用口语与守卫测试（2026-12-21） |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
@@ -389,7 +390,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 
 ## 16. 最近一次会话交接（2026-12-10 · Phase 5/6/7 单壳、时间线画布与底部浮层）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1196 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1199 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -590,6 +591,12 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   `新建▾` 补当前帧新建字幕句/粘贴台词/插入片段；恢复「模板库」icon；`对帧体检` 以 icon 上右侧工具栏
   （打轴/发布镜头）；`更多▾` 移到左侧并去导出、分组；编辑菜单分三组。
   实测工具栏 sizeHint 中文 842 / 英文 1008 px，1280/1024 均不溢出；新增 `test_toolbar_balance`；自检 1186→1196。
+- 2026-12-21 界面文案清理（`docs/ui-copy-style.md`）：按中性专业软件描述重写 18 个界面模块的 **261 条唯一源文案**
+  （约 280 处字面量）：去口语/提示词腔（“靠耳朵听吧”“腾轨/腾给底板”“没有建上”“换个轨道”“不用重断/整理”
+  “看看位置对不对”等），统一术语（台词→字幕句/文本、话音→语音、拼声音→合成时间线音频、孤儿剪辑→残留旧剪辑、
+  粘贴台词→粘贴文本、绑定台词→绑定字幕句、其它→其他）；错误统一“无法/未/无”，操作统一“单击/双击/拖动”。
+  `en.json` 同步迁移键 258 处、润色英文 164 处、清理过时键；新增 `test_copy_style`（中文/英文黑名单 + 中文规模守卫）；
+  自检 1196→**1199** 全绿。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、

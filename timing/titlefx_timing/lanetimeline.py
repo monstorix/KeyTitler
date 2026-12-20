@@ -83,7 +83,7 @@ class InsertPalette(QListWidget):
             last_group = group
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, str(entry.get("id") or ""))
-            item.setToolTip(T("拖到时间线落点新建：%s") % label)
+            item.setToolTip(T("拖放至时间线新建：%s") % label)
             self.addItem(item)
 
     def mimeData(self, items) -> QMimeData:
@@ -384,7 +384,7 @@ class LaneTimeline(QWidget):
             painter.drawText(
                 self.rect().adjusted(self.HEADER_W, self.SEG_H + self.RULER_H, 0, 0),
                 Qt.AlignCenter,
-                T("还没有内容：双击波形打轴，或按 + 新建添加字幕/图文"))
+                T("当前无内容：双击波形打轴，或通过“新建”添加字幕/图文"))
 
         px = self._x(self.playhead, left, span)
         if self.HEADER_W <= px <= self.width():
@@ -693,7 +693,7 @@ class LaneTimeline(QWidget):
                     "%s\n%s – %s\n%s" % (item.title,
                                          self._tc_frame(item.start),
                                          self._tc_frame(item.end),
-                                         T("拖动两端改时长 · Alt+拖动整体移动")),
+                                         T("拖动两端调整时长 · Alt+拖动整体移动")),
                     self)
         super().mouseMoveEvent(event)
 

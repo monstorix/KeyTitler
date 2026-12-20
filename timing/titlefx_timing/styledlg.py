@@ -464,7 +464,7 @@ class ClipPage(QWidget):
         self.baseline = tplmod.normalize(copy.deepcopy(
             template if baseline is None else baseline))
         self.clip_id = clip_id
-        self.lines = tuple(lines) or (T("这是一条字幕示例"), T("看看位置对不对"))
+        self.lines = tuple(lines) or (T("这是一条字幕示例"), T("请检查显示位置"))
         self.original_structure = self.structure()
         self._element_forms: dict = {}
         self._slot_forms: dict = {}
@@ -762,7 +762,7 @@ class ClipPage(QWidget):
               "type": "text",
               "placeholder": T("cue.text / cue.speaker.name / field:name / fixed:文字")},
              {"key": "fallback", "label": T("回退"), "type": "text",
-              "placeholder": T("数据为空时用")},
+              "placeholder": T("数据为空时使用")},
              {"key": "prefix", "label": T("前缀"), "type": "text",
               "placeholder": T("如「记者：」")}],
             element.get("slot") or {}, self.element_host, columns=1)
@@ -975,7 +975,7 @@ def _sample_lines(document) -> tuple:
                   text.rfind(" ", 0, middle + 3))
         cut = cut + 1 if cut >= 0 else middle
         return (text[:cut], text[cut:])
-    return (T("这是一条字幕示例"), T("看看位置对不对"))
+    return (T("这是一条字幕示例"), T("请检查显示位置"))
 
 
 USAGE_NAMES = {"subtitle": T("字幕"), "card": T("图文卡"), "nameplate": T("人名条")}
@@ -1003,7 +1003,7 @@ class TemplateTimeline(QWidget):
         self.scope = T("基础文字层")
         self.setMinimumHeight(64)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip(T("拖动两端调整入场/出场；模板动效仍按时长取关键帧"))
+        self.setToolTip(T("拖动两端调整入场/出场；模板动效仍按剪辑时长取关键帧"))
 
     def set_scope(self, text: str, enabled: bool = True) -> None:
         """说明这条时间条作用于哪些图层，并在能力不适用时禁用。"""
@@ -1235,7 +1235,7 @@ class StyleDialog(QDialog):
         self.tool_buttons.setExclusive(True)
         for label, tool, icon_name, fallback, tip in (
                 (T("选择"), "select", "transform-move", QStyle.SP_ArrowRight, T("选择/移动")),
-                (T("文字"), "text", "insert-text", QStyle.SP_FileIcon, T("点击放置文本框")),
+                (T("文字"), "text", "insert-text", QStyle.SP_FileIcon, T("点击放置文本图层")),
                 (T("矩形"), "rect", "draw-rectangle", QStyle.SP_FileDialogDetailedView,
                  T("拖拽画矩形")),
                 (T("圆角"), "rounded", "draw-rounded-rectangle", QStyle.SP_FileDialogListView,
@@ -1316,7 +1316,7 @@ class StyleDialog(QDialog):
                                               "tooltip": T("auto=字幕轨上面一条；above=同 auto（兼容旧模板）；V3=指定轨（需已存在）")},
                                              {"key": "plate_track", "label": T("底板轨"),
                                               "type": "text", "placeholder": "auto / V2",
-                                              "tooltip": T("仅在有动画/合成底板时生效；填同一条轨可共享")},
+                                              "tooltip": T("仅对含动画或合成底板的剪辑生效；填写相同轨道可共享底板")},
                                              {"key": "media", "label": T("动画底板"),
                                               "type": "text"}],
                                 compositions=self.compositions,
@@ -1635,7 +1635,7 @@ class StyleDialog(QDialog):
             return
         source = clips[row]
         if source.get("role") == "subtitle":
-            self._warn_clip(T("字幕剪辑不能复制（发布时只认第一个字幕剪辑）。"))
+            self._warn_clip(T("字幕剪辑不可复制（发布时仅使用第一个字幕剪辑）。"))
             return
         used_clips = {clip["id"] for clip in clips}
         used_elements = {element["id"] for element in self.draft.get("elements") or []}
@@ -1676,7 +1676,7 @@ class StyleDialog(QDialog):
             return
         clip = clips[row]
         if clip.get("role") == "subtitle":
-            self._warn_clip(T("字幕剪辑不能删（发布时靠它绑字幕）。"))
+            self._warn_clip(T("字幕剪辑不可删除（发布时用于绑定字幕）。"))
             return
         shared = {element_id for other in clips if other is not clip
                   for element_id in other.get("elements") or []}

@@ -58,11 +58,11 @@ class SaveSnippetDialog(QDialog):
         self.desc_edit = QLineEdit(self)
         form.addRow(T("描述"), self.desc_edit)
         self.tags_edit = QLineEdit(self)
-        self.tags_edit.setPlaceholderText(T("逗号或空格分隔，可留空"))
+        self.tags_edit.setPlaceholderText(T("以逗号或空格分隔，可留空"))
         form.addRow(T("标签"), self.tags_edit)
         self.keep_gaps_check = QCheckBox(T("保留句间空隙"))
         self.keep_gaps_check.setChecked(True)
-        self.keep_gaps_check.setToolTip(T("取消则把句子紧贴重排"))
+        self.keep_gaps_check.setToolTip(T("取消勾选则按顺序紧密排列"))
         form.addRow("", self.keep_gaps_check)
         outer.addLayout(form)
 
@@ -134,7 +134,7 @@ class SaveSnippetDialog(QDialog):
             tags=snippetmod.parse_tags(self.tags_edit.text()))
         if not built.cues:
             QMessageBox.warning(self, T("保存为片段"),
-                                T("所选范围里没有带文本的字幕句。"))
+                                T("所选范围内无含文本的字幕句。"))
             return
         self.saved = built
         self.accept()
@@ -158,7 +158,7 @@ class InsertSnippetDialog(QDialog):
 
         outer = QVBoxLayout(self)
         self.search_edit = QLineEdit(self)
-        self.search_edit.setPlaceholderText(T("搜索片段：名称、标签或台词…"))
+        self.search_edit.setPlaceholderText(T("搜索片段：名称、标签或文本…"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(lambda _text: self._reload())
         outer.addWidget(self.search_edit)
@@ -185,9 +185,9 @@ class InsertSnippetDialog(QDialog):
         anchor_row.addWidget(QLabel(T("起点"), self))
         self.anchor_edit = QLineEdit(docmod.format_tc(self.anchor, document.fps), self)
         self.anchor_edit.setMaximumWidth(140)
-        self.anchor_edit.setToolTip(T("插入起点：HH:MM:SS:FF / 秒 / 帧（默认当前帧）"))
+        self.anchor_edit.setToolTip(T("插入起点：HH:MM:SS:FF / 秒 / 帧（默认为当前帧）"))
         anchor_row.addWidget(self.anchor_edit)
-        anchor_row.addWidget(QLabel(T("时间码 / 秒 / 帧，默认当前帧"), self))
+        anchor_row.addWidget(QLabel(T("时间码 / 秒 / 帧（默认为当前帧）"), self))
         anchor_row.addStretch(1)
         outer.addLayout(anchor_row)
 
@@ -294,11 +294,11 @@ class InsertSnippetDialog(QDialog):
             self.preview.setPlainText("\n".join(lines))
             return
         if not self._all:
-            self.title_label.setText(T("片段库还是空的"))
+            self.title_label.setText(T("片段库为空"))
             self.preview.setPlainText(
-                T("在「编辑 → 保存为片段…」里把当前文档的一段存进来，或点「导入…」。"))
+                T("请先通过「编辑 → 保存为片段…」保存当前文档片段，或点击「导入…」。"))
         else:
-            self.title_label.setText(T("没有匹配的片段"))
+            self.title_label.setText(T("无匹配片段"))
             self.preview.setPlainText("")
         self.meta_label.setText("")
         self.replace_button.setText(T("替换当前句起 %d 句") % 1)
@@ -311,7 +311,7 @@ class InsertSnippetDialog(QDialog):
         frame = docmod.parse_time(self.anchor_edit.text(), self.document.fps)
         if frame is None:
             QMessageBox.warning(self, T("插入片段"),
-                                T("起点不是有效的时间码 / 秒 / 帧。"))
+                                T("起点格式无效：需为时间码、秒或帧。"))
             return
         self.anchor = max(0, int(frame))
         self.replace_from = -1
@@ -364,7 +364,7 @@ class InsertSnippetDialog(QDialog):
         snip = snippetmod.import_file(path)
         if snip is None:
             QMessageBox.warning(self, T("导入失败"),
-                                T("这个文件不是有效的片段 JSON。"))
+                                T("该文件不是有效的片段 JSON。"))
             return
         self.note_label.setText(T("已导入片段「%s」") % snip.name)
         self._reload(select_id=snip.id)

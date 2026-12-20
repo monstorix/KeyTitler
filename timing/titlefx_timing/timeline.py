@@ -154,9 +154,7 @@ def read(kino) -> Timeline:
 def compat_problem(cut: Timeline) -> str:
     """打轴前的宿主兼容检查；返回给用户看的阻断原因，空串表示可用。"""
     if cut.single_file:
-        return T("这是 Single File（.kinoklip）工程：媒体装在工程容器里，打轴台读不到音频。\n\n"
-                 "请在 Kinoklip 的 File > Project Settings > Project storage 改为 Linked，"
-                 "另存后再「获取时间轴声音」；或先把工程解包成本地文件。")
+        return T("该工程为 Single File（.kinoklip）格式，媒体封装在工程容器中，打轴台无法读取音频。\n\n请在 Kinoklip 的 File > Project Settings > Project storage 中改为 Linked，另存后执行「获取时间轴声音」；或先将工程解包为本地文件。")
     missing = []
     for span in cut.spans:
         if not span.media:
@@ -169,8 +167,7 @@ def compat_problem(cut: Timeline) -> str:
         return ""
     shown = "、".join(missing[:5])
     more = T(" 等 %d 个") % len(missing) if len(missing) > 5 else ""
-    return T("时间线有 %d 段音频的媒体离线或找不到：%s%s。\n\n"
-             "请在 Kinoklip 里重新链接素材后再「获取时间轴声音」。") % (
+    return T("时间线中有 %d 段音频的媒体离线或缺失：%s%s。\n\n请在 Kinoklip 中重新链接素材，再执行「获取时间轴声音」。") % (
                  len(missing), shown, more)
 
 
