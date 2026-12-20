@@ -592,6 +592,10 @@ Windows 上这两处是 `%LOCALAPPDATA%\titlefx\templates` 与 `%LOCALAPPDATA%\t
   左侧类型下拉都显示规则里的 label（导语/正文/同期声/现场声），改下拉会同时更新
   显示类型与上屏 kind（导语仍按正文上屏）。
 
+- **稿件系统 v1.5（2026-12-20）**：列表翻页读顶层 `meta`（修掉多页丢页）；`platform`/`tags`/`review_outdated`
+  显示在列表提示与预览里，`review_outdated` 标「改稿待复审」；「全部」状态不再误传 `status=1`；
+  客户端已备 `rundowns/rundown_cols/tags` 方法与新过滤参数（串联单需 `rundowns.read`，当前测试 token 无此 scope）。
+
 接口与映射细节见 `docs/manuscript-api.md`。
 
 ## 与 Kinoklip 的契约

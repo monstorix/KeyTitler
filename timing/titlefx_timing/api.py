@@ -106,13 +106,17 @@ class Client:
         self._transport = transport or _default_transport
 
     # ---- 传输 ----
-    def _request(self, path: str, params: dict | None = None, retry: bool = True) -> dict:
+    def _request_envelope(self, path: str, params: dict | None = None,
+                          retry: bool = True) -> dict:
+        """按 v1.5 信封 `{ok, data, meta?}` 发请求；`meta` 在顶层（不在 data 里）。"""
         if not self.token:
             raise ApiError(T("没有配置 token：设 TITLEFX_API_TOKEN，或在仓库根 .env 写一行 token"),
                            "no_token")
         url = self.base + path
-        if params:
-            url += "?" + urllib.parse.urlencode(params)
+        query = {key: value for key, value in (params or {}).items()
+                 if value not in (None, "")}
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
         headers = {"Authorization": "Bearer %s" % self.token, "Accept": "application/json"}
         status, body = self._transport(url, headers, self.timeout)
         if status >= 500 and retry:
@@ -121,39 +125,99 @@ class Client:
             payload = json.loads(body) if body else {}
         except ValueError:
             payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
+        detail = str(error.get("message") or "")
         if status == 401:
             raise ApiError(T("token 无效或已被吊销（%s）") % mask(self.token), "unauthorized", 401)
         if status == 403:
-            raise ApiError(T("token 权限不足：需要 docs.read 与 docs.text"), "forbidden", 403)
+            hint = detail or T("需要 docs.read / docs.text（串联单需要 rundowns.read，"
+                               "回收站需要 docs.deleted.read）")
+            raise ApiError(T("token 权限不足：%s") % hint, "forbidden", 403)
         if status == 404:
-            raise ApiError(T("稿件不存在或已进回收站"), "not_found", 404)
+            fallback = (T("串联单不存在或超出令牌可见范围")
+                        if path.startswith("/v1/rundowns")
+                        else T("稿件不存在、已进回收站或超出令牌可见范围"))
+            raise ApiError(T("%s：%s") % (fallback, detail) if detail else fallback,
+                           "not_found", 404)
         if status >= 400 or not payload.get("ok", status < 300):
-            error = (payload.get("error") or {}) if isinstance(payload, dict) else {}
-            raise ApiError(str(error.get("message") or T("请求失败（HTTP %d）") % status),
+            raise ApiError(detail or T("请求失败（HTTP %d）") % status,
                            str(error.get("code") or ""), status)
-        return payload.get("data") or {}
+        return payload
 
-    # ---- 接口 ----
-    def docs(self, date: str, status: int = 1, page_size: int = 100) -> list:
-        items, page = [], 1
-        while True:
-            data = self._request("/v1/docs", {
-                "gjdata_from": date, "gjdata_to": date, "status": status,
-                "page": page, "page_size": page_size})
+    def _request(self, path: str, params: dict | None = None, retry: bool = True) -> dict:
+        payload = self._request_envelope(path, params, retry)
+        data = payload.get("data")
+        return data if isinstance(data, dict) else {}
+
+    def _paged(self, path: str, params: dict | None = None,
+               page_size: int = 100) -> tuple:
+        """按清单信封的顶层 `meta.pages` 翻页；兼容把 meta 放在 data 里的旧宿主。"""
+        items, page, meta = [], 1, {}
+        query = dict(params or {})
+        query["page_size"] = int(page_size or 100)
+        while page <= 1000:
+            query["page"] = page
+            payload = self._request_envelope(path, query)
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
             batch = data.get("items") or []
             items.extend(batch)
-            meta = data.get("meta") or {}
-            pages = int(meta.get("pages") or 1)
-            if page >= pages or not batch:
+            raw_meta = payload.get("meta") or data.get("meta") or {}
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            pages = int(meta.get("pages") or 0)
+            if not batch:
+                break
+            if pages:
+                if page >= pages:
+                    break
+            elif len(batch) < query["page_size"]:
                 break
             page += 1
-        return items
+        return items, meta
 
-    def content(self, doc_id: int) -> dict:
-        return self._request("/v1/docs/%s/content" % doc_id, {"format": "paragraphs"})
+    # ---- 接口（稿件系统 v1.5）----
+    def docs_page(self, date: str = "", status=1, page_size: int = 100,
+                  date_to: str = "", platform: str = "", reporter: int | None = None,
+                  tag: int | None = None, updated_since: str = "",
+                  include_deleted: bool = False) -> tuple:
+        """稿件列表：返回 `(items, meta)`。`status=""` 表示不筛状态（全部）。"""
+        params = {"gjdata_from": date, "gjdata_to": date_to or date,
+                  "status": status, "platform": platform, "reporter": reporter,
+                  "tag": tag, "updated_since": updated_since,
+                  "include_deleted": "1" if include_deleted else ""}
+        return self._paged("/v1/docs", params, page_size)
 
-    def meta(self, doc_id: int) -> dict:
-        return self._request("/v1/docs/%s" % doc_id)
+    def docs(self, date: str = "", status=1, page_size: int = 100, **filters) -> list:
+        return self.docs_page(date, status=status, page_size=page_size, **filters)[0]
+
+    def content(self, doc_id: int, include_deleted: bool = False) -> dict:
+        return self._request("/v1/docs/%s/content" % int(doc_id), {
+            "format": "paragraphs", "include_deleted": "1" if include_deleted else ""})
+
+    def meta(self, doc_id: int, include_deleted: bool = False) -> dict:
+        return self._request("/v1/docs/%s" % int(doc_id), {
+            "include_deleted": "1" if include_deleted else ""})
+
+    # ---- 串联单与字典（v1.5 新增；串联单需 scope rundowns.read）----
+    def rundowns(self, date: str = "", date_to: str = "", col: str = "",
+                 status=None, kw: str = "", page_size: int = 100) -> list:
+        """串联单列表：`GET /v1/rundowns`，可按日期、栏目、状态、关键词过滤。"""
+        return self._paged("/v1/rundowns", {
+            "rdate_from": date, "rdate_to": date_to or date,
+            "col": col, "status": status, "kw": kw}, page_size)[0]
+
+    def rundown(self, rundown_id: int) -> dict:
+        """串联单详情与条目（条目带 `doc_id`）。"""
+        return self._request("/v1/rundowns/%s" % int(rundown_id))
+
+    def rundown_cols(self) -> list:
+        """栏目字典：`[{id, name, sortno}]`。"""
+        return self._request("/v1/rundown-cols").get("items") or []
+
+    def tags(self, kind: int | None = None) -> list:
+        """标签字典：kind 1 平台 / 2 类型 / 3 专栏；返回 `[{id, name, kind}]`。"""
+        return self._request("/v1/tags", {"kind": kind}).get("items") or []
 
 
 def pieces(paragraphs, title: str = "", contents=None) -> list:
@@ -247,11 +311,55 @@ class DocSummary:
     updated_at: str
     version: int
     etag: str = ""
+    status: int = 0
+    gjdata: str = ""
+    platform: str = ""
+    platform_code: str = ""
+    doctype: str = ""
+    tags: tuple = ()
+    review_stage: str = ""
+    review_outdated: bool = False
 
     @classmethod
     def from_item(cls, item: dict) -> "DocSummary":
+        item = item or {}
         reporter = item.get("reporter") or {}
+        platform = item.get("platform") or {}
+        if not isinstance(platform, dict):
+            platform = {"name": str(platform or "")}
+        tags = tuple(str(tag.get("name") or "") for tag in (item.get("tags") or [])
+                     if isinstance(tag, dict) and tag.get("name"))
         return cls(id=int(item.get("id") or 0), title=str(item.get("title") or ""),
                    reporter=str(reporter.get("name") or ""),
                    updated_at=str(item.get("updated_at") or ""),
-                   version=int(item.get("ver") or 0), etag=str(item.get("etag") or ""))
+                   version=int(item.get("ver") or 0), etag=str(item.get("etag") or ""),
+                   status=int(item.get("status") or 0),
+                   gjdata=str(item.get("gjdata") or ""),
+                   platform=str(platform.get("name") or platform.get("code") or ""),
+                   platform_code=str(platform.get("code") or ""),
+                   doctype=str(platform.get("doctype_label") or ""),
+                   tags=tags,
+                   review_stage=str(item.get("review_stage") or ""),
+                   review_outdated=bool(item.get("review_outdated")))
+
+
+def platform_label(item: dict) -> str:
+    """列表/正文里的平台显示名（v1.5 起有 `platform` 对象；旧响应为空）。"""
+    platform = (item or {}).get("platform") or {}
+    if isinstance(platform, dict):
+        return str(platform.get("name") or platform.get("code") or "")
+    return str(platform or "")
+
+
+def tag_label(item: dict, sep: str = "、") -> str:
+    """列表/正文里的标签名串。"""
+    return sep.join(str(tag.get("name") or "") for tag in ((item or {}).get("tags") or [])
+                    if isinstance(tag, dict) and tag.get("name"))
+
+
+def review_note(item: dict) -> str:
+    """审核提示：通过后改稿待复审优先，其次审核阶段名。"""
+    item = item or {}
+    if item.get("review_outdated"):
+        return T("通过后改稿，待复审")
+    return str(item.get("review_stage") or "")

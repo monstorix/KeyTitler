@@ -582,6 +582,11 @@ Priority: `generator` > `composition` > `media`; if it is not found it only warn
   the left type dropdown show the label from the rules (lead/body/sync sound/live sound); changing the dropdown updates both
   the displayed type and the on-screen kind (leads still go on screen as body).
 
+- **Manuscript system v1.5 (2026-12-20)**: pagination reads the top-level `meta` (fixes lost pages past the first);
+  `platform`/`tags`/`review_outdated` show in the list tooltip and preview, with `review_outdated` marked "revised, re-review pending";
+  "All" no longer wrongly sends `status=1`; the client exposes `rundowns/rundown_cols/tags` and the new filters
+  (rundowns need `rundowns.read`; the current test token lacks that scope).
+
 See `docs/manuscript-api.md` for interface and mapping details.
 
 ## Contract with Kinoklip

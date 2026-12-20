@@ -186,7 +186,7 @@ python3 pack.py          # 重新生成 dist/：插件 .kkplugin + 三个打轴�
 
 ## 自检
 
-- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1116 项，全绿）。
+- 打轴台：`cd timing && python3 -B tests/selftest.py`（当前 1133 项，全绿）。
 - 插件：仍需在真机确认 `plugin validate`（GL 3.3 / ES 3.0 双编译）、
   `plugin render preview`（四个着色器出图）。
 

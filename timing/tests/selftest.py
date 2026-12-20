@@ -4571,17 +4571,43 @@ def test_api():
               api_mod.mask("oa_demo_token"))
 
         calls = []
-        item = {"id": 10231, "title": "测试稿件", "ver": 3,
+        item = {"id": 10231, "title": "测试稿件", "ver": 3, "status": 1,
+                "gjdata": "2026-12-02", "review_stage": "终审", "review_stage_order": 1,
+                "review_round": 2, "review_outdated": True,
                 "updated_at": "2026-12-02 09:12:00",
-                "reporter": {"id": 12, "name": "张三"}}
+                "platform": {"code": "standard", "name": "标准", "doctype_label": "标准稿件"},
+                "reporter": {"id": 12, "name": "张三"},
+                "tags": [{"id": 2, "name": "民生", "kind": 2}],
+                "content_url": "/api/v1/docs/10231/content",
+                "paragraphs_url": "/api/v1/docs/10231/content?format=paragraphs"}
+
+        def envelope(data, meta=None):
+            payload = {"ok": True, "data": data}
+            if meta is not None:
+                payload["meta"] = meta
+            return 200, json.dumps(payload)
 
         def transport(url, headers, timeout):
             calls.append((url, headers))
-            if "page=2" in url:
-                return 200, json.dumps({"ok": True, "data": {"items": [
-                    dict(item, id=10232)], "meta": {"page": 2, "pages": 2}}})
-            if "format=paragraphs" in url:
-                return 200, json.dumps({"ok": True, "data": {"paragraphs": [
+            if "/v1/rundowns/88" in url:
+                return envelope({"id": 88, "rdate": "2026-12-02", "title": "晚间新闻",
+                                 "status": 1, "colname": "时政", "items": [
+                                     {"sortno": 1, "item_type": 0, "doc_id": 10231,
+                                      "colname": "本台消息", "title": "测试稿件",
+                                      "reporter": "张三", "duration": "02:30", "source": ""}]})
+            if "/v1/rundowns" in url:
+                return envelope({"items": [{"id": 88, "rdate": "2026-12-02",
+                                            "title": "晚间新闻", "status": 1,
+                                            "colname": "时政", "item_count": 1}]},
+                                {"page": 1, "page_size": 100, "total": 1, "pages": 1})
+            if "/v1/rundown-cols" in url:
+                return envelope({"items": [{"id": 3, "name": "时政", "sortno": 10}]})
+            if "/v1/tags" in url:
+                return envelope({"items": [{"id": 7, "name": "专栏A", "kind": 3}]})
+            if "/v1/docs/10231/content" in url:
+                return envelope({"id": 10231, "title": "测试稿件", "ver": 3,
+                                 "etag": "abc", "format": "paragraphs",
+                                 "platform": item["platform"], "paragraphs": [
                     {"index": 1, "text": "【导语】今天上午县里召开冬季安全生产工作会议",
                      "kind": "normal", "role": "lead", "marker": "【导语】"},
                     {"index": 2, "text": "【同期声】某村村民 李四：我们村的道路修好以后出行方便多了",
@@ -4592,15 +4618,23 @@ def test_api():
                      "role": "signature", "marker": ""},
                     {"index": 5, "text": "县里还部署了其他冬季重点工作",
                      "kind": "normal", "role": "body", "marker": ""},
-                ]}})
-            return 200, json.dumps({"ok": True, "data": {"items": [item],
-                                                       "meta": {"page": 1, "pages": 2}}})
+                ]})
+            if "/v1/docs/10231" in url:
+                return envelope(dict(item, etag="abc"))
+            if "page=2" in url:
+                return envelope({"items": [dict(item, id=10232)]},
+                                {"page": 2, "page_size": 100, "total": 2, "pages": 2})
+            return envelope({"items": [item]},
+                            {"page": 1, "page_size": 100, "total": 2, "pages": 2})
 
         client = api_mod.Client(base="http://x/api", token="oa_test", transport=transport)
-        items = client.docs("2026-12-02")
-        check("列表自动翻页", [row["id"] for row in items] == [10231, 10232], items)
+        items, meta = client.docs_page("2026-12-02")
+        check("列表自动翻页（顶层 meta）",
+              [row["id"] for row in items] == [10231, 10232]
+              and meta.get("total") == 2, (items, meta))
         check("请求带 Bearer",
               calls and calls[0][1].get("Authorization") == "Bearer oa_test", calls[:1])
+        check("翻页请求带 page_size", "page=2" in calls[-1][0], calls[-1][0])
         content = client.content(10231)
         cues = api_mod.to_cues(content.get("paragraphs"), max_chars=12)
         check("生成 cue 带内容类型",
@@ -4656,6 +4690,50 @@ def test_api():
               api_mod.diff_paragraphs({"1": "a", "2": "b"},
                                       {"1": "a", "2": "c", "3": "d"}))
 
+        calls.clear()
+        client.docs("2026-12-02", status="", platform="standard", reporter=12, tag=7,
+                    updated_since="2026-12-02 00:00:00", include_deleted=True)
+        first = calls[0][0]
+        check("列表支持 v1.5 过滤参数",
+              "platform=standard" in first and "reporter=12" in first
+              and "tag=7" in first and "include_deleted=1" in first
+              and "updated_since=" in first, first)
+        check("“全部”不传 status", "status=" not in first, first)
+
+        calls.clear()
+        rundowns = client.rundowns("2026-12-02", date_to="2026-12-03", col="时政",
+                                   status=1, kw="新闻")
+        check("串联单列表可读",
+              len(rundowns) == 1 and rundowns[0].get("id") == 88, rundowns)
+        check("串联单列表参数",
+              "rdate_from=2026-12-02" in calls[0][0]
+              and "rdate_to=2026-12-03" in calls[0][0]
+              and "col=" in calls[0][0] and "kw=" in calls[0][0], calls[0][0])
+        rundown = client.rundown(88)
+        check("串联单详情带 doc_id",
+              rundown.get("id") == 88
+              and (rundown.get("items") or [{}])[0].get("doc_id") == 10231, rundown)
+        check("栏目字典",
+              client.rundown_cols() == [{"id": 3, "name": "时政", "sortno": 10}],
+              client.rundown_cols())
+        calls.clear()
+        tags = client.tags(3)
+        check("标签字典可按 kind 过滤",
+              tags == [{"id": 7, "name": "专栏A", "kind": 3}]
+              and "kind=3" in calls[-1][0], (tags, calls[-1][0]))
+
+        summary = api_mod.DocSummary.from_item(item)
+        check("摘要带 v1.5 字段",
+              summary.platform == "标准" and summary.platform_code == "standard"
+              and summary.tags == ("民生",) and summary.review_stage == "终审"
+              and summary.review_outdated, summary)
+        check("平台/标签/审核文本",
+              api_mod.platform_label(item) == "标准"
+              and api_mod.tag_label(item) == "民生"
+              and "待复审" in api_mod.review_note(item),
+              (api_mod.platform_label(item), api_mod.tag_label(item),
+               api_mod.review_note(item)))
+
         def failing(url, headers, timeout):
             return 401, json.dumps({"ok": False, "error": {"code": "unauthorized",
                                                            "message": "bad token"}})
@@ -4678,6 +4756,31 @@ def test_api():
         except api_mod.ApiError:
             pass
         check("5xx 只重试一次", len(attempts) == 2, len(attempts))
+
+        def forbidden(url, headers, timeout):
+            return 403, json.dumps({"ok": False, "error": {
+                "code": "forbidden", "message": "token 缺少所需 scope：rundowns.read"}})
+
+        try:
+            api_mod.Client(base="http://x/api", token="oa_x",
+                           transport=forbidden).rundowns()
+            check("403 会报错", False)
+        except api_mod.ApiError as error:
+            check("403 带 scope 提示",
+                  error.code == "forbidden" and error.status == 403
+                  and "rundowns.read" in error.message, (error.code, error.message))
+
+        def gone(url, headers, timeout):
+            return 404, json.dumps({"ok": False, "error": {
+                "code": "not_found", "message": "资源不存在或不可见"}})
+
+        try:
+            api_mod.Client(base="http://x/api", token="oa_x", transport=gone).content(1)
+            check("404 会报错", False)
+        except api_mod.ApiError as error:
+            check("404 提示不可见或回收站",
+                  error.code == "not_found" and "不可见" in error.message
+                  and "回收站" in error.message, error.message)
     finally:
         import shutil
         shutil.rmtree(folder, ignore_errors=True)
@@ -4715,15 +4818,25 @@ def test_manuscript_dialog():
 
     application = QApplication.instance() or QApplication([])
 
+    seen_status: list = []
+
     class FakeClient:
         def docs(self, day, status=1, page_size=100):
-            return [{"id": 7, "title": "【新媒用稿】测试稿件", "ver": 3,
+            seen_status.append(status)
+            return [{"id": 7, "title": "【新媒用稿】测试稿件", "ver": 3, "status": 1,
                      "updated_at": "2026-12-03 09:00:00",
+                     "platform": {"code": "standard", "name": "标准",
+                                  "doctype_label": "标准稿件"},
+                     "tags": [{"id": 2, "name": "民生", "kind": 2}],
+                     "review_stage": "终审", "review_outdated": True,
                      "reporter": {"name": "张三"}}]
 
         def content(self, doc_id):
             return {"id": 7, "title": "【新媒用稿】测试稿件", "ver": 3,
-                    "etag": "abc", "paragraphs": [
+                    "etag": "abc",
+                    "platform": {"code": "standard", "name": "标准",
+                                 "doctype_label": "标准稿件"},
+                    "paragraphs": [
                         {"index": 1, "text": "【新媒用稿】", "kind": "normal",
                          "role": "body", "marker": ""},
                         {"index": 2, "text": "测试稿件", "kind": "normal",
@@ -4749,6 +4862,17 @@ def test_manuscript_dialog():
           any("李四" in (cue.get("speaker") or "") for cue in dialog.cues), dialog.cues)
     check("元数据记下 ver/etag",
           dialog.meta.get("ver") == 3 and dialog.meta.get("etag") == "abc", dialog.meta)
+    preview = dialog.preview.toPlainText()
+    check("预览带平台与标签", "平台：标准" in preview and "标签：民生" in preview, preview[:200])
+    check("预览提示改稿待复审", "通过后改稿，待复审" in preview, preview[:200])
+    check("列表标注改稿待复审", "待复审" in dialog._top.item(0, 3).text(),
+          dialog._top.item(0, 3).text())
+    check("列表提示带标签信息",
+          "标签：民生" in dialog._top.item(0, 0).toolTip(),
+          dialog._top.item(0, 0).toolTip())
+    dialog.status_box.setCurrentIndex(dialog.status_box.findData(""))
+    dialog.refresh()
+    check("“全部”不把 status 固定成 1", seen_status[-1] == "", seen_status[-1])
     dialog._accept()
     check("导入返回 cue", bool(dialog.cues) and dialog.mode == "append",
           (len(dialog.cues), dialog.mode))

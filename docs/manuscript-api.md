@@ -1,47 +1,85 @@
-# 稿件 API 对接研判（2026-12-03）
+# 稿件 API 对接（稿件系统 v1.5，2026-12-20 适配）
 
-> 目标：从台内稿件系统（`http://192.168.1.89/api`）拉取已审稿件，变成打轴台的 cue 列表。
-> 结论：**协议干净、字段够用，不需要上游配合**；先做"按日期拉列表 → 选一篇 → 段落导入"，
-> 时间码/录机/回写全部留在本地。
-> **进度（2026-12-03）**：A/B/C 已完成。A：`api.py`（token 读取与错误映射）；
-> B：`manuscriptdlg.py` + `文件 → 从稿件系统拉取…`；C：`ver/etag` 对账与
-> 「已是最新」拦截、`doc.api.index_map`（段落 → cue）。
-> 测试库已验证（`127.0.0.1:8402`）：列表 3 篇、首篇 9 段 → 99 句，同版本会被拦住。
+> 目标：从台内稿件系统（`http://<host>/api`）拉取已审稿件，变成打轴台的 cue 列表。
+> 结论：协议干净、字段够用；v1.5 增加串联单/栏目/标签端点与平台、审核、标签字段，
+> 主流程仍是"按日期拉列表 → 选一篇 → 段落导入"。
+>
+> **进度**：A/B/C（2026-12-03）已完成；**v1.5 适配（2026-12-20）**已完成：顶层 `meta` 翻页、
+> 新过滤参数、`rundowns/rundown/rundown_cols/tags` 客户端方法、`DocSummary` 新字段、
+> 对话框显示平台/标签/「改稿待复审」。
+>
+> 复核基线：`http://127.0.0.1:8402/api`（站点 v2.4.3 / 开放 API `1.5.0`；公开说明 `/api/`、
+> `/api/openapi.json`）。认证：每请求 `Authorization: Bearer oa_…`；信封 `{ok, data, meta?}`
+> （**`meta` 在顶层**，不在 `data` 里）。
 
-## 1. 现有接口（已读 `http://192.168.1.89/api`）
+## 1. scope
 
-| 接口 | scope | 用途 |
-|---|---|---|
-| `GET /api/v1/docs` | `docs.read` | 稿件列表：`gjdata_from/gjdata_to`（闭区间，YYYY-MM-DD）、`status=1`（已审）、`page/page_size`（≤100）、`updated_since`（增量） |
-| `GET /api/v1/docs/{id}` | `docs.read` | 单篇元数据（含 `etag`），缓存比对用 |
-| `GET /api/v1/docs/{id}/content?format=paragraphs` | `docs.text` | **主用**：按块返回 `paragraphs[]` |
-| `GET /api/v1/rundowns/{id}` | `rundowns.read` | 按节目进入时用；**v1.2 没有串联单列表端点**，id 需站内取得 |
+| scope | 用途 |
+|---|---|
+| `docs.read` | 稿件列表、详情、标签字典（`tags`） |
+| `docs.text` | 稿件正文（`format=html/plain/paragraphs`） |
+| `docs.deleted.read` | `include_deleted=1` 读回收站 |
+| `rundowns.read` | 串联单列表/详情、栏目字典（`rundown-cols`） |
 
-认证：每请求 `Authorization: Bearer oa_…`；建议签发 `docs.read,docs.text`。
-统一信封 `{ok, data, meta?}` / `{ok:false, error:{code,message}}`；时间为 Asia/Shanghai 墙上时间。
+字幕制作客户端建议至少 `docs.read,docs.text`；要按节目进入再加 `rundowns.read`。
+`data_scope` 还会限定可见范围：超出范围列表不返回，详情返回 404。
 
-### 列表项（节选）
+## 2. 接口（v1.5）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/v1/docs` | 稿件列表：`page/page_size`（≤100）、`gjdata_from/gjdata_to`（闭区间 YYYY-MM-DD）、`status`（0 未审 / 1 已通过 / 2 未通过；不传=全部）、`platform`（平台编码，如 `standard`）、`reporter`（用户 id）、`tag`（标签 id）、`updated_since`、`include_deleted=1` |
+| `GET /api/v1/docs/{id}` | 单篇元数据；详情带 `etag`（缓存比对），可 `include_deleted=1` |
+| `GET /api/v1/docs/{id}/content` | 正文：`format=html|plain|paragraphs`（字幕用 `paragraphs`）、`sync=1|0`（0 = kind 全 normal，role 仍保留）、`include_deleted` |
+| `GET /api/v1/rundowns` | 串联单列表（`rundowns.read`）：`rdate_from/rdate_to`、`col`（栏目名精确）、`status`、`kw`（标题/栏目名包含，≤50 字）、分页 |
+| `GET /api/v1/rundowns/{id}` | 串联单详情：`items[]`（`sortno/item_type/doc_id/colname/title/reporter/duration/source`） |
+| `GET /api/v1/rundown-cols` | 栏目字典（`rundowns.read`）：`items[] {id, name, sortno}` |
+| `GET /api/v1/tags` | 标签字典（`docs.read`）：`items[] {id, name, kind}`；`kind` 1 平台 / 2 类型 / 3 专栏；可按 `kind` 过滤 |
+
+列表信封：`{"ok": true, "data": {"items": [...]}, "meta": {"page": 1, "page_size": 100, "total": 1, "pages": 1}}`；
+`meta` 是**顶层**字段（旧客户端把它读成 `data.meta`，超过一页会静默丢页，2026-12-20 已修）。
+`include_deleted=1` 时列表项带 `deleted_at`。
+
+### 列表项 Doc（节选）
 
 ```json
-{ "id": 10231, "title": "…", "gjdata": "2026-12-02", "status": 1, "ver": 3,
+{ "id": 10231, "title": "…", "gjdata": "2026-12-02", "status": 1,
+  "review_stage": "终审", "review_stage_order": 2, "review_round": 1,
+  "review_outdated": false,
+  "platform": {"code": "standard", "name": "标准", "doctype_label": "标准稿件"},
   "reporter": {"id": 12, "name": "张三"},
-  "updated_at": "2026-12-02 09:12:00", "deleted_at": null,
+  "tags": [{"id": 7, "name": "专栏A", "kind": 3}],
+  "ver": 3, "updated_at": "2026-12-02 09:12:00", "deleted_at": null,
+  "content_url": "/api/v1/docs/10231/content",
   "paragraphs_url": "/api/v1/docs/10231/content?format=paragraphs" }
 ```
 
-### 段落（节选）
+`review_outdated=true` 表示"通过后正文又改过，等待复审确认"（`status` 仍是 1）——
+对话框在列表版本列和预览里标「改稿待复审」。
+
+### 段落（`format=paragraphs`，语义未变）
 
 ```json
-{ "index": 1, "text": "【导语】今天上午……", "kind": "normal", "role": "lead",  "marker": "【导语】" }
-{ "index": 2, "text": "【同期声】现场施工画面……", "kind": "sync",  "role": "sync",  "marker": "【同期声】" }
-{ "index": 3, "text": "【现场声】机器轰鸣……",     "kind": "scene", "role": "scene", "marker": "【现场声】" }
-{ "index": 4, "text": "记者/张三",               "kind": "normal","role": "signature","marker": "" }
+{ "index": 1, "text": "【导语】今天上午……", "kind": "normal", "role": "lead", "marker": "【导语】" }
+{ "index": 2, "text": "【同期声】现场施工画面……", "kind": "sync", "role": "sync", "marker": "【同期声】" }
+{ "index": 3, "text": "【现场声】机器轰鸣……", "kind": "scene", "role": "scene", "marker": "【现场声】" }
+{ "index": 4, "text": "记者/张三", "kind": "normal", "role": "signature", "marker": "" }
 ```
 
-另有：正文开头与标题重复的行**已由 API 去掉**；`【同期声 职务 姓名：内容】` 这类写法
-`marker` 返回标签前缀，内容仍在 `text`；`sync=0` 可让 kind 全变 normal。
+正文开头与标题重复的行已由 API 去掉；`【同期声 职务 姓名：内容】` 这类写法 `marker` 返回标签前缀，
+内容仍在 `text`。`role`：lead/body/sync/scene/signature；`kind`：normal/sync/scene。
 
-## 2. 映射到本地模型
+### 错误与重试
+
+| HTTP | code | 客户端提示 |
+|---|---|---|
+| 400 | invalid_param | 直接显示服务端 `message`（日期/页码/range） |
+| 401 | unauthorized | `token 无效或已被吊销（oa_…x4）` |
+| 403 | forbidden | `token 权限不足：<服务端 message>`（如缺少 `rundowns.read`） |
+| 404 | not_found | 稿件/串联单不存在、已进回收站或超出令牌可见范围 |
+| 500 | internal_error | 重试 1 次，仍失败再报错 |
+
+## 3. 映射到本地模型（未变）
 
 | API | 本地 | 处理 |
 |---|---|---|
@@ -51,77 +89,68 @@
 | `role: signature` | **跳过** | 优先于 kind 判断（署名即便 normal 也不上屏） |
 | `role: lead / body` | `vo` | 导语与正文断句规则相同 |
 | `marker` | 从 `text` 开头剥掉 | 不能把"【导语】"当字幕内容 |
-| `index / ver / etag` | `doc.api = {id, ver, etag, index_map}` | 用来判断"要不要重新分析" |
+| `index / ver / etag` | `doc.api = {id, ver, etag, index_map}` | 判断"要不要重新分析" |
 
-### 复用的本地能力
+复用本地能力：`manuscript.parse`（标签/说话人/职务词）、`segmentation.split_cue`（字数/禁则）；
+时间码全部本地生成（与 `cue.start/end` 一致），**不回写 API**。
 
-- `manuscript.parse(text)`：标签归类、`说话人：` 拆分、职务词判定——API 的 `kind` 只是**预分类**，
-  仍以本地规则为准（可被用户语言配置覆盖）；
-- `segmentation.split_cue()`：字数/行首禁则；
-- 时间码：全部本地生成（与现有 `cue.start/end` 一致），**不回写 API**。
-
-## 3. 客户端设计
-
-新模块 `titlefx_timing/api.py`（纯逻辑，可测）：
+## 4. 客户端设计（`timing/titlefx_timing/api.py`）
 
 ```python
 class Client:
-    def __init__(self, base="http://192.168.1.89/api", token="", timeout=8.0): ...
-    def docs(self, date, status=1, page_size=100) -> list      # 列表（自动翻页）
-    def content(self, doc_id) -> dict                          # paragraphs
-    def pieces(self, content) -> list[(text, kind, role, marker)]
+    def __init__(self, base="http://192.168.1.89/api", token="", timeout=8.0, transport=None): ...
+    def docs_page(date="", status=1, page_size=100, date_to="", platform="", reporter=None,
+                  tag=None, updated_since="", include_deleted=False) -> (items, meta)
+    def docs(date="", status=1, page_size=100, **filters) -> list      # 自动按顶层 meta 翻页
+    def content(doc_id, include_deleted=False) -> dict
+    def meta(doc_id, include_deleted=False) -> dict
+    def rundowns(date="", date_to="", col="", status=None, kw="", page_size=100) -> list
+    def rundown(rundown_id) -> dict
+    def rundown_cols() -> list
+    def tags(kind=None) -> list
 ```
 
-- 错误映射：`401` → "token 无效/被吊销"；`403` → "scope 不足"；`404` → "稿件已删除"；
-  `5xx` → 允许重试 1 次并记录路径；**不**把 token 写进日志；
-- 网络：内网 HTTP；请求头只带 `Authorization` 与 `Accept`；超时默认 8s；
-- 凭据：环境变量 `TITLEFX_API_TOKEN` 优先，其次 `~/.config/titlefx/api.json`（`chmod 600`）；
-  界面只显示"已配置/未配置"，不回显 token。
+- 请求参数为空（`""`/`None`）时不拼进 URL；`status=""` 表示"全部"（不传 `status`）；
+- 翻页读顶层 `meta.pages`（兼容旧宿主把 `meta` 放进 `data` 的返回；无 meta 时按"不满页"判断）；
+- 错误映射：401 → 失效；403 → scope 不足（用服务端 message）；404 → 不存在/回收站/不可见；5xx 重试 1 次；
+- 凭据：`TITLEFX_API_TOKEN` → 仓库根 `.env`/`dotenv`（`KEY=值` 或单行 token）→ `~/.config/titlefx/api.json`；
+  **不打印 token**；
+- 新摘要/展示助手：`DocSummary`（带 `platform/platform_code/doctype/tags/review_stage/review_outdated/status/gjdata`）、
+  `platform_label()`、`tag_label()`、`review_note()`；
+- 串联单与字典：`rundowns/rundown/rundown_cols` 需 `rundowns.read`；当前测试 token 无此 scope
+  （调用会得到 403 并带 scope 名）。字段级之前先只提供客户端能力，未加串联单浏览界面。
 
-## 4. 界面流程（最小闭环）
+## 5. 界面（`manuscriptdlg.py`）
 
-`文件 → 从稿件系统拉取…`：
+- 日期 + 状态（已通过 / 未审 / 未通过 / 全部）；"全部"不再被错传成 `status=1`；
+- 列表：标题 / 记者 / 更新时间 / 版本；版本列附加 `✓已是最新`、`· 改稿待复审`；
+  标题 tooltip 带 `平台 / 标签 / 审核`；
+- 预览首部显示 `平台 / 标签` 与 `审核`（`review_outdated` 显示"通过后改稿，待复审"）；
+- 导入/替换/增量/对账流程不变：`ver`/`etag` 判最新、段落 `index` 建 cue、未变段落保时间。
 
-1. 日期（默认今天）+ 状态（默认已审）+「刷新」→ 列表（标题 / 记者 / 时间 / ver）；
-2. 选中 → 预览段落数与"同期声/现场声/署名"计数；
-3. 「导入」→ 选择 **替换当前文档**、**追加** 或 **增量更新**；
-   导入前按内容类型勾选：**导语 / 正文 / 同期声 / 现场声**（默认全选，列表来自
-   `manuscript.content_types` 规则；新增标签只需改规则）；选择记住在 `~/.config/titlefx/ui.json`；
-   过滤时不允许增量更新；
-4. 导入结果写进 cue，`doc.api` 记 `{id, ver, etag}`；同一篇 `ver/etag` 未变时提示"已是最新"。
+## 6. 同步与一致性（未变）
 
-## 5. 同步与一致性
+- 软删除不改变 modtime，`updated_since` 发现不了删除 → 启动/换日按日期全量对账一次；
+- 缓存键 `(doc_id, ver, etag)`；段落 `index` 同一 `ver` 内稳定；
+- 不做时间码回写。
 
-- **软删除不改变 modtime**，`updated_since` 发现不了删除 → 启动/换日时按日期全量对账一次；
-- 缓存键：`(doc_id, ver, etag)`；命中则跳过重新分析，保留本地已改的时间；
-- 段落 `index` 在同一 `ver` 内稳定 → 可在本地保存"段落 → cue"映射，便于增量更新；
-- 不做时间码回写（API 文档明确）。
-
-## 6. 风险与边界
+## 7. 风险与边界
 
 | 风险 | 对策 |
 |---|---|
-| token 泄露 | 只存本地配置文件/环境变量；界面不回显；日志脱敏 |
+| token 泄露 | 只存本地配置/环境变量；界面不回显；日志脱敏 |
 | 内网明文 HTTP | 仅限内网；文档提示用专用 token、可随时吊销 |
 | 段落语义变化 | 以 `role` 优先、`kind` 次之；marker 只剥前缀；本地规则兜底 |
 | 召回/误标 | 报告里显示"同期声/现场声/署名"计数，让用户一眼看出异常 |
-| 串联单入口 | v1.2 无列表端点；先按日期，等站内提供 rundown id 再接 |
+| 审核过期 | `review_outdated=true` 时列表与预览标「改稿待复审」，不自动阻止（由人判断） |
+| 串联单入口 | v1.5 已有列表/详情与栏目字典；当前 token 无 `rundowns.read`，暂未做界面 |
 | 时区 | 一律 Asia/Shanghai；本地帧时间不跨时区 |
 
-## 7. 分期
+## 8. 验证（2026-12-20）
 
-| 期 | 内容 | 说明 |
-|---|---|---|
-| **A** | `api.Client` + 段落映射 + 单测（录制的 JSON，无网络） | ✅ 已完成 |
-| **B** | 「从稿件系统拉取…」对话框（日期/列表/预览/导入替换或追加） | ✅ 已完成（已发布文档禁用替换） |
-| **C** | ver/etag 缓存与全量对账 | ✅ 已完成：列表标“✓已是最新”，追加会被拦；菜单「对账当前稿件」 |
-| **D** | 串联单入口（需要站内给 rundown id） | 可选 |
-
-## 8. 验收（A + B）
-
-- 用录制的列表/段落样本，映射出：导语 1 句 vo、同期声 1 句 sync（说话人拆出）、
-  现场声 1 句 live、署名 0 句；
-- 断句后每句 ≤ 设置字数，且首字不是禁则字；
-- 同一 `ver` 再导入 → 提示"已是最新"，不重复建 cue；
-- token 缺失 → 明确提示配置位置，不崩溃；
-- 网络失败 → 状态栏提示，不产生半截文档。
+- 假宿主单元测试：顶层 `meta` 翻页、新过滤参数（`platform/reporter/tag/updated_since/include_deleted`）、
+  "全部"不传 `status`、`rundowns/rundown/rundown_cols/tags`、403/404 映射、`DocSummary` 新字段；
+- 对话框：平台/标签/待复审显示、"全部"传空状态；
+- 实测 `127.0.0.1:8402/api`（1.5.0）：`docs_page` 返回顶层 `meta{page,page_size,total,pages}`；
+  `content`/`meta` 带 `platform`/`etag`/审核字段；`tags()` 返回 3 条字典；
+  `rundowns()` 返回 403 `token 缺少所需 scope：rundowns.read`（当前 token 未授权串联单）。

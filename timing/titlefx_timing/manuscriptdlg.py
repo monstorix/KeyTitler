@@ -120,7 +120,8 @@ class ManuscriptDialog(QDialog):
         status = self.status_box.currentData()
         busy(True)
         try:
-            self.items = self.client.docs(day, status=status if status != "" else 1)
+            # “全部”传 ""：客户端会省略 status 参数（v1.5 起 status 是可选取值）
+            self.items = self.client.docs(day, status=status)
             self.note.setText(T("共 %d 篇（%s）") % (len(self.items), day))
         except api.ApiError as error:
             self.items = []
@@ -132,13 +133,32 @@ class ManuscriptDialog(QDialog):
         for row, item in enumerate(self.items):
             same = (int(item.get("id") or 0) == int(self.doc_api.get("id") or -1)
                     and int(item.get("ver") or 0) == int(self.doc_api.get("ver") or -2))
+            version = str(item.get("ver") or "") + (T(" ✓已是最新") if same else "")
+            if item.get("review_outdated"):
+                version += T(" · 改稿待复审")
             values = [str(item.get("title") or ""),
                       str((item.get("reporter") or {}).get("name") or ""),
                       str(item.get("updated_at") or ""),
-                      str(item.get("ver") or "") + (T(" ✓已是最新") if same else "")]
+                      version]
+            details = []
+            platform = api.platform_label(item)
+            if platform:
+                details.append(T("平台：%s") % platform)
+            tags = api.tag_label(item)
+            if tags:
+                details.append(T("标签：%s") % tags)
+            note = api.review_note(item)
+            if note:
+                details.append(T("审核：%s") % note)
             for column, text in enumerate(values):
                 cell = QTableWidgetItem(text)
-                cell.setToolTip(T("与当前文档同一篇、版本一致") if same and column == 3 else text)
+                if column == 3 and same:
+                    tooltip = T("与当前文档同一篇、版本一致")
+                elif column == 0 and details:
+                    tooltip = text + "\n" + " ｜ ".join(details)
+                else:
+                    tooltip = text
+                cell.setToolTip(tooltip)
                 table.setItem(row, column, cell)
         if self.items:
             table.selectRow(0)
@@ -225,13 +245,27 @@ class ManuscriptDialog(QDialog):
         labels = [str(spec.get("label") or spec.get("id")) for spec in manuscript.content_types()
                   if str(spec.get("id")) in self.selected_contents()]
         chosen = "、".join(labels) or T("无")
+        item = self._selected_item() or {}
         lines = [T("段落 %d ｜ 生成 %d 句 ｜ %s ｜ 署名 %d（不导入）")
                  % (len(paragraphs), len(self.cues), summary, kinds["signature"]),
-                 T("导入内容：%s") % chosen, ""]
+                 T("导入内容：%s") % chosen]
+        details = []
+        platform = api.platform_label(self.content) or api.platform_label(item)
+        if platform:
+            details.append(T("平台：%s") % platform)
+        tags = api.tag_label(item) or api.tag_label(self.content)
+        if tags:
+            details.append(T("标签：%s") % tags)
+        if details:
+            lines.append(" ｜ ".join(details))
+        note = api.review_note(item) or api.review_note(self.content)
+        if note:
+            lines.append(T("审核：%s") % note)
         if self.same_as_current:
             lines.insert(0, T("这篇与当前文档一致（ver %s）——追加会被拦住，需要重导请选“替换”。")
                          % (self.meta.get("ver") or "?"))
             lines.insert(1, "")
+        lines.append("")
         for cue in self.cues[:8]:
             prefix = {"sync": T("同期"), "live": T("现场")}.get(cue["kind"], T("正文"))
             speaker = (" " + cue["speaker"]) if cue.get("speaker") else ""

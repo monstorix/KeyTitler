@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1116** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1133** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -56,7 +56,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   1116 项无界面自检（FakeKino）
+  tests/selftest.py                   1133 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -173,18 +173,25 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 
 ## 8. 稿件系统（`docs/manuscript-api.md`）
 
-- 客户端 `api.Client`：`docs(date, status) / content(id) / meta(id)`；自动翻页；
-  错误映射 401/403/404，5xx 重试一次；token 打码；
+- 客户端 `api.Client`（稿件系统 v1.5，2026-12-20 适配）：`docs_page/docs(date,status="",**filters) /
+  content(id) / meta(id)`；v1.5 新增 `rundowns(date,…) / rundown(id) / rundown_cols() / tags(kind)`；
+  自动翻页读**顶层** `meta.pages`（此前误读 `data.meta`，超过一页会丢页——已修）；
+  错误映射 401/403/404（403 带服务端 scope 提示）、5xx 重试一次；token 打码；
 - token 读取顺序：`TITLEFX_API_TOKEN` → 仓库根 `.env`/`dotenv`（`KEY=值` 或**只放一行 token**）
   → `~/.config/titlefx/api.json`；**`.env`/`dotenv` 均被 .gitignore**；测试库当前
-  `127.0.0.1:8402/api`（换库就改 dotenv）；
+  `127.0.0.1:8402/api`（换库就改 dotenv）；当前测试 token 只有 docs 权限（`rundowns.*` 返回 403，缺 `rundowns.read`）；
+- 列表字段（v1.5 新增）：`platform{code,name,doctype_label}`、`tags[]`、`review_stage/review_outdated`；
+  `DocSummary` 与 `platform_label()/tag_label()/review_note()` 已接；列表 tooltip 带平台/标签/审核，
+  版本列与预览标「改稿待复审」；
 - 段落映射：跳过 `role=signature`、纯标签行、与标题重复行；剥段首标签（marker 或 `【…】`）；
   `kind/role → content_types`；再走本地断句/说话人拆分；
-- 对话框：日期+状态列表、懒加载正文、按内容类型勾选（导语/正文/同期声/现场声，来自规则）、
-  追加/替换/增量；「✓已是最新」标记；过滤或仅部分类型时禁用增量；
+- 对话框：日期+状态列表（"全部"不再错传 `status=1`）、懒加载正文、按内容类型勾选
+  （导语/正文/同期声/现场声，来自规则）、追加/替换/增量；「✓已是最新」标记；过滤或仅部分类型时禁用增量；
 - 增量：按段落 `index` 重建 cue；未变段落与"改动但句数相同"的段落**保留已打时间**，
   新增段落时间 0，删除段落消失；`doc.api = {id,ver,etag,fetched_at,index_map,paragraphs}`；
-- 对账：`文件 → 对账当前稿件`；打开带 `doc.api` 的文档会静默比对 ver/etag。
+- 对账：`文件 → 对账当前稿件`；打开带 `doc.api` 的文档会静默比对 ver/etag；
+- 串联单 `/v1/rundowns`、`/v1/rundowns/{id}`、`/v1/rundown-cols` 客户端已就绪（phase D 前置），界面暂未加；
+  标签字典 `/v1/tags` 可读；全部以 `docs/manuscript-api.md` v1.5 为准。
 
 ## 9. 本机配置与数据
 
@@ -204,7 +211,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1116 项，全绿才提交
+python3 -B tests/selftest.py           # 1133 项，全绿才提交
 cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-timing{,-linux,-windows}.zip
 ```
 
@@ -370,7 +377,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 1116 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 1133 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -379,7 +386,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 
 ## 16. 最近一次会话交接（2026-12-10 · Phase 5/6/7 单壳、时间线画布与底部浮层）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1116 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1133 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -552,6 +559,12 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   后不再被选中或回车弹开，重新打开才恢复自动）；专注模式在打轴期间只收检查器、「对象」列表
   保留并提示退出键；列表跟随改为把当前句钉在中部、下一句提前露出；列表被收起时回车仍在状态栏
   提示 `Ctrl+Shift+B` 调回；切到非打轴镜头自动结束打轴态。自检 1105→1116。
+- 2026-12-20 稿件系统 API v1.5 适配：按 `http://127.0.0.1:8402/api`（开放 API 1.5.0）复核并适配：
+  列表信封 `meta` 在顶层（修掉多页丢页，`docs_page` 返回 `(items, meta)`）；新增过滤参数
+  `platform/reporter/tag/updated_since/include_deleted` 与空参数省略（"全部"不再错传 `status=1`）；
+  新增客户端 `rundowns / rundown / rundown_cols / tags`（串联单需 `rundowns.read`，当前 token 403）；
+  `DocSummary` 与对话框接入 `platform` / `tags` / `review_stage` / `review_outdated`（列表与预览标「改稿待复审」）；
+  403/404 错误带服务端 scope/不可见提示。`docs/manuscript-api.md` 更新到 v1.5；自检 1116→1133。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、

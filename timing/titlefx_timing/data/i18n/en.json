@@ -1174,5 +1174,14 @@
   "所有窗口与对话框统一；文件选择保留系统原生": "Applies to all windows and dialogs; file pickers stay native",
   "界面主题：%s": "Interface theme: %s",
   " 秒": " s",
-  "新建": "New"
+  "新建": "New",
+  "token 权限不足：%s": "Token permission denied: %s",
+  "需要 docs.read / docs.text（串联单需要 rundowns.read，回收站需要 docs.deleted.read）": "requires docs.read / docs.text (rundowns.read for rundowns, docs.deleted.read for the recycle bin)",
+  "串联单不存在或超出令牌可见范围": "Rundown not found or outside the token's visible scope",
+  "稿件不存在、已进回收站或超出令牌可见范围": "Manuscript not found, in the recycle bin, or outside the token's visible scope",
+  "通过后改稿，待复审": "Edited after approval, re-review pending",
+  " · 改稿待复审": " · revised, re-review pending",
+  "平台：%s": "Platform: %s",
+  "标签：%s": "Tags: %s",
+  "审核：%s": "Review: %s"
 }
