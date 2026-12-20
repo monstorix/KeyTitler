@@ -246,6 +246,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 | `docs/performance-review.md` | 性能排查与上限（波形缓存、ffplay 退出、插件采样） |
 | `docs/cueing-gaps-review.md` | 连续打轴的末句空位、句间停顿与波形精确编辑研判 |
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
+| `docs/cue-reuse-assessment.md` | 字幕片段复用（cue snippets）：现状、方案比较、片段格式与保存/插入工作流研判 |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
@@ -565,6 +566,11 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   新增客户端 `rundowns / rundown / rundown_cols / tags`（串联单需 `rundowns.read`，当前 token 403）；
   `DocSummary` 与对话框接入 `platform` / `tags` / `review_stage` / `review_outdated`（列表与预览标「改稿待复审」）；
   403/404 错误带服务端 scope/不可见提示。`docs/manuscript-api.md` 更新到 v1.5；自检 1116→1133。
+- 2026-12-20 字幕复用研判（`docs/cue-reuse-assessment.md`）：随工程生成的 sidecar 只解决单工程真源，
+  固定问候语等跨工程复用需独立**片段库**（用户级 `<data_dir>/snippets/*.json` + 可选只读内置示例），
+  片段 = 文本 + 相对时值（`offset/duration` + `fps`），不存 `pub/clip/uid/paragraph`；
+  第一版做「保存为片段…（当前句起 N 句 / 当前段落 / 整篇）」与「插入片段…（搜索弹窗、
+  插入当前帧或替换当前句起 N 句、跨 fps 按秒换算、一次撤销）」，二期再做多选/只套时值/按总时长适配。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、
