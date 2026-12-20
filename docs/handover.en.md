@@ -4,7 +4,7 @@ English | [简体中文](handover.md)
 
 > This document is the "someone else can take over even if you are gone" version: architecture, contracts, decisions, pitfalls, and to-dos are all here.
 > Code repository: <https://github.com/monstorix/KeyTitler> (project name KeyTitler; **SHA-256 object format**, requires git ≥ 2.42).
-> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1133** items, all green).
+> Self-test: `cd timing && python3 -B tests/selftest.py` (currently **1186** items, all green).
 
 ## 1. What the project is
 
@@ -57,7 +57,7 @@ timing/
     nameplate.json                    default lower-third template (v2 + clips)
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      English UI strings (Chinese source text as keys, fallback to Chinese)
-  tests/selftest.py                   1133 headless self-tests (FakeKino)
+  tests/selftest.py                   1186 headless self-tests (FakeKino)
   docs/                               all assessments and specs (see section 11)
 docs/ and README.md                   repository-root docs
 ```
@@ -217,7 +217,7 @@ All directories come from `timing/titlefx_timing/paths.py`: XDG on Linux, `%APPD
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1133 items, all green before committing
+python3 -B tests/selftest.py           # 1186 items, all green before committing
 cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-timing{,-linux,-windows}.zip
 ```
 
@@ -253,7 +253,8 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
 | `docs/performance-review.md` | Performance investigation and limits (waveform cache, ffplay exit, plugin sampling) |
 | `docs/cueing-gaps-review.md` | Assessment of the last-cue gap in continuous cueing, inter-cue pauses, and precise waveform editing |
 | `docs/workflow-ideal.md` | Target workflow and phases (W1–W4) for host quick clip creation → cueing desk linkage pull/edit/cue/publish |
-| `docs/cue-reuse-assessment.md` | Cue snippet reuse: current state, options, snippet format and save/insert workflow assessment |
+| `docs/cue-reuse-assessment.md` | Cue snippet reuse: current state, options, snippet format, architecture assessment and landing record |
+| `docs/ui-usability-audit.md` | UI usability audit after adding the snippet library (menus/toolbar/shortcuts measured and handled) |
 | `docs/main-ui-review.md` | Assessment of "mixing graphic cards into the cueing list" in the main UI and A/B/C/D plans (A/B/C/D implemented) |
 | `docs/timeline-audio-takeover-review.md` | Assessment of whether taking sound/waveform and taking over titles should merge into "Sync from timeline" (recommends a single entry, two optional stages) |
 | `docs/review-2026-12-04.md` | Read-only retrospective of the previous IDE (gaps + spec deviations + fix order) |
@@ -375,7 +376,7 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
 ## 15. First steps when taking over
 
 1. `git clone https://github.com/monstorix/KeyTitler` (git ≥ 2.42);
-2. `cd timing && python3 -B tests/selftest.py` to confirm 1133 all green;
+2. `cd timing && python3 -B tests/selftest.py` to confirm 1186 all green;
 3. start the cueing desk: `python3 -m titlefx_timing` (requires PySide6/numpy/ffmpeg; the host must have Local Control enabled);
 4. before changing any publish logic, read the conventions at the top of `publish.py` and section 4 of this file;
 5. before changing the UI, read `docs/visual-editor.md` and keep the two rules "icon theme first" and "layers in the left column";
@@ -384,7 +385,7 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
 
 ## 16. Latest session handover (2026-12-10 · Phase 5/6/7 shell, timeline canvas and bottom overlay)
 
-- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), U1 (three-task consolidation), U2 (state visibility), U3 (publish review workspace), U4 (editing consistency), U5 (visual and shortcut consolidation), the graphic lane slot settings, the UI consistency pass, the Qt widget consistency refactor, the continuous cueing entry, the default-cue-length/timeline-drag work, the continuous-cueing list height, and the light/dark theme with icon adaptation are complete; `cd timing && python3 -B tests/selftest.py` passes 1133 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
+- Status: rundown P1/P2, "insert by type" Phase 1, the main-window segment bar Phase 2, the rundown dock Phase 3, Phase 3.5 (dock relief + lane pools/suppress foundation), Phase 4b (arrangement workspace skeleton), Phase 4c (real lane timeline), Phase 4d (timeline interactions), Phase 4e (snapping and boundaries), Phase 5a (single-shell four lenses), Phase 5b (shared waveform axis and focus mode), Phase 5c (publish review and capacity summary), Phase 6a (timeline canvas), Phase 6b (inline cue editing), Phase 6c (panel polish), Phase 7a (bottom panel overlay), Phase 7b (resizable bottom drawer), host compatibility preflight (1.16.8), U1 (three-task consolidation), U2 (state visibility), U3 (publish review workspace), U4 (editing consistency), U5 (visual and shortcut consolidation), the graphic lane slot settings, the UI consistency pass, the Qt widget consistency refactor, the continuous cueing entry, the default-cue-length/timeline-drag work, the continuous-cueing list height, and the light/dark theme with icon adaptation are complete; `cd timing && python3 -B tests/selftest.py` passes 1186 checks; the publish path is verified on a real Kinoklip 1.16.1 instance.
 - Changes in this session (HEAD commit "节目单：补齐 P1 冲突面板与过滤"):
   - The conflict panel now fixes time / changes lane / confirms cover in place; every write snapshots first and re-runs preflight, closing automatically once conflicts clear;
   - Rundown filters (all / conflicts only / unpublished only) and per-segment collapse state persists across refreshes; the insert menu gains "corner bug";
@@ -457,6 +458,13 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
   apply and fit-to-duration are phase 2. Architecture check (§8): the thin snippet library is one-way
   `ui → snippet → doc`, touches no sidecar/publish/template code (~+500 lines); if zero new concepts is
   preferred, start with "Import cue range from document…".
+- 2026-12-20 thin snippet library shipped (`snippet.py` / `snippetdlg.py` + two Edit menu entries, `Ctrl+Shift+P`):
+  `from_cues` zeroes to the first cue and can keep gaps; `cues_for` rescales across fps and anchors; no
+  style/motion/pub/clip stored; insert uses `style=""` / `motion="fade"`, one `_snapshot()` undo; replace retires
+  unused clips like `delete_cue` (shared clips kept); picker has search/preview/rename/delete/import/export;
+  "Save as Snippet…" is disabled when the document has no cues. Self-tests 1133→1186 (+53). UI audit in
+  `docs/ui-usability-audit.md`: only +2 Edit-menu entries, toolbar/top-level/other menus unchanged, `Ctrl+Shift+P`
+  is unique; shortcut sheet now lists paste/merge/resegment/snap/tidy/host-rebuild/R.
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
   - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `DARK_PAGE_QSS / DARK_CHROME_QSS / DARK_MENU_QSS`, `rail / inspector_panel / timeline_page`, `params_page` (hidden by default, shown with Document Settings), `begin_cue_run / _show_cue_list_compact / edit_current_text`, `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`, `zoom_to_selection`, `_assign_icon / _refresh_icons / _refresh_theme / _theme_changed / theme_box`, `_inspector_toggled / _hide_inspector_by_user / _inspector_auto / _cue_running`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `context_label / _update_context_strip / _pending_bottom`, `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`, `insert_type_menu / _fill_card_template_menu / card_fields_button`, `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`, `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed / _reset_slot_defaults / _update_slot_summary`, `open_document_settings / act_document_settings`;

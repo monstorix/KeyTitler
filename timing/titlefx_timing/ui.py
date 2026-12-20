@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
 
 from . import build_label, checkup, doc as docmod
 from . import hostctx, i18n, paths, settings, theme
-from . import manuscript, media, publish, rundown, segmentation, timeline
+from . import manuscript, media, publish, rundown, segmentation, snippet as snippetmod, timeline
 from . import template as tplmod
 from .audio import Player
 from .kino import Kino, KinoError
@@ -767,6 +767,15 @@ class MainWindow(QMainWindow):
         self.act_redo = QAction(T("重做"), self)
         self.act_redo.setShortcuts([QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")])
         self.act_redo.triggered.connect(self.redo)
+        self.act_insert_snippet = QAction(T("插入片段…"), self)
+        self.act_insert_snippet.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        self.act_insert_snippet.setToolTip(T("从片段库插入常用句组"))
+        self.act_insert_snippet.triggered.connect(self.insert_snippet_dialog)
+        self.addAction(self.act_insert_snippet)
+        self.act_save_snippet = QAction(T("保存为片段…"), self)
+        self.act_save_snippet.setToolTip(T("把当前文档的一段存进片段库，供其它工程复用"))
+        self.act_save_snippet.triggered.connect(self.save_snippet_dialog)
+        self.addAction(self.act_save_snippet)
         self.act_publish = QAction(T("发布到 Kinoklip"), self)
         self.act_publish.setShortcut(QKeySequence("Ctrl+P"))
         self.act_publish.triggered.connect(self.do_publish)
@@ -820,6 +829,8 @@ class MainWindow(QMainWindow):
             self.act_save: ("document-save",),
             self.act_undo: ("edit-undo",),
             self.act_redo: ("edit-redo",),
+            self.act_insert_snippet: ("edit-paste", "insert-link"),
+            self.act_save_snippet: ("document-save-as", "list-add"),
             self.act_publish: ("document-send",),
             self.act_export: ("document-save-as",),
             self.act_check: ("utilities-system-monitor", "dialog-information"),
@@ -1064,6 +1075,8 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.act_redo)
         edit_menu.addSeparator()
         edit_menu.addAction(T("粘贴台词…（Ctrl+Shift+V）"), self.paste_lines)
+        edit_menu.addAction(self.act_insert_snippet)
+        edit_menu.addAction(self.act_save_snippet)
         edit_menu.addAction(T("合并下一句（Ctrl+J）"), self.merge_next)
         edit_menu.addAction(self.act_resegment)
         edit_menu.addAction(self.act_resegment_all)
@@ -2780,6 +2793,7 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 self.style_box.setCurrentIndex(index)
             self._update_template_actions()
+            self.act_save_snippet.setEnabled(bool(self.document.cues))
             self._sync_language_actions()
             self.card_panel.set_document(self.document)
             self._apply_columns()
@@ -3808,6 +3822,114 @@ class MainWindow(QMainWindow):
         self.select_cue(min(first + len(lines) - 1, len(self.document.cues) - 1))
         self.statusBar().showMessage(T("粘贴 %d 行；多出来的行是未打轴的，按回车逐句打") % len(lines))
 
+    # ------------------------------------------------------------------ 片段库
+    def save_snippet_dialog(self) -> None:
+        if not self.document.cues:
+            self.statusBar().showMessage(T("当前文档还没有字幕句"))
+            return
+        from .snippetdlg import SaveSnippetDialog
+        dialog = SaveSnippetDialog(self.document, self.current, self)
+        if dialog.exec() != QDialog.Accepted or dialog.snippet() is None:
+            return
+        self.save_snippet_entry(dialog.snippet())
+
+    def save_snippet_entry(self, snippet: snippetmod.Snippet) -> str:
+        """把已构建的片段存进用户片段库（同名用户文件询问覆盖；内置重名自动加后缀）。"""
+        base_id = snippetmod.id_from_name(snippet.name)
+        target = base_id
+        if snippetmod.is_user(base_id):
+            answer = QMessageBox.question(
+                self, T("覆盖片段"), T("已有同名片段「%s」，覆盖吗？") % snippet.name,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                target = snippetmod.unique_id(base_id)
+        elif snippetmod.exists(base_id):
+            target = snippetmod.unique_id(base_id)
+        snippet.id = target
+        try:
+            snippetmod.save(snippet)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, T("保存失败"), T("片段保存失败：%s") % error)
+            return ""
+        self.statusBar().showMessage(
+            T("已保存片段「%s」（%d 句）") % (snippet.name, len(snippet.cues)))
+        return target
+
+    def insert_snippet_dialog(self) -> None:
+        from .snippetdlg import InsertSnippetDialog
+        dialog = InsertSnippetDialog(self.document, self.current,
+                                     self._now_frames(), self)
+        if dialog.exec() != QDialog.Accepted or dialog.snippet is None:
+            return
+        action = dialog.action or "insert"
+        chosen = dialog.replace_from if action == "replace" else self.current
+        specs, _replace_from, _replace_to, overlaps = self._snippet_plan(
+            dialog.snippet, dialog.anchor, action, chosen)
+        if not specs:
+            self.statusBar().showMessage(T("片段里没有可插入的字幕句"))
+            return
+        if overlaps:
+            answer = QMessageBox.question(
+                self, T("插入片段"),
+                T("新片段有 %d 句与现有字幕在时间上重叠，仍要写入吗？") % overlaps,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if answer != QMessageBox.Yes:
+                return
+        self.apply_snippet(dialog.snippet, dialog.anchor, action, chosen)
+
+    def _snippet_plan(self, snippet: snippetmod.Snippet, anchor: int, action: str,
+                      current_index: int | None) -> tuple:
+        """算出待写入句、替换区间与重叠数；不修改文档。"""
+        specs = snippetmod.cues_for(snippet, anchor, self.document.fps)
+        replace_from = None
+        index = int(current_index) if current_index is not None else -1
+        if action == "replace" and 0 <= index < len(self.document.cues):
+            replace_from = index
+        replace_to = replace_from + len(specs) if replace_from is not None else None
+        skip = (set(range(replace_from, min(replace_to, len(self.document.cues))))
+                if replace_from is not None else set())
+        overlaps = (snippetmod.overlap_count(specs, self.document.cues, skip=skip)
+                    if specs else 0)
+        return specs, replace_from, replace_to, overlaps
+
+    def apply_snippet(self, snippet: snippetmod.Snippet, anchor: int,
+                      action: str = "insert", current_index: int | None = None) -> int:
+        """把片段写进当前文档（插入或替换当前句起 N 句）；一次撤销，返回写入句数。"""
+        specs, replace_from, replace_to, overlaps = self._snippet_plan(
+            snippet, anchor, action, current_index)
+        if not specs:
+            return 0
+        self._snapshot()
+        if replace_from is not None:
+            removed = self.document.cues[replace_from:replace_to]
+            removed_clips = [cue.clip for cue in removed if cue.clip > 0]
+            del self.document.cues[replace_from:replace_to]
+            still_used = {cue.clip for cue in self.document.cues if cue.clip > 0}
+            retire = [clip_id for clip_id in removed_clips if clip_id not in still_used]
+            if retire:
+                self.document.retire_clip_ids(retire)
+        new_cues = [docmod.Cue(start=item["start"], end=item["end"],
+                               text=item["text"], kind=item["kind"],
+                               content=item["content"], speaker=item["speaker"],
+                               style="", motion="fade")
+                    for item in specs]
+        self.document.cues.extend(new_cues)
+        self.document.sort_by_time()
+        self.document.ensure_cue_uids()
+        first = next(index for index, cue in enumerate(self.document.cues)
+                     if cue is new_cues[0])
+        self.dirty = True
+        self._refresh_all()
+        self.select_cue(first)
+        if overlaps:
+            self.statusBar().showMessage(
+                T("已写入 %d 句片段（与 %d 句重叠）") % (len(new_cues), overlaps))
+        elif replace_from is not None:
+            self.statusBar().showMessage(T("已用片段替换 %d 句") % len(new_cues))
+        else:
+            self.statusBar().showMessage(T("已插入片段 %d 句") % len(new_cues))
+        return len(new_cues)
+
     def import_manuscript(self, text: str) -> None:
         """【正文】/【同期声】稿件 → 待打轴的 cue（带 kind / speaker）。"""
         pieces = manuscript.parse(text, self.document.cue_max_chars)
@@ -4087,9 +4209,16 @@ class MainWindow(QMainWindow):
             (T("时间线全览"), T("双击波形")),
             (T("缩放到选中块"), "F"),
             (T("时间线缩放"), T("Shift+滚轮")),
+            (T("重新定时本句"), "R"),
+            (T("粘贴台词…"), "Ctrl+Shift+V"),
+            (T("合并下一句"), "Ctrl+J"),
         ]
         actions = [self.act_save, self.act_undo, self.act_redo,
+                   self.act_insert_snippet, self.act_save_snippet,
                    self.act_publish, self.act_export, self.act_check,
+                   self.act_snap_one, self.act_snap_all,
+                   self.act_resegment, self.act_resegment_all, self.act_tidy,
+                   self.act_rebuild,
                    self.act_bottom_panel, self.act_focus_mode,
                    self.act_palette_visible, self.act_inspector_visible,
                    self.act_preview_pip, self.act_document_settings,

@@ -209,7 +209,7 @@
 | `rundowndlg.py`（节目单窗口） | 1316 | **0** |
 | `doc.py`（文档模型/模板存取） | 1175 | **0**（`.titlefx.json` 格式不变） |
 | `templatelib.py`（模板库窗口） | 551 | **0**（不并入、不抽通用基类） |
-| `timing/` 合计 | 21270 | 增量约 450–600 行（≈2–3%） |
+| `timing/` 合计 | 原 21270 | 新增约 940 行代码（≈4%）：`snippet.py` 418、`snippetdlg.py` 383、`ui.py` 约 140；测试另约 300 行 |
 
 （`templatelib.py` 比一般列表窗大，主要是缩略图绘制走 `canvas.py`；片段只需要文本/时长预览，不需要画布，所以选择器应明显更小。）
 
@@ -246,4 +246,19 @@
 
 判断规则：如果“固定问候/结束语”每天都要用 → 薄片段库的增量是值得的（隔离度最高、可删）；
 如果只是偶尔从旧工程搬几句 → 先做「从文档导入句段…」，等频率上来再加库（`to_cues` 归一化直接复用）。
+
+## 9. 实施记录（2026-12-20 薄片段库已落地）
+
+- 代码：
+  - `timing/titlefx_timing/snippet.py`（418 行）：`Snippet/SnippetCue`、`to_json/from_json`、`from_cues`、
+    `cues_for`（跨 fps 按秒换算）、`overlap_count`、用户目录 `snippets/*.json` 的
+    `list_ids/list_snippets/load/save/delete/rename/export_file/import_file`，内置目录只读 + 用户同名优先。
+  - `timing/titlefx_timing/snippetdlg.py`（383 行）：`SaveSnippetDialog`（起/止句号、实时预览、名称必填才可保存、
+    保留句间空隙、描述/标签）、`InsertSnippetDialog`（搜索过滤、预览、重命名/删除/导入/导出、插入起点可改）。
+  - `timing/titlefx_timing/ui.py`：编辑菜单两项 + `Ctrl+Shift+P` + 方法 `save_snippet_dialog / save_snippet_entry /
+    insert_snippet_dialog / _snippet_plan / apply_snippet`；`_refresh_all` 按有无字幕句启停“保存为片段”。
+- 与 §4 的差异：保存范围没做“当前段落/整篇”下拉，改为**起/止句号**（默认当前句起 3 句，等价覆盖且更直接）；
+  选择器内带了最小管理动作；内置目录支持但默认不放示例；重叠提示默认 Yes（可 Ctrl+Z 撤销）。
+- 测试与基线：`tests/selftest.py` 1133 → **1186** 项全绿（纯逻辑 + 离屏对话框 + 保存/插入/替换/撤销/共享剪辑/快捷键表）。
+- 易用性审计见 `docs/ui-usability-audit.md`（加功能后主窗菜单/工具栏/快捷键的实测与处置）。
 

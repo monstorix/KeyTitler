@@ -6804,6 +6804,310 @@ def test_cue_focus_flow():
     application.processEvents()
 
 
+def test_snippet_library():
+    print("字幕片段库（纯逻辑）")
+    import shutil
+    from titlefx_timing import snippet as snipmod
+
+    folder = tempfile.mkdtemp(prefix="titlefx-snip-")
+    builtin = os.path.join(folder, "builtin")
+    os.makedirs(builtin)
+    saved_env = os.environ.get("TITLEFX_DATA_DIR")
+    saved_builtin = snipmod.BUILTIN_DIR
+    try:
+        os.environ["TITLEFX_DATA_DIR"] = os.path.join(folder, "data")
+        snipmod.BUILTIN_DIR = builtin
+        cues = [
+            docmod.Cue(uid=1, start=100, end=150, text="各位观众朋友，大家好",
+                       kind="vo", content="lead"),
+            docmod.Cue(uid=2, start=160, end=220, text="欢迎收看今天的《新闻》",
+                       kind="vo", content="lead", speaker="张三"),
+            docmod.Cue(uid=3, start=230, end=260, text="   "),
+            docmod.Cue(uid=4, start=280, end=310, text="先来看今天的内容提要",
+                       kind="sync"),
+        ]
+        built = snipmod.from_cues(cues, fps=25.0, keep_gaps=True, name="开篇问候",
+                                   tags="问候, 开篇")
+        check("片段取首句归零", [c.offset for c in built.cues] == [0, 60, 180],
+              [c.offset for c in built.cues])
+        check("片段保留时长与间隔", [c.duration for c in built.cues] == [50, 60, 30],
+              [c.duration for c in built.cues])
+        check("片段跳过空白句", len(built.cues) == 3
+              and built.cues[0].text == "各位观众朋友，大家好", len(built.cues))
+        check("片段保留语义字段", built.cues[1].speaker == "张三"
+              and built.cues[2].kind == "sync", built.to_json())
+        check("片段标签解析", built.tags == ["问候", "开篇"], built.tags)
+        packed = snipmod.from_cues(cues, fps=25.0, keep_gaps=False, name="紧贴")
+        check("取消保留空隙改为紧贴", [c.offset for c in packed.cues] == [0, 50, 110],
+              [c.offset for c in packed.cues])
+
+        saved = snipmod.save(built)
+        check("片段落盘用户目录", os.path.isfile(saved) and "snippets" in saved, saved)
+        check("片段 id 由名称生成", built.id == "开篇问候", built.id)
+        check("可从用户目录读回", snipmod.list_ids() == ["开篇问候"]
+              and snipmod.load("开篇问候").cues[0].text == "各位观众朋友，大家好",
+              snipmod.list_ids())
+        check("用户片段判定", snipmod.is_user("开篇问候")
+              and not snipmod.is_builtin("开篇问候"), "")
+        duplicate = snipmod.from_cues(cues[:2], fps=25.0, name="开篇问候")
+        check("重名自动加后缀", snipmod.unique_id(duplicate.name) == "开篇问候_2",
+              snipmod.unique_id(duplicate.name))
+
+        raw = snipmod.Snippet(
+            id="内置示例", name="内置示例", fps=25.0,
+            cues=[snipmod.SnippetCue(offset=0, duration=20, text="内置台词")]).to_json()
+        with open(os.path.join(builtin, "内置示例.json"), "w", encoding="utf-8") as handle:
+            json.dump(raw, handle, ensure_ascii=False)
+        loaded_builtin = snipmod.load("内置示例")
+        check("内置片段可读且只读",
+              loaded_builtin is not None and snipmod.is_builtin("内置示例")
+              and not snipmod.is_user("内置示例"), loaded_builtin)
+        check("内置片段不能删除/重命名",
+              not snipmod.delete("内置示例") and not snipmod.rename("内置示例", "改名"), "")
+        user_override = snipmod.Snippet(
+            id="内置示例", name="内置示例", fps=25.0,
+            cues=[snipmod.SnippetCue(offset=0, duration=30, text="用户覆盖")])
+        snipmod.save(user_override)
+        check("用户同名片段覆盖内置", snipmod.is_user("内置示例")
+              and snipmod.load("内置示例").cues[0].text == "用户覆盖",
+              snipmod.load("内置示例").to_json())
+        check("列表去重只留一份", snipmod.list_ids().count("内置示例") == 1,
+              snipmod.list_ids())
+        check("删除用户片段后回落内置", snipmod.delete("内置示例")
+              and snipmod.is_builtin("内置示例")
+              and snipmod.load("内置示例").cues[0].text == "内置台词",
+              snipmod.load("内置示例").to_json())
+
+        check("用户片段可重命名", snipmod.rename("开篇问候", "开篇问候（新闻）")
+              and snipmod.load("开篇问候").name == "开篇问候（新闻）",
+              snipmod.load("开篇问候").name)
+        export_path = os.path.join(folder, "share.json")
+        check("导出写文件", snipmod.export_file("开篇问候", export_path) == export_path
+              and os.path.isfile(export_path), export_path)
+        imported = snipmod.import_file(export_path)
+        check("导入生成不冲突 id",
+              imported is not None and imported.id == "开篇问候新闻"
+              and imported.name == "开篇问候（新闻）", imported)
+        bad_path = os.path.join(folder, "bad.json")
+        with open(bad_path, "w", encoding="utf-8") as handle:
+            json.dump({"format": "other/1", "cues": []}, handle)
+        check("非片段 JSON 拒绝导入", snipmod.import_file(bad_path) is None, "")
+        doc_like = os.path.join(folder, "doc.json")
+        with open(doc_like, "w", encoding="utf-8") as handle:
+            json.dump({"format": "titlefx-cues/1", "fps": 25,
+                       "cues": [{"start": 0, "end": 25, "text": "x"}]}, handle)
+        check("打轴文档不能当片段导入", snipmod.import_file(doc_like) is None, "")
+        tolerant = snipmod.Snippet.from_json({
+            "format": "titlefx-snippets/1", "fps": -3,
+            "cues": [{"offset": "abc", "duration": -5, "text": "后句"},
+                     {"offset": 12, "duration": 8, "text": "前句"}]})
+        check("坏字段被规范化", tolerant is not None and tolerant.fps == 25.0
+              and [(c.offset, c.duration, c.text) for c in tolerant.cues]
+              == [(0, 1, "后句"), (12, 8, "前句")],
+              tolerant and tolerant.to_json())
+
+        specs = snipmod.cues_for(built, anchor=250, fps=25.0)
+        check("插入按锚点平移", specs[0]["start"] == 250
+              and specs[0]["end"] == 300 and specs[1]["start"] == 310, specs)
+        check("插入结果不带样式与发布状态",
+              all(set(item) == {"start", "end", "text", "kind", "content", "speaker"}
+                  for item in specs), specs[0])
+        doubled = snipmod.cues_for(built, anchor=0, fps=50.0)
+        check("跨 fps 按秒换算", [(s["start"], s["end"] - s["start"]) for s in doubled]
+              == [(0, 100), (120, 120), (360, 60)], doubled)
+        check("重叠统计跳过被替换句",
+              snipmod.overlap_count(
+                  [{"start": 0, "end": 100}, {"start": 200, "end": 300}],
+                  [docmod.Cue(start=50, end=60), docmod.Cue(start=80, end=90),
+                   docmod.Cue(start=250, end=320)], skip=[0]) == 2, "")
+    finally:
+        snipmod.BUILTIN_DIR = saved_builtin
+        if saved_env is None:
+            os.environ.pop("TITLEFX_DATA_DIR", None)
+        else:
+            os.environ["TITLEFX_DATA_DIR"] = saved_env
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_snippet_dialog():
+    print("字幕片段库：保存 / 插入 / 替换 / 撤销")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    import shutil
+    from titlefx_timing import snippet as snipmod
+    from titlefx_timing.snippetdlg import InsertSnippetDialog, SaveSnippetDialog
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    folder = tempfile.mkdtemp(prefix="titlefx-snips-")
+    saved_env = os.environ.get("TITLEFX_DATA_DIR")
+    saved_builtin = snipmod.BUILTIN_DIR
+    saved_question = QMessageBox.question
+    saved_warning = QMessageBox.warning
+    saved_information = QMessageBox.information
+    warnings = []
+    QMessageBox.question = lambda *args, **kwargs: QMessageBox.Yes
+    QMessageBox.warning = lambda *args, **kwargs: warnings.append(args) or QMessageBox.Ok
+    QMessageBox.information = lambda *args, **kwargs: QMessageBox.Ok
+    try:
+        os.environ["TITLEFX_DATA_DIR"] = os.path.join(folder, "data")
+        snipmod.BUILTIN_DIR = os.path.join(folder, "builtin")
+        window = MainWindow()
+        check("空文档时保存为片段不可用", not window.act_save_snippet.isEnabled(),
+              window.act_save_snippet.isEnabled())
+        window.document = docmod.Document(fps=25.0)
+        window.document.cues = [
+            docmod.Cue(uid=1, start=100, end=150, text="各位观众朋友，大家好", kind="vo"),
+            docmod.Cue(uid=2, start=160, end=220, text="欢迎收看今天的《新闻》", kind="vo"),
+            docmod.Cue(uid=3, start=230, end=260, text="先来看今天的内容提要", kind="vo"),
+            docmod.Cue(uid=4, start=300, end=330, text="旧占位第二句", kind="vo"),
+            docmod.Cue(uid=5, start=400, end=430, text="旧占位第三句", kind="vo"),
+            docmod.Cue(uid=6, start=700, end=750, text="其他句子", kind="vo"),
+        ]
+        window._refresh_all()
+        check("有字幕句后保存为片段可用", window.act_save_snippet.isEnabled(),
+              window.act_save_snippet.isEnabled())
+        window.current = 0
+
+        save_dialog = SaveSnippetDialog(window.document, 0, window)
+        check("保存对话框默认当前句起 3 句",
+              save_dialog.from_spin.value() == 1 and save_dialog.to_spin.value() == 3,
+              (save_dialog.from_spin.value(), save_dialog.to_spin.value()))
+        check("名称为空时不能保存", not save_dialog.save_button.isEnabled(),
+              save_dialog.save_button.isEnabled())
+        save_dialog.name_edit.setText("开篇问候")
+        check("填名后可保存", save_dialog.save_button.isEnabled(), "")
+        save_dialog.tags_edit.setText("问候 开篇")
+        check("预览列出所选句", "欢迎收看今天的《新闻》" in save_dialog.preview.toPlainText(),
+              save_dialog.preview.toPlainText())
+        save_dialog.save_button.click()
+        check("保存对话框产出片段",
+              save_dialog.saved is not None and len(save_dialog.saved.cues) == 3
+              and save_dialog.saved.cues[1].offset == 60,
+              save_dialog.saved and save_dialog.saved.to_json())
+        target = window.save_snippet_entry(save_dialog.saved)
+        check("片段存进用户库", target == "开篇问候" and snipmod.is_user("开篇问候"), target)
+        check("编辑菜单有片段入口",
+              window.act_insert_snippet.shortcut().toString() == "Ctrl+Shift+P"
+              and "片段" in window.act_save_snippet.text(),
+              window.act_insert_snippet.shortcut().toString())
+        window.show_shortcuts()
+        application.processEvents()
+        tree = window.shortcut_tree
+        listed = {(tree.topLevelItem(index).text(0), tree.topLevelItem(index).text(1))
+                  for index in range(tree.topLevelItemCount())}
+        check("快捷键表补全片段/粘贴/合并",
+              ("插入片段…", "Ctrl+Shift+P") in listed
+              and ("粘贴台词…", "Ctrl+Shift+V") in listed
+              and ("合并下一句", "Ctrl+J") in listed
+              and ("按宿主样式重建", "Ctrl+Alt+P") in listed,
+              sorted(listed)[:4])
+        window._shortcut_dialog.close()
+        application.processEvents()
+
+        second = snipmod.from_cues(window.document.cues[5:6], fps=25.0,
+                                    name="过场句", tags=["过场"])
+        second.id = "过场句"
+        snipmod.save(second)
+        insert = InsertSnippetDialog(window.document, 2, 300, window)
+        check("选择器列出片段", insert.list.count() == 2, insert.list.count())
+        insert.search_edit.setText("内容提要")
+        check("搜索按台词过滤", insert.list.count() == 1
+              and insert._selected().id == "开篇问候", insert.list.count())
+        insert.search_edit.setText("不存在的词")
+        check("无匹配显示空态", "没有匹配" in insert.title_label.text()
+              and not insert.insert_button.isEnabled(), insert.title_label.text())
+        insert.search_edit.setText("过场")
+        check("按标签过滤", insert.list.count() == 1
+              and insert._selected().id == "过场句", insert.list.count())
+        insert.search_edit.setText("")
+        for row in range(insert.list.count()):
+            item = insert.list.item(row)
+            if insert._items[str(item.data(Qt.UserRole))].id == "开篇问候":
+                insert.list.setCurrentRow(row)
+        insert.anchor_edit.setText(docmod.format_tc(300, 25))
+        check("替换按钮带句数", "3" in insert.replace_button.text(),
+              insert.replace_button.text())
+        insert.anchor_edit.setText("abc")
+        warnings.clear()
+        insert._accept_action("insert")
+        check("无效起点拦住并提示",
+              bool(warnings) and insert.result() != QDialog.Accepted, warnings)
+        insert.anchor_edit.setText(docmod.format_tc(300, 25))
+        insert._accept_action("replace")
+        check("替换动作记录片段/起点/当前句",
+              insert.result() == QDialog.Accepted and insert.action == "replace"
+              and insert.replace_from == 2 and insert.anchor == 300
+              and insert.snippet.id == "开篇问候",
+              (insert.action, insert.replace_from, insert.anchor))
+        plan = window._snippet_plan(insert.snippet, 100, "insert", None)
+        check("计划统计与现有字幕重叠", plan[3] == 3, plan[3])
+
+        window.document.cues[2].clip = 77
+        window.document.cues[2].pub = {"start": 230, "end": 260, "text": "x",
+                                       "style": "", "motion": "fade"}
+        window.document.cues[3].clip = 78
+        window.document.cues[5].clip = 78
+        before = [(c.uid, c.start, c.end, c.text, c.clip, c.pub)
+                  for c in window.document.cues]
+        window.current = 2
+        written = window.apply_snippet(insert.snippet, 300, "replace", 2)
+        check("替换写入 3 句", written == 3, written)
+        texts = [c.text for c in window.document.cues]
+        check("替换删旧加新并排序",
+              texts == ["各位观众朋友，大家好", "欢迎收看今天的《新闻》",
+                        "各位观众朋友，大家好", "欢迎收看今天的《新闻》",
+                        "先来看今天的内容提要", "其他句子"], texts)
+        replaced = window.document.cues[2:5]
+        check("替换后的相对时值",
+              [(c.start, c.end) for c in replaced]
+              == [(300, 350), (360, 420), (430, 460)],
+              [(c.start, c.end) for c in replaced])
+        check("新句清空样式与发布状态",
+              all(c.style == "" and c.motion == "fade" and c.clip == 0
+                  and c.layer == 0 and c.block == 0 and c.pub is None
+                  and c.paragraph == 0 for c in replaced),
+              [(c.style, c.clip, c.pub) for c in replaced])
+        check("替换旧剪辑记入 retired 且不误伤共享剪辑",
+              77 in window.document.retired and 78 not in window.document.retired,
+              window.document.retired)
+        check("选中第一句新句", window.current == 2, window.current)
+        window.undo()
+        check("一次撤销恢复原文档",
+              [(c.uid, c.start, c.end, c.text, c.clip, c.pub)
+               for c in window.document.cues] == before,
+              [(c.start, c.end, c.text) for c in window.document.cues])
+
+        over = snipmod.load("过场句")
+        window.current = -1
+        written2 = window.apply_snippet(over, 800, "insert", None)
+        check("插入动作在锚点落句",
+              written2 == 1
+              and any(c.start == 800 and c.end == 850 and c.text == "其他句子"
+                      for c in window.document.cues)
+              and any(c.start == 700 and c.end == 750 for c in window.document.cues),
+              [(c.start, c.end, c.text) for c in window.document.cues])
+        check("插入后标脏", window.dirty is True, window.dirty)
+        window.dirty = False
+        window.close()
+        application.processEvents()
+    finally:
+        QMessageBox.question = saved_question
+        QMessageBox.warning = saved_warning
+        QMessageBox.information = saved_information
+        snipmod.BUILTIN_DIR = saved_builtin
+        if saved_env is None:
+            os.environ.pop("TITLEFX_DATA_DIR", None)
+        else:
+            os.environ["TITLEFX_DATA_DIR"] = saved_env
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_paths_and_windows():
     print("用户目录：Linux / Windows")
     from titlefx_timing import paths, rules as rulemod, settings
@@ -7030,6 +7334,8 @@ def main():
     test_api()
     test_settings()
     test_i18n()
+    test_snippet_library()
+    test_snippet_dialog()
     test_manuscript_dialog()
     test_incremental_update()
     test_tidy_runs()

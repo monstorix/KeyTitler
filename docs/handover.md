@@ -4,7 +4,7 @@
 
 > 这份文档是"人不在也能接手"的版本：架构、契约、决策、踩坑、待办都在这里。
 > 代码仓库：<https://github.com/monstorix/KeyTitler>（项目名 KeyTitler；**SHA-256 对象格式**，需 git ≥ 2.42）。
-> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1133** 项，全绿）。
+> 自检：`cd timing && python3 -B tests/selftest.py`（当前 **1186** 项，全绿）。
 
 ## 1. 项目是什么
 
@@ -56,7 +56,7 @@ timing/
     nameplate.json                    人名条默认模板（v2 + clips）
     animations/*.json                 fade / slide_up / pop / slide_x
     i18n/en.json                      界面英文文案（中文原文为键，缺项回落中文）
-  tests/selftest.py                   1133 项无界面自检（FakeKino）
+  tests/selftest.py                   1186 项无界面自检（FakeKino）
   docs/                               所有研判与规范（见第 11 节）
 docs/ 与 README.md                    仓库根文档
 ```
@@ -211,7 +211,7 @@ colons、**content_types**）。用户覆盖放 `~/.local/share/titlefx/data/lan
 ```bash
 cd timing
 rm -rf __pycache__ tests/__pycache__ titlefx_timing/__pycache__
-python3 -B tests/selftest.py           # 1133 项，全绿才提交
+python3 -B tests/selftest.py           # 1186 项，全绿才提交
 cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-timing{,-linux,-windows}.zip
 ```
 
@@ -246,7 +246,8 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 | `docs/performance-review.md` | 性能排查与上限（波形缓存、ffplay 退出、插件采样） |
 | `docs/cueing-gaps-review.md` | 连续打轴的末句空位、句间停顿与波形精确编辑研判 |
 | `docs/workflow-ideal.md` | 宿主快捷建片段 → 打轴台联动拉取/编辑/打轴/发布的目标工作流与分期（W1–W4） |
-| `docs/cue-reuse-assessment.md` | 字幕片段复用（cue snippets）：现状、方案比较、片段格式与保存/插入工作流研判 |
+| `docs/cue-reuse-assessment.md` | 字幕片段复用（cue snippets）：现状、方案比较、片段格式、架构评估与落地记录 |
+| `docs/ui-usability-audit.md` | 加入片段库后的界面易用性审计（菜单/工具栏/快捷键实测与处置） |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
@@ -378,7 +379,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 ## 15. 接手第一步
 
 1. `git clone https://github.com/monstorix/KeyTitler`（git ≥ 2.42）；
-2. `cd timing && python3 -B tests/selftest.py` 确认 1133 全绿；
+2. `cd timing && python3 -B tests/selftest.py` 确认 1186 全绿；
 3. 起打轴台：`python3 -m titlefx_timing`（需要 PySide6/numpy/ffmpeg；宿主要开 Local Control）；
 4. 改任何发布逻辑之前先读 `publish.py` 顶部的约定与本文件第 4 节；
 5. 改 UI 之前先读 `docs/visual-editor.md`，并保持"图标主题优先"和"图层在左栏"两条；
@@ -387,7 +388,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 
 ## 16. 最近一次会话交接（2026-12-10 · Phase 5/6/7 单壳、时间线画布与底部浮层）
 
-- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1133 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
+- 状态：节目单 P1/P2、按类型新建 Phase 1、主界面当前段落 Phase 2、节目单停靠区 Phase 3、Phase 3.5 减负与车道池/suppress 地基、Phase 4b 编排工作台骨架、Phase 4c 真实车道时间线、Phase 4d 拖拽与落点插入、Phase 4e 吸附与边界、Phase 5a 单壳四镜头、Phase 5b 波形同轴与专注模式、Phase 5c 发布检查与容量汇总、Phase 6a 时间线画布、Phase 6b 内联改字、Phase 6c 面板打磨、Phase 7a 底部面板浮层、Phase 7b 可伸缩抽屉、宿主兼容预检（1.16.8）、U1 三任务收敛、U2 状态可见性、U3 发布审阅工作区、U4 编辑一致性、U5 视觉与快捷键收口、车道槽位设置、UI 规范复盘、Qt 控件规范重构、连续打轴入口、新句默认时长与时间线拖动、连续打轴列表高度、明暗主题与图标适配完成；`cd timing && python3 -B tests/selftest.py` 1186 项全绿；已在 Kinoklip 1.16.1 真机验证发布主链路。
 - 本次改动（HEAD 提交《节目单：补齐 P1 冲突面板与过滤》）：
   - 冲突面板就地「改时间 / 换车道 / 确认覆盖」，每次写回前 `_snapshot`，写回后原地重新预检；冲突清零自动关窗；
   - 节目单过滤器（全部 / 只看冲突 / 只看未发布），段落折叠状态在刷新后保持；插入菜单补「角标」；
@@ -573,6 +574,12 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   插入当前帧或替换当前句起 N 句、跨 fps 按秒换算、一次撤销）」，二期再做多选/只套时值/按总时长适配。
   复杂度评估（§8）：薄片段库 `ui → snippet → doc` 单向依赖，sidecar/发布/模板零改动（≈+500 行）；
   若求零新概念，可先做「从文档导入句段」。
+- 2026-12-20 薄片段库落地（`snippet.py` / `snippetdlg.py` + 编辑菜单两项，`Ctrl+Shift+P`）：
+  `from_cues` 首句归零/可选保留间隔，`cues_for` 跨 fps 按秒换算、锚定当前帧；不存 style/motion/pub/clip，
+  插入 `style=""` / `motion="fade"`、一次 `_snapshot()` 撤销；替换按 `delete_cue` 规则 retired（共享剪辑不误伤）；
+  选择器带搜索/预览/重命名/删除/导入导出；空文档禁用「保存为片段…」。自检 1133→1186（+53）。
+  界面审计 `docs/ui-usability-audit.md`：仅编辑菜单 +2，工具栏/顶层菜单/其它菜单零变化，`Ctrl+Shift+P` 无冲突；
+  快捷键表补齐粘贴台词/合并/重断/吸附/整理/按宿主样式重建/R。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、
