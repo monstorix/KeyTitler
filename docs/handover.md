@@ -571,6 +571,8 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   片段 = 文本 + 相对时值（`offset/duration` + `fps`），不存 `pub/clip/uid/paragraph`；
   第一版做「保存为片段…（当前句起 N 句 / 当前段落 / 整篇）」与「插入片段…（搜索弹窗、
   插入当前帧或替换当前句起 N 句、跨 fps 按秒换算、一次撤销）」，二期再做多选/只套时值/按总时长适配。
+  复杂度评估（§8）：薄片段库 `ui → snippet → doc` 单向依赖，sidecar/发布/模板零改动（≈+500 行）；
+  若求零新概念，可先做「从文档导入句段」。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、
