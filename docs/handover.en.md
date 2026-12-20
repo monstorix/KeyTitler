@@ -257,6 +257,7 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
 | `docs/ui-usability-audit.md` | UI usability audit after adding the snippet library (menus/toolbar/shortcuts measured and handled) |
 | `docs/toolbar-menu-balance.md` | Toolbar/menu balance assessment: current state, per-candidate verdicts and P0/P1 landing plan (2026-12-20) |
 | `docs/ui-copy-style.md` | UI copy style guide: principles, glossary, banned informal wording and guard test (2026-12-21) |
+| `docs/new-subtitle-document-assessment.md` | New subtitle document and host-switch assessment: entry, binding metadata, naming, guards and acceptance (2026-12-21) |
 | `docs/main-ui-review.md` | Assessment of "mixing graphic cards into the cueing list" in the main UI and A/B/C/D plans (A/B/C/D implemented) |
 | `docs/timeline-audio-takeover-review.md` | Assessment of whether taking sound/waveform and taking over titles should merge into "Sync from timeline" (recommends a single entry, two optional stages) |
 | `docs/review-2026-12-04.md` | Read-only retrospective of the previous IDE (gaps + spec deviations + fix order) |
@@ -487,6 +488,16 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
   Bind Cue→Bind Subtitle Cue); errors use Unable/Cannot, mouse actions use click/double-click/drag.
   `en.json` migrated 258 keys, polished 164 English values, removed stale keys; added `test_copy_style`
   (zh/en banned-term lists + coverage guard); self-tests 1196→**1199** all green.
+- 2026-12-21 new subtitle document / host switch assessment (`docs/new-subtitle-document-assessment.md`, docs only):
+  no "New subtitle document" entry exists (`_new_document` is dead code), documents have no host binding, and `_poll_host`
+  only refreshes labels. After a host project/timeline switch, `take_timeline` / `open_document` / `do_publish` have no
+  binding guard: new host audio is written into the old document and saved back into the old sidecar, and the audio cache
+  shares `path or "untitled"`. Recommend: bind each document to `(host project path, active timeline)` (optional `host`
+  block in the sidecar; single-timeline keeps `<project>.titlefx.json`, multi-timeline uses
+  `<project>.<timeline>.titlefx.json`); add `File → New Subtitle Document…` (`Ctrl+Shift+N`) with a unified
+  `_adopt_document` workspace reset; when live, bind and sync audio only (never auto take over titles); add a non-modal
+  host-switch bar (Open existing / New / Later) plus sync/open/publish/save guards and a pure `projectbind.py` module
+  (~+500 lines; publish/templates/snippets untouched).
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
   - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `DARK_PAGE_QSS / DARK_CHROME_QSS / DARK_MENU_QSS`, `rail / inspector_panel / timeline_page`, `params_page` (hidden by default, shown with Document Settings), `begin_cue_run / _show_cue_list_compact / edit_current_text`, `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`, `zoom_to_selection`, `_assign_icon / _refresh_icons / _refresh_theme / _theme_changed / theme_box`, `_inspector_toggled / _hide_inspector_by_user / _inspector_auto / _cue_running`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `context_label / _update_context_strip / _pending_bottom`, `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`, `insert_type_menu / _fill_card_template_menu / card_fields_button`, `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`, `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed / _reset_slot_defaults / _update_slot_summary`, `open_document_settings / act_document_settings`;

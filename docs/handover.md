@@ -250,6 +250,7 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
 | `docs/ui-usability-audit.md` | 加入片段库后的界面易用性审计（菜单/工具栏/快捷键实测与处置） |
 | `docs/toolbar-menu-balance.md` | 工具栏/菜单栏平衡研判：现状、候选逐项判定与 P0/P1 落点（2026-12-20） |
 | `docs/ui-copy-style.md` | 界面文案规范：原则、术语表、禁用口语与守卫测试（2026-12-21） |
+| `docs/new-subtitle-document-assessment.md` | 新建字幕项目与宿主切换接入研判：入口、绑定元数据、命名、守卫与验收（2026-12-21） |
 | `docs/main-ui-review.md` | 主界面“打轴列表混插图文卡”的评估与 A/B/C/D 方案（A/B/C/D 已实施） |
 | `docs/timeline-audio-takeover-review.md` | 取声音/波形与接管标题是否合并为“从时间线同步”的研判（推荐单入口、两段可选） |
 | `docs/review-2026-12-04.md` | 前一 IDE 的只读复盘（缺口 + 规范偏差 + 修正顺序） |
@@ -597,6 +598,13 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   粘贴台词→粘贴文本、绑定台词→绑定字幕句、其它→其他）；错误统一“无法/未/无”，操作统一“单击/双击/拖动”。
   `en.json` 同步迁移键 258 处、润色英文 164 处、清理过时键；新增 `test_copy_style`（中文/英文黑名单 + 中文规模守卫）；
   自检 1196→**1199** 全绿。
+- 2026-12-21 新建字幕项目与宿主切换接入研判（`docs/new-subtitle-document-assessment.md`，仅文档）：
+  现状无“新建字幕文档”入口（`_new_document` 为未接线旧代码），文档无宿主绑定字段；`_poll_host` 只刷新标签，
+  宿主切工程/时间线后 `take_timeline` / `open_document` / `do_publish` 无绑定守卫，会把新宿主音频写入旧文档并
+  保存回旧 sidecar，缓存音频按 `path or "untitled"` 共用。建议：文档绑定 `(宿主工程路径, 活动时间线)`（sidecar 加
+  可选 `host` 字段，单时间线仍 `<工程>.titlefx.json`，多时间线 `<工程>.<时间线>.titlefx.json`）；文件菜单顶部
+  `新建字幕文档…`（`Ctrl+Shift+N`）统一走 `_adopt_document` 重置工作区；在线时新文档自动仅同步音频、不接管标题；
+  切换条`打开已有/新建/暂不切换`+ 同步/打开/发布/保存守卫 + `projectbind.py` 纯逻辑模块（约 +500 行增量，发布/模板/片段 0 改）。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、

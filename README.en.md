@@ -46,6 +46,7 @@ KeyTitler/                                  Repository directory (GitHub repo na
     ui-usability-audit.md                   UI usability audit after adding the snippet library
     toolbar-menu-balance.md                 Toolbar / menu balance assessment (candidates and landing plan)
     ui-copy-style.md                        UI copy style guide (terms, banned informal wording, guard test)
+    new-subtitle-document-assessment.md     New subtitle document / host-switch assessment
     handover.md                             Handover: architecture, contracts, decisions, pitfalls, TODOs
     kk-effects.md                           What can and cannot be borrowed from Kinoklip effects
   dist/

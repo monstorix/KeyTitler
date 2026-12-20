@@ -44,6 +44,7 @@ KeyTitler/                           仓库目录（GitHub 仓库名）
     ui-usability-audit.md            加入片段库后的界面易用性审计
     toolbar-menu-balance.md          工具栏 / 菜单栏平衡研判（候选与落点）
     ui-copy-style.md                 界面文案规范（术语、禁用口语与守卫测试）
+    new-subtitle-document-assessment.md  新建字幕项目与宿主切换接入研判
     handover.md                      交接：架构、契约、决策、踩坑、待办
     kk-effects.md                    借 Kinoklip 特效的能力与边界
   dist/
