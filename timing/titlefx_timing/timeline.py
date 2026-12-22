@@ -59,6 +59,8 @@ class Timeline:
     solo: set = field(default_factory=set)
     timelines: int = 0      # 工程里有几条时间线（>1 时提醒：clip.list 只看当前活动的那条）
     path: str = ""          # 工程文件路径（用来给文档取默认名字）
+    name: str = ""          # 宿主工程显示名
+    active_timeline: str = ""  # 当前活动时间线名称
     single_file: bool = False   # Kinoklip 1.16.8 的 .kinoklip 单文件工程：媒体在容器里
     offline: list = field(default_factory=list)  # 时间线用到、但宿主标为离线的媒体路径
 
@@ -75,13 +77,30 @@ class Timeline:
 def read(kino) -> Timeline:
     """从打开着的工程读时间线结构（只读命令）。"""
     info = kino.project_info()
-    timeline = Timeline(fps=float(info.get("fps") or 25.0), path=info.get("path") or "")
+    timeline = Timeline(fps=float(info.get("fps") or 25.0),
+                        path=info.get("path") or "",
+                        name=str(info.get("name") or ""))
     all_timelines = info.get("timelines") or []
     timeline.timelines = len(all_timelines)
-    durations = [int(item.get("durationFrames") or 0)
-                 for item in all_timelines if item.get("active")]
+    durations = []
+    for item in all_timelines:
+        if not isinstance(item, dict) or not item.get("active"):
+            continue
+        durations.append(int(item.get("durationFrames") or 0))
+        if not timeline.active_timeline:
+            timeline.active_timeline = str(item.get("name")
+                                           or item.get("timelineName") or "")
     if durations:
         timeline.frames = durations[0]
+    try:
+        session = kino.session_info() or {}
+    except Exception:
+        session = {}
+    if isinstance(session, dict):
+        if not timeline.active_timeline:
+            timeline.active_timeline = str(session.get("activeTimelineName") or "")
+        if not timeline.name:
+            timeline.name = str(session.get("name") or "")
 
     media_items = kino.media_list() or []
     media_paths = {}

@@ -7251,6 +7251,556 @@ def test_snippet_dialog():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def test_projectbind():
+    print("字幕文档：宿主绑定与命名")
+    import shutil
+    from titlefx_timing import projectbind
+
+    folder = tempfile.mkdtemp(prefix="titlefx-bind-")
+    try:
+        proj_dir = os.path.join(folder, "proj")
+        os.makedirs(proj_dir)
+        project = os.path.join(proj_dir, "新闻.kkproj")
+        open(project, "w", encoding="utf-8").write("x")
+        legacy = os.path.join(proj_dir, "新闻.titlefx.json")
+        check("单时间线沿用旧命名",
+              projectbind.sidecar_path(project, "主时间线", 1) == legacy,
+              projectbind.sidecar_path(project, "主时间线", 1))
+        multi = projectbind.sidecar_path(project, "主/时间线:一", 2)
+        check("多时间线按时间线命名并清洗非法字符",
+              multi == os.path.join(proj_dir, "新闻.主_时间线_一.titlefx.json"),
+              multi)
+        open(legacy, "w", encoding="utf-8").write("{}")
+        unique = projectbind.unique_sidecar(legacy)
+        check("目标已存在补副本后缀",
+              os.path.basename(unique) == "新闻 (2).titlefx.json", unique)
+        binding = {"project": "新闻工程", "path": project, "timeline": "主时间线"}
+        normalized = projectbind.normalize_binding({"path": project,
+                                                    "timeline": "主时间线"})
+        check("绑定字段容错归一化",
+              normalized["project"] == "新闻.kkproj"
+              and normalized["path"] == os.path.normpath(os.path.abspath(project))
+              and normalized["timeline"] == "主时间线", normalized)
+        check("绑定空字段视为未绑定",
+              projectbind.normalize_binding({}) == {}
+              and projectbind.normalize_binding("bad") == {}, "")
+
+        path = os.path.join(proj_dir, "带绑定.json")
+        document = docmod.Document(fps=25.0, cues=[docmod.Cue(text="一", start=0, end=10)])
+        document.host = binding
+        document.save(path)
+        loaded = docmod.Document.load(path)
+        check("host 随 sidecar 往返", loaded.host == binding, loaded.host)
+        raw = json.loads(open(path, encoding="utf-8").read())
+        check("sidecar host 是可选块",
+              set(raw.get("host") or {}) == {"project", "path", "timeline"}
+              and raw.get("format") == "titlefx-cues/1", raw.get("host"))
+        raw.pop("host")
+        old_path = os.path.join(proj_dir, "旧文档.json")
+        with open(old_path, "w", encoding="utf-8") as handle:
+            json.dump(raw, handle, ensure_ascii=False)
+        check("无 host 的旧文档按未绑定载入",
+              docmod.Document.load(old_path).host == {}, "")
+
+        other_tl = projectbind.host_binding(project, "新闻工程", "时间线2")
+        other_proj = projectbind.host_binding(
+            os.path.join(proj_dir, "其它.kkproj"), "其它工程", "主时间线")
+        check("同工程同时间线一致",
+              projectbind.mismatch(binding, binding) == "", "")
+        check("切换时间线被识别",
+              projectbind.mismatch(binding, other_tl) == "timeline", "")
+        check("切换工程被识别",
+              projectbind.mismatch(binding, other_proj) == "project", "")
+        check("未绑定不报冲突",
+              projectbind.mismatch({}, other_proj) == "", "")
+        check("候选匹配要求时间线一致",
+              projectbind.matches(binding, binding)
+              and not projectbind.matches(binding, other_tl)
+              and not projectbind.matches({}, binding), "")
+
+        moved_dir = os.path.join(folder, "moved")
+        os.makedirs(moved_dir)
+        moved_project = os.path.join(moved_dir, "新闻.kkproj")
+        moved_binding = projectbind.host_binding(moved_project, "新闻工程", "主时间线")
+        moved_doc = os.path.join(moved_dir, "新闻.titlefx.json")
+        check("工程搬目录按同目录+工程名回退匹配",
+              projectbind.matches(binding, moved_binding)
+              and projectbind.is_moved_binding(binding, moved_binding, moved_doc),
+              (moved_binding, moved_doc))
+
+        a_path = os.path.join(proj_dir, "a.titlefx.json")
+        b_path = os.path.join(proj_dir, "b.titlefx.json")
+        with open(a_path, "w", encoding="utf-8") as handle:
+            json.dump({"format": "titlefx-cues/1", "fps": 25,
+                       "host": binding}, handle, ensure_ascii=False)
+        with open(b_path, "w", encoding="utf-8") as handle:
+            json.dump({"format": "titlefx-cues/1", "fps": 25,
+                       "host": other_tl}, handle, ensure_ascii=False)
+        found = projectbind.find_matching(project, "新闻工程", "主时间线")
+        check("同目录按工程与时间线找已有文档",
+              [os.path.basename(item["path"]) for item in found]
+              == ["a.titlefx.json"], found)
+        bad_path = os.path.join(proj_dir, "坏文档.titlefx.json")
+        with open(bad_path, "w", encoding="utf-8") as handle:
+            handle.write("{bad")
+        check("坏 sidecar 不阻断候选扫描", projectbind.read_host(bad_path) == {}, "")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+class _LiveKino:
+    """测试用 live 宿主：可切工程、时间线与时间线数量。"""
+
+    def __init__(self, project_path, media_path, name="新闻工程",
+                 timeline="主时间线", timelines=1):
+        self.connected = False
+        self.project_path = project_path
+        self.media_path = media_path
+        self.name = name
+        self.timeline = timeline
+        self.timelines = timelines
+        self.fps = 25.0
+
+    def connect(self):
+        self.connected = True
+        return True, ""
+
+    def close(self):
+        self.connected = False
+
+    def version(self):
+        return {"version": "test"}
+
+    def session_info(self):
+        return {"mode": "live", "name": self.name,
+                "activeTimelineName": self.timeline, "fps": self.fps,
+                "unsaved": False,
+                "playhead": {"frame": 0, "timecode": "00:00:00:00"},
+                "selection": {"clips": []}, "undo": {}}
+
+    def project_info(self):
+        timelines = [{"active": index == 0, "durationFrames": 50}
+                     for index in range(self.timelines)]
+        return {"fps": self.fps, "name": self.name,
+                "path": self.project_path, "timelines": timelines}
+
+    def track_list(self):
+        return [{"track": "V1", "type": "video"},
+                {"track": "A1", "type": "audio", "muted": False, "solo": False}]
+
+    def video_tracks(self):
+        return ["V1"]
+
+    def media_list(self):
+        return [{"id": "m1", "kind": "file", "path": self.media_path}]
+
+    def clip_list(self, track=None):
+        if track:
+            return []
+        return [{"id": 1, "track": "A1", "start": 0, "duration": 50,
+                 "sourceInUs": 0, "speed": 1.0, "volumeDb": 0.0,
+                 "fadeIn": 0, "fadeOut": 0, "mediaId": "m1",
+                 "enabled": True}]
+
+
+def test_new_subtitle_document():
+    print("新建字幕文档与宿主切换")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if np is None:
+        print("  skip  缺 numpy，跳过时间线合成")
+        return
+    try:
+        from PySide6.QtWidgets import QApplication
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    import shutil
+    from titlefx_timing import projectbind
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    folder = tempfile.mkdtemp(prefix="titlefx-new-")
+    data_dir = os.path.join(folder, "data")
+    saved_data = os.environ.get("TITLEFX_DATA_DIR")
+    os.environ["TITLEFX_DATA_DIR"] = data_dir
+    project = os.path.join(folder, "新闻.kkproj")
+    media_path = os.path.join(folder, "素材.wav")
+    open(project, "w", encoding="utf-8").write("x")
+    open(media_path, "wb").write(b"x")
+    saved_mix = timeline.mix
+    timeline.mix = lambda cut, rate=timeline.MIX_RATE, decode=None, progress=None: \
+        np.zeros(1600, dtype="float32")
+    window = None
+    try:
+        window = MainWindow()
+        window.show()
+        application.processEvents()
+        check("新建动作与快捷键",
+              window.act_new_document.text() == "新建字幕文档…"
+              and window.act_new_document.shortcut().toString() == "Ctrl+Shift+N",
+              (window.act_new_document.text(),
+               window.act_new_document.shortcut().toString()))
+        file_menu = window.menuBar().actions()[0].menu()
+        check("文件菜单顶部是新建字幕文档",
+              not file_menu.actions()[0].isSeparator()
+              and file_menu.actions()[0] is window.act_new_document,
+              [action.text() for action in file_menu.actions()[:3]])
+        window.show_shortcuts()
+        application.processEvents()
+        shortcut_rows = {(window.shortcut_tree.topLevelItem(index).text(0),
+                          window.shortcut_tree.topLevelItem(index).text(1))
+                         for index in range(window.shortcut_tree.topLevelItemCount())}
+        check("快捷键表列出新建字幕文档",
+              ("新建字幕文档…", "Ctrl+Shift+N") in shortcut_rows,
+              sorted(shortcut_rows)[:5])
+        window._shortcut_dialog.close()
+        application.processEvents()
+
+        original = window.document
+        original.language = "zh-Hans"
+        original.style = "variety"
+        original.mode = "clips"
+        original.block_max = 12
+        original.lanes = 3
+        original.lane_slots = {"aux": 0, "overlay": 2, "fullscreen": 1}
+        original.card_lanes = 3
+        original.cue_max_chars = 20
+        original.cue_default_seconds = 4.0
+        original.gap_frames = 5
+        original.snap_lead = 4
+        original.snap_window_ms = 150
+        original.qc_cps = 11.0
+        original.qc_line_chars = 22
+        original.qc_max_lines = 3
+        original.clean_punctuation = False
+        original.latency_ms = 40
+        original.markers = False
+        original.save_after = True
+        original.cues = [docmod.Cue(uid=1, start=0, end=25, text="旧工程句")]
+        window._refresh_all()
+        window.dirty = False
+        window.set_workspace_mode("publish")
+        application.processEvents()
+        check("离线新建成功", window.new_subtitle_document() is True, "")
+        fresh = window.document
+        check("离线新建为未绑定空白文档",
+              fresh is not original and fresh.path == "" and fresh.host == {}
+              and fresh.cues == [] and fresh.cards == [] and fresh.segments == []
+              and window.dirty is False and window.current == -1,
+              (fresh.path, fresh.host, len(fresh.cues)))
+        check("新建沿用工作偏好白名单",
+              fresh.style == "variety" and fresh.mode == "clips"
+              and fresh.block_max == 12 and fresh.lanes == 3
+              and fresh.lane_slots == {"aux": 0, "overlay": 2, "fullscreen": 1}
+              and fresh.cue_max_chars == 20
+              and abs(fresh.cue_default_seconds - 4.0) < 1e-6
+              and fresh.gap_frames == 5 and fresh.snap_lead == 4
+              and fresh.snap_window_ms == 150
+              and abs(fresh.qc_cps - 11.0) < 1e-6
+              and fresh.qc_line_chars == 22 and fresh.qc_max_lines == 3
+              and fresh.clean_punctuation is False
+              and fresh.latency_ms == 40 and fresh.markers is False
+              and fresh.save_after is True,
+              (fresh.style, fresh.mode, fresh.lanes, fresh.qc_cps))
+        check("新建清空撤销并回到打轴字幕视图",
+              window._undo == [] and window._redo == []
+              and window.lens == "timing" and window.view_filter == "cue",
+              (len(window._undo), window.lens, window.view_filter))
+        check("旧文档对象未被清空", len(original.cues) == 1, original.cues)
+
+        blank_cache = window._audio_cache_path()
+        saved_doc = window.document
+        window.document = docmod.Document()
+        other_cache = window._audio_cache_path()
+        window.document = saved_doc
+        check("未保存文档缓存路径不共用", blank_cache != other_cache,
+              (blank_cache, other_cache))
+
+        window.document.cues = [docmod.Cue(uid=2, start=0, end=25, text="保留句")]
+        window._refresh_all()
+        window.dirty = True
+        saved_confirm = window._confirm_discard
+        window._confirm_discard = lambda: False
+        before_document = window.document
+        check("脏文档取消新建不改文档",
+              window.new_subtitle_document() is False
+              and window.document is before_document
+              and len(window.document.cues) == 1,
+              len(window.document.cues))
+        window._confirm_discard = saved_confirm
+        window.document.cues = []
+        window._refresh_all()
+        window.dirty = False
+
+        host = _LiveKino(project, media_path)
+        window.kino = host
+        check("连接 live 宿主", window._connect(quiet=True), window.host_ctx)
+        check("在线新建成功", window.new_subtitle_document() is True, "")
+        binding = projectbind.host_binding(project, "新闻工程", "主时间线")
+        a_path = os.path.join(folder, "新闻.titlefx.json")
+        check("在线新建绑定宿主并落盘旧命名",
+              window.document.path == a_path
+              and window.document.host == binding
+              and window.document.source == "timeline"
+              and os.path.isfile(a_path) and window.dirty is False,
+              (window.document.path, window.document.host))
+        check("在线新建自动同步音频",
+              window.wave.samples is not None
+              and window.document.media
+              and os.path.isfile(window.document.media)
+              and window.frame_count == 50,
+              (window.wave.samples is not None, window.document.media,
+               window.frame_count))
+        check("在线新建保留偏好且不含旧句",
+              window.document.style == "variety"
+              and window.document.mode == "clips"
+              and window.document.cues == [], window.document.cues)
+        check("在线新建后撤销栈为空",
+              window._undo == [] and window._redo == [], len(window._undo))
+
+        window.document.cues = [docmod.Cue(uid=1, start=0, end=25, text="主时间线句")]
+        window._refresh_all()
+        window.dirty = True
+        window.save_document()
+        a_bytes = open(a_path, "rb").read()
+        saved_choose = window._choose_existing_document
+        prompt_seen = []
+        window._choose_existing_document = \
+            lambda matches: prompt_seen.append([m["path"] for m in matches]) or "copy"
+        check("同时间线再次新建可选建副本",
+              window.new_subtitle_document() is True
+              and window.document.path == os.path.join(folder, "新闻 (2).titlefx.json")
+              and prompt_seen and a_path in prompt_seen[0],
+              (window.document.path, prompt_seen))
+        copy_path = window.document.path
+        window._choose_existing_document = saved_choose
+        if os.path.isfile(copy_path):
+            os.remove(copy_path)
+
+        host.timelines = 2
+        host.timeline = "时间线2"
+        window._poll_host()
+        application.processEvents()
+        check("宿主切换第一次轮询不误报",
+              not window.host_banner.isVisible() and window._host_seen_count == 1,
+              (window.host_banner.isVisible(), window._host_seen_count))
+        window._poll_host()
+        application.processEvents()
+        check("宿主切时间线出现非模态切换条",
+              window.host_banner.isVisible()
+              and "时间线2" in window.host_banner_label.text()
+              and window.host_banner_open.isHidden()
+              and window.host_banner_new.text() == "新建字幕文档",
+              (window.host_banner_label.text(),
+               window.host_banner_open.isHidden(),
+               window.host_banner_new.text()))
+        window.host_banner_new.click()
+        application.processEvents()
+        t2_path = os.path.join(folder, "新闻.时间线2.titlefx.json")
+        check("切换条新建使用时间线后缀且隔离旧 sidecar",
+              window.document.path == t2_path
+              and window.document.host.get("timeline") == "时间线2"
+              and os.path.isfile(t2_path)
+              and open(a_path, "rb").read() == a_bytes
+              and not window.host_banner.isVisible(),
+              (window.document.path, window.document.host,
+               window.host_banner.isVisible()))
+        window.document.cues = [docmod.Cue(uid=3, start=0, end=25, text="时间线2句")]
+        window._refresh_all()
+        window.dirty = True
+        window.save_document()
+
+        host.timeline = "主时间线"
+        window._poll_host()
+        window._poll_host()
+        application.processEvents()
+        check("切回已有文档的时间线时可打开已有",
+              window.host_banner.isVisible()
+              and not window.host_banner_open.isHidden()
+              and "新闻.titlefx.json" in window.host_banner_open.text()
+              and window.host_banner_new.text() == "新建副本",
+              (window.host_banner_open.isHidden(),
+               window.host_banner_open.text(),
+               window.host_banner_new.text()))
+        window.host_banner_open.click()
+        application.processEvents()
+        check("打开已有文档恢复主时间线内容",
+              window.document.path == a_path
+              and window.document.host == binding
+              and [cue.text for cue in window.document.cues] == ["主时间线句"]
+              and window._undo == [] and window.lens == "timing"
+              and window.view_filter == "cue"
+              and not window.dirty and not window.host_banner.isVisible(),
+              ([cue.text for cue in window.document.cues],
+               window.document.path, window.dirty,
+               window.host_banner.isVisible()))
+    finally:
+        timeline.mix = saved_mix
+        if saved_data is None:
+            os.environ.pop("TITLEFX_DATA_DIR", None)
+        else:
+            os.environ["TITLEFX_DATA_DIR"] = saved_data
+        if window is not None:
+            window.dirty = False
+            window.close()
+            application.processEvents()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_host_switch_guards():
+    print("宿主切换：同步/发布/打开守卫")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if np is None:
+        print("  skip  缺 numpy，跳过时间线合成")
+        return
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+    except Exception:
+        print("  skip  没装 PySide6")
+        return
+    import shutil
+    from titlefx_timing import projectbind
+    from titlefx_timing.ui import MainWindow
+
+    application = QApplication.instance() or QApplication([])
+    folder = tempfile.mkdtemp(prefix="titlefx-guard-")
+    data_dir = os.path.join(folder, "data")
+    saved_data = os.environ.get("TITLEFX_DATA_DIR")
+    os.environ["TITLEFX_DATA_DIR"] = data_dir
+    project_a = os.path.join(folder, "工程A.kkproj")
+    project_b = os.path.join(folder, "工程B.kkproj")
+    media_path = os.path.join(folder, "素材.wav")
+    for path in (project_a, project_b):
+        open(path, "w", encoding="utf-8").write("x")
+    open(media_path, "wb").write(b"x")
+    saved_mix = timeline.mix
+    timeline.mix = lambda cut, rate=timeline.MIX_RATE, decode=None, progress=None: \
+        np.zeros(1600, dtype="float32")
+    saved_warning = QMessageBox.warning
+    saved_publish = publish.publish
+    window = None
+    try:
+        window = MainWindow()
+        window.show()
+        application.processEvents()
+        host = _LiveKino(project_a, media_path, name="工程A")
+        window.kino = host
+        window._connect(quiet=True)
+        window.new_subtitle_document()
+        window.document.cues = [docmod.Cue(uid=1, start=0, end=25, text="A句")]
+        window._refresh_all()
+        window.dirty = True
+        window.save_document()
+        a_path = window.document.path
+        a_bytes = open(a_path, "rb").read()
+
+        host.project_path = project_b
+        host.name = "工程B"
+        saved_ask = window._ask_host_mismatch
+        window._ask_host_mismatch = lambda identity, conflict="": "cancel"
+        before = (window.document.path, window.document.host,
+                  [cue.text for cue in window.document.cues])
+        check("跨工程同步被守卫拦截",
+              window.take_timeline(quiet=True) is False
+              and (window.document.path, window.document.host,
+                   [cue.text for cue in window.document.cues]) == before
+              and open(a_path, "rb").read() == a_bytes,
+              window.document.host)
+
+        warnings = []
+        published = []
+        QMessageBox.warning = lambda *args, **kwargs: warnings.append(args) or QMessageBox.Ok
+        publish.publish = lambda *args, **kwargs: published.append(1)
+        try:
+            window.do_publish()
+        finally:
+            QMessageBox.warning = saved_warning
+            publish.publish = saved_publish
+        check("跨工程发布被守卫取消且不发命令",
+              not published and any("宿主工程不一致" in str(args[1])
+                                    for args in warnings)
+              and open(a_path, "rb").read() == a_bytes,
+              warnings)
+
+        window._ask_host_mismatch = lambda identity, conflict="": "new"
+        saved_confirm = window._confirm_discard
+        window._confirm_discard = lambda: True
+        check("跨工程同步选新建得到 B 绑定文档",
+              window.take_timeline(quiet=True) is True
+              and window.document.host.get("path")
+              == os.path.normpath(os.path.abspath(project_b))
+              and window.document.path
+              == os.path.join(folder, "工程B.titlefx.json")
+              and os.path.isfile(window.document.path),
+              (window.document.path, window.document.host))
+        check("新建 B 文档后 A sidecar 逐字节未变",
+              open(a_path, "rb").read() == a_bytes, a_path)
+        window._confirm_discard = saved_confirm
+        window._ask_host_mismatch = saved_ask
+
+        stale = docmod.Document(
+            fps=25.0, source="timeline", media="",
+            host=projectbind.host_binding(project_a, "工程A", "主时间线"),
+            cues=[docmod.Cue(uid=1, start=0, end=25, text="旧工程句")])
+        stale_path = os.path.join(folder, "迁移文档.titlefx.json")
+        stale.save(stale_path)
+        recorded = []
+        saved_take = window.take_timeline
+        window.take_timeline = lambda quiet=False, cut=None: recorded.append(quiet) or True
+        ok = window._open_document_path(stale_path, confirm=False, prepare=True)
+        check("打开跨工程文档不自动同步当前宿主音频",
+              ok and window.document.path == stale_path
+              and window.document.host.get("path")
+              == os.path.normpath(os.path.abspath(project_a))
+              and recorded == [],
+              (window.document.path, recorded))
+        check("打开跨工程文档显示切换提示",
+              window.host_banner.isVisible()
+              and "工程B" in window.host_banner_label.text()
+              and "工程A" in window.host_banner_label.text(),
+              (window.host_banner.isVisible(),
+               window.host_banner_label.text()))
+
+        host.project_path = project_a
+        host.name = "工程A"
+        host.timeline = "主时间线"
+        host.timelines = 2
+        legacy = docmod.Document(
+            fps=25.0, source="timeline", media="",
+            cues=[docmod.Cue(uid=1, start=0, end=25, text="旧无绑定句")])
+        legacy_path = os.path.join(folder, "旧无绑定.titlefx.json")
+        legacy.save(legacy_path)
+        saved_legacy = window._choose_legacy_binding
+        window._choose_legacy_binding = lambda identity: "keep"
+        window._open_document_path(legacy_path, confirm=False, prepare=True)
+        check("多时间线旧文档保持未绑定",
+              window.document.host == {} and recorded == [],
+              (window.document.host, recorded))
+        window._choose_legacy_binding = lambda identity: "bind"
+        window._open_document_path(legacy_path, confirm=False, prepare=True)
+        check("多时间线旧文档可绑定当前时间线",
+              window.document.host.get("path")
+              == os.path.normpath(os.path.abspath(project_a))
+              and window.document.host.get("timeline") == "主时间线"
+              and len(recorded) == 1,
+              (window.document.host, recorded))
+        window._choose_legacy_binding = saved_legacy
+        window.take_timeline = saved_take
+    finally:
+        timeline.mix = saved_mix
+        QMessageBox.warning = saved_warning
+        publish.publish = saved_publish
+        if saved_data is None:
+            os.environ.pop("TITLEFX_DATA_DIR", None)
+        else:
+            os.environ["TITLEFX_DATA_DIR"] = saved_data
+        if window is not None:
+            window.dirty = False
+            window.close()
+            application.processEvents()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_paths_and_windows():
     print("用户目录：Linux / Windows")
     from titlefx_timing import paths, rules as rulemod, settings
@@ -7481,6 +8031,9 @@ def main():
     test_copy_style()
     test_snippet_library()
     test_snippet_dialog()
+    test_projectbind()
+    test_new_subtitle_document()
+    test_host_switch_guards()
     test_manuscript_dialog()
     test_incremental_update()
     test_tidy_runs()

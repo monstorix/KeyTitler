@@ -498,6 +498,20 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
   `_adopt_document` workspace reset; when live, bind and sync audio only (never auto take over titles); add a non-modal
   host-switch bar (Open existing / New / Later) plus sync/open/publish/save guards and a pure `projectbind.py` module
   (~+500 lines; publish/templates/snippets untouched).
+- 2026-12-22 new subtitle document and host-switch implementation (`docs/new-subtitle-document-assessment.md §7`, P0+P1):
+  added `projectbind.py` (binding normalization, single/multi-timeline sidecar naming/sanitizing/unique suffix,
+  moved-directory sibling fallback, sibling candidate scan); optional `Document.host` block (omitted when empty,
+  legacy documents load unbound); `timeline.Timeline.name / active_timeline`. File menu top now has
+  "New Subtitle Document…" (`Ctrl+Shift+N`, listed in shortcut sheet, no toolbar button), with a unified
+  `_adopt_document` resetting document/undo/selection/inline edit/preview/view while carrying preference whitelist;
+  when live it binds the current host, syncs audio only and saves (never auto take over titles), and prompts
+  open/copy/cancel if the timeline already has a document. `_poll_host` detects project/timeline switches after two
+  consecutive polls and shows a non-modal bar (Open Existing / New Copy / Not Now); `take_timeline`,
+  `sync_timeline`, `open_document` and `do_publish` guard binding mismatches and stale cuts, and
+  `_audio_cache_path` keys by document/binding. Legacy unbound documents with multi-timeline hosts prompt to bind,
+  save as timeline document or stay unbound. Publish/templates/snippets/plugin contracts untouched; new
+  `test_projectbind / test_new_subtitle_document / test_host_switch_guards` (+46 assertions), self-tests
+  1199→**1245** all green; `en.json` gains 39 new entries (original key order preserved, new keys appended).
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
   - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `DARK_PAGE_QSS / DARK_CHROME_QSS / DARK_MENU_QSS`, `rail / inspector_panel / timeline_page`, `params_page` (hidden by default, shown with Document Settings), `begin_cue_run / _show_cue_list_compact / edit_current_text`, `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`, `zoom_to_selection`, `_assign_icon / _refresh_icons / _refresh_theme / _theme_changed / theme_box`, `_inspector_toggled / _hide_inspector_by_user / _inspector_auto / _cue_running`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `context_label / _update_context_strip / _pending_bottom`, `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`, `insert_type_menu / _fill_card_template_menu / card_fields_button`, `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`, `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed / _reset_slot_defaults / _update_slot_summary`, `open_document_settings / act_document_settings`;

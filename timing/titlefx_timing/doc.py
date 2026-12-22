@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import paths as pathmod
+from . import projectbind
 from . import rules as rulemod
 from . import template as tplmod
 
@@ -244,6 +245,7 @@ class Card:
 @dataclass
 class Document:
     path: str = ""
+    host: dict = field(default_factory=dict)  # 可选宿主绑定：{project, path, timeline}
     fps: float = 25.0
     anchor: int = 0                 # 发布偏移：文档 0 帧 → 时间线的第几帧
     anchor_published: int = -1      # 上次发布用的锚点；-1=没发布过，锚点变了要整体重建
@@ -341,6 +343,10 @@ class Document:
                 "hidden_columns": list(self.hidden_columns),
                 "retired": list(self.retired),
                 "cues": [cue.to_json() for cue in self.cues]}
+        if self.host:
+            host = projectbind.normalize_binding(self.host)
+            if host:
+                data["host"] = host
         if self.segments:
             data["segments"] = [segment.to_json() for segment in self.segments]
         if self.lane_slots:
@@ -369,6 +375,7 @@ class Document:
                                    if data.get("anchor_published") is not None else -1)
         doc.source = data.get("source") or "file"
         doc.media = data.get("media") or ""
+        doc.host = projectbind.normalize_binding(data.get("host") or {})
         doc.preset = data.get("preset") or "text_title"
         doc.style = data.get("style") or "broadcast"
         doc.language = data.get("language") or "zh-Hans"

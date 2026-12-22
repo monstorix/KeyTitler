@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from .i18n import T
 
+import copy
 import hashlib
 import os
 import shutil
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpin
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import build_label, checkup, doc as docmod
-from . import hostctx, i18n, paths, settings, theme
+from . import hostctx, i18n, paths, projectbind, settings, theme
 from . import manuscript, media, publish, rundown, segmentation, snippet as snippetmod, timeline
 from . import template as tplmod
 from .audio import Player
@@ -709,6 +710,16 @@ class MainWindow(QMainWindow):
         self.host_ctx = {}
         self.host_fps = 0.0
         self._host_failures = 0
+        self._host_project_path = ""
+        self._host_timelines = 0
+        self._host_identity = None
+        self._host_seen_key = None
+        self._host_seen_count = 0
+        self._host_pending = None
+        self._host_pending_matches: list = []
+        self._host_dismissed = ""
+        self._host_poll_ticks = 0
+        self._switching_document = False
         self._suppress_follow_seek = False
         self._rundown_dialog = None
         self._current_segment_id = None
@@ -757,6 +768,11 @@ class MainWindow(QMainWindow):
         self.act_media.triggered.connect(self.open_media)
         self.act_open = QAction(T("打开文档…"), self)
         self.act_open.triggered.connect(self.open_document)
+        self.act_new_document = QAction(T("新建字幕文档…"), self)
+        self.act_new_document.setShortcut(QKeySequence("Ctrl+Shift+N"))
+        self.act_new_document.setToolTip(T("新建字幕文档并绑定当前宿主时间线"))
+        self.act_new_document.triggered.connect(self.new_subtitle_document)
+        self.addAction(self.act_new_document)
         self.act_save = QAction(T("保存"), self)
         self.act_save.setShortcut(QKeySequence.Save)
         self.act_save.triggered.connect(lambda: self.save_document())
@@ -828,6 +844,7 @@ class MainWindow(QMainWindow):
             self.act_sync: ("view-refresh", "document-open-recent"),
             self.act_media: ("document-open",),
             self.act_open: ("document-open-recent", "document-open"),
+            self.act_new_document: ("document-new", "document-save-as"),
             self.act_save: ("document-save",),
             self.act_undo: ("edit-undo",),
             self.act_redo: ("edit-redo",),
@@ -1091,6 +1108,8 @@ class MainWindow(QMainWindow):
         menus = self.menuBar()
         menus.setAttribute(Qt.WA_StyledBackground, True)
         file_menu = menus.addMenu(T("文件"))
+        file_menu.addAction(self.act_new_document)
+        file_menu.addSeparator()
         file_menu.addAction(self.act_sync)
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
@@ -2321,6 +2340,30 @@ class MainWindow(QMainWindow):
         box = QVBoxLayout(page)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
+        self.host_banner = QFrame(page)
+        self.host_banner.setObjectName("host_banner")
+        self.host_banner.setAttribute(Qt.WA_StyledBackground, True)
+        banner_row = QHBoxLayout(self.host_banner)
+        banner_row.setContentsMargins(8, 4, 8, 4)
+        banner_row.setSpacing(6)
+        self.host_banner_label = QLabel("", self.host_banner)
+        self.host_banner_label.setWordWrap(True)
+        banner_row.addWidget(self.host_banner_label, 1)
+        self.host_banner_open = QPushButton(T("打开已有文档"), self.host_banner)
+        self.host_banner_open.setToolTip(T("打开当前宿主时间线已有的字幕文档"))
+        self.host_banner_open.clicked.connect(self._host_banner_open_clicked)
+        banner_row.addWidget(self.host_banner_open)
+        self.host_banner_new = QPushButton(T("新建字幕文档"), self.host_banner)
+        self.host_banner_new.setToolTip(T("为当前宿主时间线新建一个字幕文档"))
+        self.host_banner_new.clicked.connect(lambda _checked=False: self._host_banner_new_clicked())
+        banner_row.addWidget(self.host_banner_new)
+        self.host_banner_later = QPushButton(T("暂不切换"), self.host_banner)
+        self.host_banner_later.setToolTip(T("保持当前字幕文档；同步或发布前会再次检查"))
+        self.host_banner_later.clicked.connect(self._host_banner_later_clicked)
+        banner_row.addWidget(self.host_banner_later)
+        self.host_banner.hide()
+        self._style_host_banner()
+        box.addWidget(self.host_banner)
         bar = QHBoxLayout()
         self.play_button = QPushButton(T("播放 (空格)"), page)
         self._icon_play = themed_icon("media-playback-start")
@@ -2403,17 +2446,68 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
     # ------------------------------------------------------------------ 文档
-    def _new_document(self, path: str) -> None:
-        self.document = docmod.Document(path=path, media=self.document.media,
-                                        fps=self.document.fps)
-        self.document.language = "zh-Hans"
-        docmod.apply_language(self.document.language)
-        self.document.cue_max_chars = docmod.cue_max_for_language(self.document.language)
-        self._refresh_all()
+    _PREFERENCE_FIELDS = (
+        "language", "style", "mode", "block_max", "lanes", "lane_slots",
+        "card_lanes", "cue_max_chars", "cue_default_seconds", "gap_frames",
+        "snap_lead", "snap_window_ms", "qc_cps", "qc_line_chars", "qc_max_lines",
+        "clean_punctuation", "latency_ms", "markers", "save_after",
+    )
+
+    def _fresh_document(self, binding: dict | None = None, fps: float | None = None):
+        """新建空白文档：内容与发布状态清零，沿用当前文档的工作偏好白名单。"""
+        previous = self.document
+        document = docmod.Document()
+        for name in self._PREFERENCE_FIELDS:
+            if hasattr(previous, name):
+                setattr(document, name, copy.deepcopy(getattr(previous, name)))
+        if fps is not None:
+            document.fps = float(fps)
+        document.host = projectbind.normalize_binding(binding or {})
+        return document
+
+    def _adopt_document(self, document) -> None:
+        """切换文档的统一入口：不跨文档保留选中、撤销、内联编辑与视图状态。"""
+        if hasattr(self, "player"):
+            self.player.stop()
+            self.player.set_source("")
+        self._close_inline_edit(commit=False)
+        self.document = document
+        docmod.apply_language(document.language)
+        self._fill_kind_box()
+        self.current = -1
+        self.current_card = -1
+        self.current_external = -1
+        self._gap_hold = False
+        self._edge_drag = None
+        self._cue_running = False
+        self._pending_bottom = None
+        self._external = []
+        self._rows = []
+        self._row_of_cue = {}
+        self._row_of_card = {}
+        self._row_of_external = {}
+        self._external_scan_at = 0.0
+        self._current_segment_id = None
+        self._undo.clear()
+        self._redo.clear()
         self.dirty = False
+        self.frame_count = 0
+        self._host_pending = None
+        self._host_pending_matches = []
+        self._host_dismissed = ""
+        if hasattr(self, "wave"):
+            self.wave.set_media(None, media.RATE, 0.0, "")
+            self.wave.set_document(document)
+        if hasattr(self, "lane_timeline"):
+            self.lane_timeline.set_media_duration(0.0)
+        if hasattr(self, "table"):
+            self.table.clearSelection()
+        self.set_lens("timing")
+        self._refresh_all()
+        self._refresh_host_banner()
 
     def _confirm_discard(self) -> bool:
-        """换文档/关窗前确认：有改动就先问，别静默丢掉。"""
+        """换文档/关窗前确认：有改动就先问，不静默丢掉。"""
         if not self.dirty:
             return True
         answer = QMessageBox.question(self, T("未保存"), T("文档有未保存的更改，是否保存？"),
@@ -2424,6 +2518,201 @@ class MainWindow(QMainWindow):
             return bool(self.save_document())
         return True
 
+    def _host_binding_label(self, binding) -> str:
+        data = projectbind.normalize_binding(binding or {})
+        project = data.get("project") or os.path.basename(data.get("path") or "") or T("未命名")
+        return T("%s · %s") % (project, data.get("timeline") or T("未指定"))
+
+    def _choose_existing_document(self, matches) -> str:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(T("已有字幕文档"))
+        box.setText(T("当前宿主时间线已有字幕文档「%s」。\n打开已有文档，还是新建一份副本？")
+                    % os.path.basename(matches[0]["path"]))
+        open_button = box.addButton(T("打开已有文档"), QMessageBox.AcceptRole)
+        copy_button = box.addButton(T("新建副本"), QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(open_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is open_button:
+            return "open"
+        if clicked is copy_button:
+            return "copy"
+        return "cancel"
+
+    def _choose_legacy_binding(self, identity) -> str:
+        binding = (identity or {}).get("binding") or {}
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(T("绑定旧字幕文档"))
+        box.setText(T("宿主当前有多条时间线，旧字幕文档没有绑定记录。\n当前活动时间线为「%s」。")
+                    % (identity.get("timeline") or binding.get("timeline") or T("未指定")))
+        bind_button = box.addButton(T("绑定到当前时间线"), QMessageBox.AcceptRole)
+        save_button = box.addButton(T("另存为时间线文档"), QMessageBox.ActionRole)
+        keep_button = box.addButton(T("保持未绑定"), QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(bind_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is bind_button:
+            return "bind"
+        if clicked is save_button:
+            return "save_as"
+        if clicked is keep_button:
+            return "keep"
+        return "keep"
+
+    def _ask_host_mismatch(self, identity, conflict: str = "") -> str:
+        current = (identity or {}).get("binding") or {}
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(T("宿主工程不一致"))
+        box.setText(T("当前字幕文档属于「%s」，宿主当前为「%s」。\n\n新建字幕文档，或另存副本后继续？")
+                    % (self._host_binding_label(self.document.host),
+                       self._host_binding_label(current)))
+        new_button = box.addButton(T("新建字幕文档"), QMessageBox.AcceptRole)
+        copy_button = box.addButton(T("另存副本后继续"), QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(new_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is new_button:
+            return "new"
+        if clicked is copy_button:
+            return "copy"
+        return "cancel"
+
+    def _create_blank_document(self) -> bool:
+        document = self._fresh_document(binding={}, fps=docmod.Document().fps)
+        document.source = "file"
+        self._adopt_document(document)
+        self._update_title()
+        self.statusBar().showMessage(T("已新建未绑定字幕文档；打开媒体或连接宿主后从时间线同步"))
+        return True
+
+    def new_subtitle_document(self) -> bool:
+        """文件 → 新建字幕文档：重置工作区并绑定当前宿主时间线。"""
+        return self._new_subtitle_document(offer_existing=True)
+
+    def _new_subtitle_document(self, offer_existing: bool = True) -> bool:
+        if self._switching_document:
+            return False
+        self._switching_document = True
+        try:
+            if not self._confirm_discard():
+                return False
+            identity = self._fresh_host_identity()
+            if identity:
+                return self._create_host_document(identity, sync=True,
+                                                  offer_existing=offer_existing)
+            return self._create_blank_document()
+        finally:
+            self._switching_document = False
+
+    def _host_banner_new_clicked(self) -> None:
+        self._new_subtitle_document(offer_existing=False)
+
+    def _create_host_document(self, identity, sync: bool = True,
+                              offer_existing: bool = False) -> bool:
+        binding = projectbind.normalize_binding((identity or {}).get("binding") or {})
+        if not binding:
+            return self._create_blank_document() if sync else False
+        path = binding.get("path") or ""
+        timeline_name = identity.get("timeline") or binding.get("timeline") or ""
+        timelines = self._host_timelines or 1
+        matches = []
+        if offer_existing and path:
+            matches = self._matching_host_docs(identity, exclude="")
+            if not matches and timelines <= 1:
+                legacy = projectbind.legacy_sidecar(path)
+                if os.path.isfile(legacy) and not projectbind.read_host(legacy):
+                    matches = [{"path": legacy, "host": {}}]
+        if matches:
+            choice = self._choose_existing_document(matches)
+            if choice == "open":
+                return self._open_document_path(matches[0]["path"], confirm=False,
+                                                prepare=True)
+            if choice == "cancel":
+                return False
+        target = projectbind.sidecar_path(path, timeline_name, timelines) if path else ""
+        if target and os.path.exists(target):
+            target = projectbind.unique_sidecar(target)
+        fps = float(identity.get("fps") or self.host_fps or 25.0)
+        document = self._fresh_document(binding=binding, fps=fps)
+        document.path = target
+        document.source = "timeline"
+        self._adopt_document(document)
+        if not sync:
+            self._update_title()
+            return True
+        ok = self.take_timeline(quiet=True)
+        if ok:
+            return True
+        reason = self.statusBar().currentMessage()
+        if reason:
+            self.statusBar().showMessage(T("已新建字幕文档；%s") % reason)
+        else:
+            self.statusBar().showMessage(T("已新建字幕文档（未同步时间线音频）"))
+        return True
+
+    def _save_copy_for_host(self, identity) -> bool:
+        binding = projectbind.normalize_binding((identity or {}).get("binding") or {})
+        if not binding:
+            return False
+        default = projectbind.sidecar_path(
+            binding.get("path") or "",
+            (identity or {}).get("timeline") or binding.get("timeline") or "",
+            self._host_timelines or 1)
+        if not default:
+            default = self.document.path or docmod.default_doc_path(self.document.media)
+        path, _ = QFileDialog.getSaveFileName(self, T("另存字幕文档副本"), default,
+                                              "titlefx cues (*.titlefx.json)")
+        if not path:
+            return False
+        previous_host = copy.deepcopy(self.document.host)
+        self.document.host = binding
+        try:
+            saved = self.document.save(path)
+        except (OSError, ValueError) as error:
+            self.document.host = previous_host
+            QMessageBox.critical(self, T("保存失败"), "%s" % error)
+            return False
+        self.dirty = False
+        self._host_pending = None
+        self._host_pending_matches = []
+        self._refresh_host_banner()
+        self._update_title()
+        self.statusBar().showMessage(T("已另存副本 %s") % saved)
+        return True
+
+    def _guard_host_conflict(self, action: str = "") -> bool:
+        """已绑定文档与当前宿主不一致时，先让用户新建或另存副本。"""
+        if not self.document.host:
+            return True
+        identity = self._fresh_host_identity()
+        if not identity:
+            return True
+        if not projectbind.mismatch(self.document.host, identity.get("binding") or {}):
+            return True
+        choice = self._ask_host_mismatch(identity)
+        if choice == "new":
+            if not self._confirm_discard():
+                return False
+            return self._create_host_document(identity, sync=False, offer_existing=False)
+        if choice == "copy":
+            return self._save_copy_for_host(identity)
+        self.statusBar().showMessage(T("操作已取消：当前字幕文档与宿主工程/时间线不一致"), 4000)
+        return False
+
+    def _load_cached_media_or_message(self, document) -> None:
+        path = document.media
+        if path and os.path.isfile(path) and hasattr(self, "wave"):
+            self._load_media(path, set_source=False)
+            return
+        if hasattr(self, "preview"):
+            self.preview.set_message(T("文档绑定的宿主时间线尚未同步音频；请执行「从时间线同步…」"))
+
     def open_document(self) -> None:
         if not self._confirm_discard():
             return
@@ -2431,26 +2720,90 @@ class MainWindow(QMainWindow):
                                               "titlefx cues (*.titlefx.json);;JSON (*.json)")
         if not path:
             return
+        self._open_document_path(path, confirm=False, prepare=True)
+
+    def _open_document_path(self, path: str, confirm: bool = True,
+                            prepare: bool = True) -> bool:
+        if confirm and not self._confirm_discard():
+            return False
         try:
-            self.document = docmod.Document.load(path)
+            document = docmod.Document.load(path)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, T("打不开"), "%s" % error)
-            return
-        self._undo.clear()      # 换文档了，不跨文档撤销
-        self._redo.clear()
-        docmod.apply_language(self.document.language)
-        self._fill_kind_box()
-        if self.document.api.get("id"):
-            self.check_manuscript(quiet=True)
-        if self.document.source == "timeline":
-            if self._connect(quiet=True):
-                self.take_timeline(quiet=True)
-            elif self.document.media and os.path.isfile(self.document.media):
-                self._load_media(self.document.media, set_source=False)
-        elif self.document.media:
-            self._load_media(self.document.media, set_source=False)
+            return False
+        self._adopt_document(document)
+        note = self._prepare_opened_document(document) if prepare else ""
         self._refresh_all()
-        self.statusBar().showMessage(T("已打开 %s") % path)
+        message = T("已打开 %s") % path
+        if note:
+            message += "；" + note
+        self.statusBar().showMessage(message)
+        return True
+
+    def _prepare_opened_document(self, document) -> str:
+        if document.api.get("id"):
+            self.check_manuscript(quiet=True)
+        if document.source != "timeline":
+            if document.media:
+                self._load_media(document.media, set_source=False)
+            return ""
+        if not hostctx.is_live(self.host_ctx or {}):
+            self._connect(quiet=True)
+        identity = self._fresh_host_identity()
+        if not identity:
+            self._load_cached_media_or_message(document)
+            return ""
+        binding = identity.get("binding") or {}
+        if projectbind.is_moved_binding(document.host, binding, document.path):
+            document.host = projectbind.normalize_binding(binding)
+            self.dirty = True
+        conflict = projectbind.mismatch(document.host, binding)
+        if conflict:
+            self._host_pending = identity
+            self._host_pending_matches = self._matching_host_docs(
+                identity, exclude=document.path)
+            self._host_dismissed = ""
+            self._refresh_host_banner()
+            self._load_cached_media_or_message(document)
+            return T("宿主当前为「%s」，文档属于「%s」；未自动同步时间线音频") % (
+                self._host_binding_label(binding),
+                self._host_binding_label(document.host))
+        if not document.host:
+            timelines = self._host_timelines or 1
+            if timelines > 1:
+                choice = self._choose_legacy_binding(identity)
+                if choice == "keep":
+                    self._load_cached_media_or_message(document)
+                    return ""
+                if choice == "save_as":
+                    target = projectbind.sidecar_path(
+                        binding.get("path") or "",
+                        identity.get("timeline") or binding.get("timeline") or "",
+                        timelines)
+                    path, _ = QFileDialog.getSaveFileName(
+                        self, T("另存为时间线文档"), target,
+                        "titlefx cues (*.titlefx.json)")
+                    if not path:
+                        self._load_cached_media_or_message(document)
+                        return ""
+                    document.host = projectbind.normalize_binding(binding)
+                    document.path = path
+                    try:
+                        document.save(path)
+                    except OSError as error:
+                        QMessageBox.critical(self, T("保存失败"), "%s" % error)
+                        document.host = {}
+                        self._load_cached_media_or_message(document)
+                        return ""
+                    self.dirty = False
+                    self._refresh_all()
+                else:
+                    document.host = projectbind.normalize_binding(binding)
+                    self.dirty = True
+                    self._refresh_all()
+        if not self.take_timeline(quiet=True):
+            self._load_cached_media_or_message(document)
+        return ""
 
     def save_document(self, ask: bool = False) -> str:
         path = self.document.path
@@ -2502,10 +2855,18 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 粗剪
     def _audio_cache_path(self) -> str:
-        """时间线音频落在用户缓存目录：文档保存后仍能重新打开。"""
+        """时间线音频落在用户缓存目录：按文档路径/宿主绑定唯一化，避免串用。"""
         folder = os.path.join(paths.data_dir(), "audio")
         os.makedirs(folder, exist_ok=True)
-        key = self.document.path or "untitled"
+        if self.document.path:
+            key = self.document.path
+        else:
+            binding = projectbind.normalize_binding(self.document.host or {})
+            if binding:
+                key = "|".join((binding.get("path") or binding.get("project") or "",
+                                binding.get("timeline") or ""))
+            else:
+                key = "untitled:%d" % id(self.document)
         digest = hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:12]
         return os.path.join(folder, "cut-%s.wav" % digest)
 
@@ -2552,6 +2913,38 @@ class MainWindow(QMainWindow):
             except KinoError as error:
                 QMessageBox.critical(self, T("读不了工程"), error.message)
                 return False
+        timeline_name = str((self.host_ctx or {}).get("timeline")
+                            or getattr(cut, "active_timeline", "") or "")
+        if hostctx.is_live(self.host_ctx or {}):
+            # 对话框期间宿主可能已切换：以当前 project.info 为准，不把旧 cut.path 当绑定。
+            self._refresh_host_project_path()
+            if not self._host_project_path and cut.path:
+                self._host_project_path = cut.path
+            if not self._host_timelines and getattr(cut, "timelines", 0):
+                self._host_timelines = int(cut.timelines)
+        else:
+            if cut.path:
+                self._host_project_path = cut.path
+            if getattr(cut, "timelines", 0):
+                self._host_timelines = int(cut.timelines)
+        if hostctx.is_live(self.host_ctx or {}):
+            stale_cut = bool(
+                (cut.path and self._host_project_path
+                 and projectbind.path_key(cut.path) != projectbind.path_key(self._host_project_path))
+                or (timeline_name and getattr(cut, "active_timeline", "")
+                    and timeline_name.strip().casefold()
+                    != str(cut.active_timeline).strip().casefold()))
+            if stale_cut:
+                message = T("宿主工程或时间线已切换，本次同步已取消；请重新执行同步。")
+                self.statusBar().showMessage(message, 4000)
+                if not quiet:
+                    QMessageBox.warning(self, T("宿主已切换"), message)
+                return False
+        current = {}
+        if hostctx.is_live(self.host_ctx or {}):
+            current = self._host_identity_snapshot(timeline=timeline_name)
+            if current:
+                self._observe_host_identity(current, confirm=True)
         problem = timeline.compat_problem(cut)
         if problem:
             self.statusBar().showMessage(problem)
@@ -2562,6 +2955,27 @@ class MainWindow(QMainWindow):
         if not spans:
             self.statusBar().showMessage(T("粗剪中无可用音频片段（可能已静音、关闭或无音轨）"))
             return False
+        if self.document.host and hostctx.is_live(self.host_ctx or {}):
+            if not current:
+                current = self._fresh_host_identity()
+            if current and projectbind.mismatch(self.document.host,
+                                               current.get("binding") or {}):
+                if not self._guard_host_conflict("同步时间线"):
+                    return False
+                current = self._fresh_host_identity() or current
+        if hostctx.is_live(self.host_ctx or {}) and current:
+            host_binding = projectbind.normalize_binding(
+                current.get("binding") or {})
+            if not self.document.host:
+                self.document.host = host_binding
+            elif host_binding:
+                if not self.document.host.get("path") and host_binding.get("path"):
+                    self.document.host = host_binding
+                elif not self.document.host.get("timeline") and host_binding.get("timeline"):
+                    self.document.host = host_binding
+        elif not self.document.host and cut.path and timeline_name:
+            self.document.host = projectbind.host_binding(
+                cut.path, getattr(cut, "name", "") or "", timeline_name)
         if not self._adopt_fps(cut.fps):
             return False
 
@@ -2600,8 +3014,11 @@ class MainWindow(QMainWindow):
         self._update_title()
         note = "" if cut.timelines <= 1 else T("（工程含 %d 条时间线，仅读取当前活动时间线）") % cut.timelines
         if not self.document.path and cut.path:
-            base = cut.path[:-len(".kkproj")] if cut.path.endswith(".kkproj") else cut.path
-            self.document.path = base + ".titlefx.json"
+            target = projectbind.sidecar_path(cut.path, timeline_name, cut.timelines or 1)
+            if target and not os.path.exists(target):
+                self.document.path = target
+            elif target:
+                note += T("；目标字幕文档已存在，未自动保存")
         if self.document.path:
             try:
                 self.document.save()
@@ -2612,6 +3029,7 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._scan_external(cut.title_clips)
         self._update_timeline_actions()
+        self._refresh_host_banner()
         extra = (T("；可接管 %d 条宿主标题") % len(self._external)) if self._external else ""
         self.statusBar().showMessage(T("粗剪：%d 段音频，%.1f 秒，%g fps%s%s")
                                      % (len(spans), duration, cut.fps, note, extra))
@@ -2621,6 +3039,8 @@ class MainWindow(QMainWindow):
     def sync_timeline(self) -> None:
         """一个入口：声音/波形 + 可选接管标题；接管仍是显式勾选。"""
         if not self._connect():
+            return
+        if not self._guard_host_conflict("同步时间线"):
             return
         dialog = TimelineSyncDialog(self.kino, self.document, self)
         if dialog.exec() != QDialog.Accepted:
@@ -3113,6 +3533,11 @@ class MainWindow(QMainWindow):
         self._external = []
         if not getattr(self.kino, "connected", True):
             return
+        if self.document.host and hostctx.is_live(self.host_ctx or {}):
+            identity = self._host_identity_snapshot()
+            if identity and projectbind.mismatch(self.document.host,
+                                                identity.get("binding") or {}):
+                return
         try:
             self._external = publish.scan_tool_titles(
                 self.kino, self.document, candidates=candidates)
@@ -3738,6 +4163,7 @@ class MainWindow(QMainWindow):
     def _refresh_theme(self) -> None:
         """主题切换后：重取图标、重绘自绘控件、刷新状态色。"""
         self._refresh_icons()
+        self._style_host_banner()
         if hasattr(self, "wave"):
             self.wave._bg = None
             self.wave.update()
@@ -4244,7 +4670,7 @@ class MainWindow(QMainWindow):
             (T("粘贴文本…"), "Ctrl+Shift+V"),
             (T("合并下一句"), "Ctrl+J"),
         ]
-        actions = [self.act_save, self.act_undo, self.act_redo,
+        actions = [self.act_new_document, self.act_save, self.act_undo, self.act_redo,
                    self.act_insert_snippet, self.act_save_snippet,
                    self.act_publish, self.act_export, self.act_check,
                    self.act_snap_one, self.act_snap_all,
@@ -4607,6 +5033,8 @@ class MainWindow(QMainWindow):
         self._context_tick += 1
         if self._context_tick % 15 == 0:
             self._update_context_strip()
+            if self._host_pending is not None:
+                self._refresh_host_banner()
         label = T("暂停 (空格)") if self.player.playing else T("播放 (空格)")
         if self.play_button.text() != label:
             self.play_button.setText(label)
@@ -4881,12 +5309,209 @@ class MainWindow(QMainWindow):
         self._update_title()
 
     # ------------------------------------------------------------------ 发布
+    def _reset_host_tracking(self) -> None:
+        self._host_project_path = ""
+        self._host_timelines = 0
+        self._host_identity = None
+        self._host_seen_key = None
+        self._host_seen_count = 0
+        self._host_pending = None
+        self._host_pending_matches = []
+        self._host_dismissed = ""
+        self._host_poll_ticks = 0
+        self._refresh_host_banner()
+
+    def _host_session_sig(self, ctx: dict, fps: float = 0.0) -> tuple:
+        return (str((ctx or {}).get("project") or "").strip().casefold(),
+                str((ctx or {}).get("timeline") or "").strip().casefold(),
+                round(float(fps or 0.0), 3))
+
+    def _identity_session_sig(self, identity: dict) -> tuple:
+        return (str((identity or {}).get("name") or "").strip().casefold(),
+                str((identity or {}).get("timeline") or "").strip().casefold(),
+                round(float((identity or {}).get("fps") or 0.0), 3))
+
+    def _refresh_host_project_path(self) -> str:
+        if not hostctx.is_live(self.host_ctx or {}):
+            self._host_project_path = ""
+            self._host_timelines = 0
+            return ""
+        try:
+            info = self.kino.project_info()
+        except (KinoError, AttributeError, TypeError):
+            return self._host_project_path
+        if isinstance(info, dict):
+            self._host_project_path = str(info.get("path") or "")
+            timelines = info.get("timelines") or []
+            self._host_timelines = len(timelines) if isinstance(timelines, list) else 0
+        return self._host_project_path
+
+    def _host_identity_snapshot(self, ctx: dict | None = None, path: str | None = None,
+                                timeline: str | None = None) -> dict:
+        ctx = self.host_ctx if ctx is None else ctx
+        if not hostctx.is_live(ctx or {}):
+            return {}
+        project_path = self._host_project_path if path is None else path
+        timeline_name = str(timeline if timeline is not None
+                            else (ctx.get("timeline") or ""))
+        name = str(ctx.get("project") or "")
+        fps = float(ctx.get("fps") or self.host_fps or 0.0)
+        binding = projectbind.host_binding(project_path, name, timeline_name)
+        if not binding:
+            return {}
+        identity = projectbind.identity_from_binding(binding, name=name, fps=fps)
+        return identity if identity else {}
+
+    def _matching_host_docs(self, identity, exclude=None) -> list:
+        binding = (identity or {}).get("binding") or {}
+        path = binding.get("path") or ""
+        if not path:
+            return []
+        excluded = self.document.path if exclude is None else exclude
+        matches = projectbind.find_matching(
+            path, (identity or {}).get("name") or "",
+            (identity or {}).get("timeline") or "",
+            exclude=excluded)
+        if not matches and (self._host_timelines or 1) <= 1:
+            legacy = projectbind.legacy_sidecar(path)
+            if os.path.isfile(legacy) and (not excluded
+                                           or projectbind.path_key(legacy)
+                                           != projectbind.path_key(excluded)):
+                if not projectbind.read_host(legacy):
+                    matches = [{"path": legacy, "host": {}}]
+        return matches
+
+    def _fresh_host_identity(self) -> dict:
+        if not hostctx.is_live(self.host_ctx or {}):
+            return {}
+        self._refresh_host_project_path()
+        identity = self._host_identity_snapshot()
+        if not identity:
+            return {}
+        old = self._host_identity
+        if old is None or identity.get("key") != old.get("key"):
+            self._observe_host_identity(identity, confirm=True)
+        return identity
+
+    def _observe_host_identity(self, identity: dict, confirm: bool = False) -> None:
+        if not identity:
+            return
+        key = identity.get("key")
+        old = self._host_identity
+        if old is None:
+            self._host_identity = identity
+            self._host_seen_key = None
+            self._host_seen_count = 0
+            self._host_pending = None
+            self._host_pending_matches = []
+            self._host_dismissed = ""
+            if self.document.host and projectbind.mismatch(
+                    self.document.host, identity.get("binding") or {}):
+                self._host_pending = identity
+                self._host_pending_matches = self._matching_host_docs(identity)
+            self._refresh_host_banner()
+            return
+        if key == old.get("key"):
+            self._host_seen_key = None
+            self._host_seen_count = 0
+            if self._host_pending and self._host_pending.get("key") != key:
+                self._host_pending = None
+                self._host_pending_matches = []
+            self._refresh_host_banner()
+            return
+        if confirm:
+            ready = True
+        else:
+            if self._host_seen_key == key:
+                self._host_seen_count += 1
+            else:
+                self._host_seen_key = key
+                self._host_seen_count = 1
+            ready = self._host_seen_count >= 2
+        if not ready:
+            return
+        self._host_identity = identity
+        self._host_seen_key = None
+        self._host_seen_count = 0
+        if self._host_dismissed and self._host_dismissed != key:
+            self._host_dismissed = ""
+        if projectbind.matches(self.document.host or {}, identity.get("binding") or {}):
+            self._host_pending = None
+            self._host_pending_matches = []
+        else:
+            self._host_pending = identity
+            self._host_pending_matches = self._matching_host_docs(identity)
+        self._refresh_host_banner()
+
+    def _style_host_banner(self) -> None:
+        if not hasattr(self, "host_banner"):
+            return
+        colors = theme.colors()
+        self.host_banner.setStyleSheet(
+            "QFrame#host_banner { background: %s; border: 1px solid %s; border-radius: 4px; }"
+            % (colors.get("surface_hover", colors.get("surface", "#232a38")),
+               colors.get("border", "#2b3140")))
+
+    def _refresh_host_banner(self) -> None:
+        if not hasattr(self, "host_banner"):
+            return
+        pending = self._host_pending
+        if not pending or not hostctx.is_live(self.host_ctx or {}):
+            self.host_banner.hide()
+            return
+        if self._host_dismissed and self._host_dismissed == pending.get("key"):
+            self.host_banner.hide()
+            return
+        if projectbind.matches(self.document.host or {}, pending.get("binding") or {}):
+            self._host_pending = None
+            self._host_pending_matches = []
+            self.host_banner.hide()
+            return
+        if QApplication.activeModalWidget() not in (None, self) \
+                or self._inline_edit is not None:
+            return
+        binding = pending.get("binding") or {}
+        name = pending.get("name") or binding.get("project") or T("未命名工程")
+        timeline_name = pending.get("timeline") or binding.get("timeline") or T("未指定")
+        text = T("宿主已切换：工程「%s」· 时间线「%s」") % (name, timeline_name)
+        if self.document.host:
+            old = self.document.host
+            text += "\n" + T("当前字幕文档属于工程「%s」· 时间线「%s」") % (
+                old.get("project") or T("未命名"), old.get("timeline") or T("未指定"))
+        self.host_banner_label.setText(text)
+        matches = self._host_pending_matches
+        if matches:
+            self.host_banner_open.setText(T("打开已有文档（%s）")
+                                          % os.path.basename(matches[0]["path"]))
+            self.host_banner_open.show()
+            self.host_banner_new.setText(T("新建副本"))
+        else:
+            self.host_banner_open.hide()
+            self.host_banner_new.setText(T("新建字幕文档"))
+        self.host_banner.show()
+
+    def _host_banner_open_clicked(self) -> None:
+        matches = self._host_pending_matches
+        if not matches:
+            return
+        self._open_document_path(matches[0]["path"], confirm=True, prepare=True)
+
+    def _host_banner_later_clicked(self) -> None:
+        pending = self._host_pending
+        if pending and pending.get("key"):
+            self._host_dismissed = pending["key"]
+        if hasattr(self, "host_banner"):
+            self.host_banner.hide()
+        self.statusBar().showMessage(
+            T("已暂不切换；同步或发布前会再次检查宿主工程与时间线"), 4000)
+
     def _connect(self, quiet: bool = False) -> bool:
         ok, message = self.kino.connect()
         if not ok:
             self.kino_label.setText(T("○ 未连接"))
             self.host_ctx = {}
             self._host_timer.stop()
+            self._reset_host_tracking()
             self._update_host_label()
             if not quiet:
                 QMessageBox.information(self, T("无法连接 Kinoklip"), message)
@@ -4916,6 +5541,13 @@ class MainWindow(QMainWindow):
                                        " · %g fps" % fps if fps else "", suffix))
             self.host_ctx = hostctx.parse(session)
             self.host_fps = fps
+            if hostctx.is_live(self.host_ctx):
+                self._refresh_host_project_path()
+                identity = self._host_identity_snapshot()
+                if identity:
+                    self._observe_host_identity(identity, confirm=True)
+            else:
+                self._reset_host_tracking()
             self._update_host_label()
             if hostctx.is_live(self.host_ctx):
                 self._host_timer.start()
@@ -4925,6 +5557,7 @@ class MainWindow(QMainWindow):
             self.kino_label.setText(T("● 已连接"))
             self.host_ctx = {}
             self._host_timer.stop()
+            self._reset_host_tracking()
             self._update_host_label()
         return True
 
@@ -4940,6 +5573,7 @@ class MainWindow(QMainWindow):
             if self._host_failures >= 3:
                 self._host_timer.stop()
                 self.host_ctx = {}
+                self._reset_host_tracking()
                 self.act_locate_host.setEnabled(False)
                 self.act_new_host.setEnabled(False)
                 self.host_label.setText(T("宿主上下文不可用"))
@@ -4949,6 +5583,18 @@ class MainWindow(QMainWindow):
         self._update_host_label()
         if not hostctx.is_live(self.host_ctx):
             self._host_timer.stop()
+            self._reset_host_tracking()
+            return
+        self._host_poll_ticks += 1
+        old = self._host_identity
+        ctx = self.host_ctx or {}
+        fps = float(ctx.get("fps") or self.host_fps or 0.0)
+        if old is None or self._host_session_sig(ctx, fps) != self._identity_session_sig(old) \
+                or self._host_poll_ticks % 5 == 0:
+            self._refresh_host_project_path()
+        identity = self._host_identity_snapshot(ctx=ctx)
+        if identity:
+            self._observe_host_identity(identity)
 
     def _update_context_strip(self) -> None:
         """一眼看到任务、文档、宿主、时间线、段落、选中与发布范围。"""
@@ -5721,6 +6367,18 @@ class MainWindow(QMainWindow):
                 scope = "subtitle"
         if not self._connect():
             return
+        if hostctx.is_live(self.host_ctx or {}) and self.document.host:
+            identity = self._fresh_host_identity()
+            if identity and projectbind.mismatch(self.document.host,
+                                                identity.get("binding") or {}):
+                QMessageBox.warning(
+                    self, T("宿主工程不一致"),
+                    T("当前字幕文档属于「%s」，宿主当前为「%s」。\n\n发布已取消；请新建字幕文档或打开匹配的字幕文档。")
+                    % (self._host_binding_label(self.document.host),
+                       self._host_binding_label(identity.get("binding") or {})))
+                self.statusBar().showMessage(
+                    T("发布已取消：字幕文档与宿主工程/时间线不一致"), 4000)
+                return
         context = self.host_ctx or {}
         if hostctx.is_live(context) and context.get("unsaved"):
             answer = QMessageBox.question(

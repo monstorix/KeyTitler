@@ -605,6 +605,16 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   可选 `host` 字段，单时间线仍 `<工程>.titlefx.json`，多时间线 `<工程>.<时间线>.titlefx.json`）；文件菜单顶部
   `新建字幕文档…`（`Ctrl+Shift+N`）统一走 `_adopt_document` 重置工作区；在线时新文档自动仅同步音频、不接管标题；
   切换条`打开已有/新建/暂不切换`+ 同步/打开/发布/保存守卫 + `projectbind.py` 纯逻辑模块（约 +500 行增量，发布/模板/片段 0 改）。
+- 2026-12-22 新建字幕文档与宿主切换落地（`docs/new-subtitle-document-assessment.md §7`，P0+P1）：
+  新增 `projectbind.py`（绑定归一化/单多时间线命名/清洗/唯一后缀/搬目录同目录回退/同目录候选）；`Document.host`
+  可选块（空不写、旧文档未绑定）；`timeline.Timeline.name / active_timeline`。文件菜单顶部「新建字幕文档…」
+  （`Ctrl+Shift+N`，快捷键表同步，不占工具栏），统一 `_adopt_document` 重置文档/撤销/选中/内联编辑/预览/视图，
+  偏好按白名单沿用；在线自动绑定当前宿主、只同步音频并落盘（不接管标题），已有文档提示打开/副本/取消。
+  `_poll_host` 双次确认工程/时间线切换，非模态切换条「打开已有/新建副本/暂不切换」；`take_timeline` /
+  `sync_timeline` / `open_document` / `do_publish` 加绑定与过期 cut 守卫，`_audio_cache_path` 按文档/绑定唯一化；
+  多时间线旧文档提示绑定/另存时间线文档/保持未绑定。发布/模板/片段/插件零契约改动；新增
+  `test_projectbind / test_new_subtitle_document / test_host_switch_guards`（+46 断言），自检 1199→**1245** 全绿；
+  `en.json` 增补 39 条新文案（保留原键顺序，新键追加）。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、
