@@ -11,6 +11,7 @@ from .i18n import T
 
 import copy
 import hashlib
+import math
 import os
 import shutil
 import sys
@@ -119,11 +120,30 @@ class Waveform(QWidget):
         self._drag = None          # (cue index, "start"|"end")
         self._hover_edge = None
 
+    @staticmethod
+    def _safe_seconds(seconds) -> float:
+        try:
+            value = float(seconds)
+        except (TypeError, ValueError):
+            return 0.0
+        if not math.isfinite(value) or value < 0.0:
+            return 0.0
+        return value
+
     def set_media(self, samples, rate: int, duration_s: float, message: str = "") -> None:
-        self.samples, self.rate, self.duration_s = samples, rate, duration_s
+        try:
+            duration = float(duration_s)
+        except (TypeError, ValueError):
+            duration = 0.0
+        if not math.isfinite(duration) or duration < 0.0:
+            duration = 0.0
+        self.samples, self.rate, self.duration_s = samples, rate, duration
         self.message = message
         self.view_start = 0.0
         self.view_span = 0.0
+        # 换文档/换音频时旧走带位置不能带到新时长上（0 时长会放大成天文坐标）。
+        self.playhead_s = 0.0
+        self.cursor_s = 0.0
         self._bg = None
         self.update()
 
@@ -133,7 +153,7 @@ class Waveform(QWidget):
         self.update()
 
     def set_playhead(self, seconds: float) -> None:
-        seconds = max(0.0, seconds)
+        seconds = self._safe_seconds(seconds)
         if self.view_span > 0 and self.duration_s > 0:
             left = self._left()
             span = self._span()
@@ -145,7 +165,7 @@ class Waveform(QWidget):
         self.update()
 
     def set_cursor(self, seconds: float) -> None:
-        seconds = max(0.0, seconds)
+        seconds = self._safe_seconds(seconds)
         if abs(seconds - self.cursor_s) < 1e-4:
             return
         self.cursor_s = seconds
@@ -173,8 +193,16 @@ class Waveform(QWidget):
         return self._left() + max(0.0, min(1.0, x / width)) * self._span()
 
     def _s_to_x(self, seconds: float) -> float:
-        width = self.width()
-        return (seconds - self._left()) / self._span() * width
+        if self.duration_s <= 0:
+            return 0.0
+        span = self._span()
+        if span <= 0:
+            return 0.0
+        try:
+            value = (float(seconds) - self._left()) / span * max(0, self.width())
+        except (TypeError, ValueError, ZeroDivisionError):
+            return 0.0
+        return value if math.isfinite(value) else 0.0
 
     def _visible(self, seconds: float) -> bool:
         return self._left() <= seconds <= self._left() + self._span()
@@ -321,14 +349,23 @@ class Waveform(QWidget):
             self._bg = self._build_background()
             self._bg_for = (self.width(), self.height(), ratio)
         painter = QPainter(self)
-        painter.drawPixmap(0, 0, self._bg)
-        height = self.height()
-        painter.setPen(QPen(_tint("wave_playhead"), 1))
-        painter.drawLine(int(self._s_to_x(self.playhead_s)), 0,
-                         int(self._s_to_x(self.playhead_s)), height)
-        painter.setPen(QPen(_tint("wave_cursor"), 1, Qt.DashLine))
-        painter.drawLine(int(self._s_to_x(self.cursor_s)), 0,
-                         int(self._s_to_x(self.cursor_s)), height)
+        try:
+            painter.drawPixmap(0, 0, self._bg)
+            height = self.height()
+            width = self.width()
+            if self.duration_s <= 0:
+                return
+            for seconds, pen in (
+                    (self.playhead_s, QPen(_tint("wave_playhead"), 1)),
+                    (self.cursor_s, QPen(_tint("wave_cursor"), 1, Qt.DashLine))):
+                x = self._s_to_x(seconds)
+                if not math.isfinite(x) or x < -1 or x > width + 1:
+                    continue
+                painter.setPen(pen)
+                x = max(0, min(width, int(x)))
+                painter.drawLine(x, 0, x, height)
+        finally:
+            painter.end()
 
     def _build_background(self):
         """波形、字幕条与卡片带只在文档/尺寸变化时重画；走带时只叠播放头。"""
@@ -717,6 +754,7 @@ class MainWindow(QMainWindow):
         self._host_seen_count = 0
         self._host_pending = None
         self._host_pending_matches: list = []
+        self._host_pending_migration: dict = {}
         self._host_dismissed = ""
         self._host_poll_ticks = 0
         self._switching_document = False
@@ -773,6 +811,10 @@ class MainWindow(QMainWindow):
         self.act_new_document.setToolTip(T("新建字幕文档并绑定当前宿主时间线"))
         self.act_new_document.triggered.connect(self.new_subtitle_document)
         self.addAction(self.act_new_document)
+        self.act_duplicate_document = QAction(T("复制当前字幕为新项目…"), self)
+        self.act_duplicate_document.setToolTip(T("复制当前字幕内容为新项目，不携带发布记录"))
+        self.act_duplicate_document.triggered.connect(self.duplicate_document_as_new)
+        self.addAction(self.act_duplicate_document)
         self.act_save = QAction(T("保存"), self)
         self.act_save.setShortcut(QKeySequence.Save)
         self.act_save.triggered.connect(lambda: self.save_document())
@@ -845,6 +887,7 @@ class MainWindow(QMainWindow):
             self.act_media: ("document-open",),
             self.act_open: ("document-open-recent", "document-open"),
             self.act_new_document: ("document-new", "document-save-as"),
+            self.act_duplicate_document: ("edit-copy", "document-save-as"),
             self.act_save: ("document-save",),
             self.act_undo: ("edit-undo",),
             self.act_redo: ("edit-redo",),
@@ -1109,10 +1152,15 @@ class MainWindow(QMainWindow):
         menus.setAttribute(Qt.WA_StyledBackground, True)
         file_menu = menus.addMenu(T("文件"))
         file_menu.addAction(self.act_new_document)
+        file_menu.addAction(self.act_duplicate_document)
         file_menu.addSeparator()
         file_menu.addAction(self.act_sync)
         file_menu.addAction(self.act_media)
         file_menu.addAction(self.act_open)
+        self.recent_menu = file_menu.addMenu(T("最近字幕文档"))
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        self.file_docs_menu = file_menu.addMenu(T("同工程字幕文档"))
+        self.file_docs_menu.aboutToShow.connect(self._fill_host_docs_menu)
         file_menu.addAction(self.act_fetch_doc)
         file_menu.addAction(T("对账当前稿件"), lambda: self.check_manuscript(False))
         file_menu.addSeparator()
@@ -2349,6 +2397,12 @@ class MainWindow(QMainWindow):
         self.host_banner_label = QLabel("", self.host_banner)
         self.host_banner_label.setWordWrap(True)
         banner_row.addWidget(self.host_banner_label, 1)
+        self.host_banner_migrate = QPushButton(T("迁移当前文档"), self.host_banner)
+        self.host_banner_migrate.setToolTip(
+            T("把当前字幕文档的宿主绑定迁移到重命名后的工程/时间线"))
+        self.host_banner_migrate.clicked.connect(self._host_banner_migrate_clicked)
+        self.host_banner_migrate.hide()
+        banner_row.addWidget(self.host_banner_migrate)
         self.host_banner_open = QPushButton(T("打开已有文档"), self.host_banner)
         self.host_banner_open.setToolTip(T("打开当前宿主时间线已有的字幕文档"))
         self.host_banner_open.clicked.connect(self._host_banner_open_clicked)
@@ -2494,6 +2548,7 @@ class MainWindow(QMainWindow):
         self.frame_count = 0
         self._host_pending = None
         self._host_pending_matches = []
+        self._host_pending_migration = {}
         self._host_dismissed = ""
         if hasattr(self, "wave"):
             self.wave.set_media(None, media.RATE, 0.0, "")
@@ -2505,6 +2560,225 @@ class MainWindow(QMainWindow):
         self.set_lens("timing")
         self._refresh_all()
         self._refresh_host_banner()
+
+    def _remember_recent_document(self, path: str) -> None:
+        target = projectbind.norm_path(path)
+        if not target:
+            return
+        try:
+            data = settings.load()
+            raw = data.get("recent_docs") if isinstance(data, dict) else []
+            existing = [str(item) for item in (raw or [])
+                        if isinstance(item, str) and item]
+            paths = [item for item in existing
+                     if projectbind.path_key(item) != projectbind.path_key(target)
+                     and os.path.isfile(item)]
+            paths.insert(0, target)
+            settings.save({"recent_docs": paths[:10]})
+        except (OSError, ValueError):
+            pass
+
+    def _forget_recent_document(self, path: str) -> None:
+        try:
+            data = settings.load()
+            raw = data.get("recent_docs") if isinstance(data, dict) else []
+            paths = [str(item) for item in (raw or [])
+                     if isinstance(item, str) and item
+                     and projectbind.path_key(item) != projectbind.path_key(path)]
+            settings.save({"recent_docs": paths[:10]})
+        except (OSError, ValueError):
+            pass
+
+    def _fill_recent_menu(self) -> None:
+        menu = getattr(self, "recent_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        data = settings.load()
+        raw = data.get("recent_docs") if isinstance(data, dict) else []
+        paths = [str(item) for item in (raw or []) if isinstance(item, str) and item]
+        if not paths:
+            action = menu.addAction(T("暂无最近字幕文档"))
+            action.setEnabled(False)
+            return
+        current_key = projectbind.path_key(self.document.path) if self.document.path else ""
+        for path in paths[:8]:
+            exists = os.path.isfile(path)
+            name = os.path.basename(path) or path
+            prefix = "● " if current_key and projectbind.path_key(path) == current_key else ""
+            suffix = "" if exists else T("（缺失）")
+            action = menu.addAction(prefix + name + suffix)
+            action.setToolTip(path)
+            if exists:
+                action.triggered.connect(
+                    lambda _checked=False, value=path: self._open_recent_document(value))
+            else:
+                action.setEnabled(False)
+
+    def _open_recent_document(self, path: str) -> None:
+        if not os.path.isfile(path):
+            self._forget_recent_document(path)
+            QMessageBox.warning(self, T("最近字幕文档"),
+                                T("文件不存在：%s") % path)
+            return
+        if self.document.path and projectbind.path_key(path) \
+                == projectbind.path_key(self.document.path):
+            self.statusBar().showMessage(T("当前已打开该字幕文档"))
+            return
+        self._open_document_path(path, confirm=True, prepare=True)
+
+    def _fill_host_docs_menu(self) -> None:
+        menu = getattr(self, "file_docs_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        identity = self._host_identity or self._host_identity_snapshot()
+        if not identity:
+            action = menu.addAction(T("连接宿主并打开工程后可用"))
+            action.setEnabled(False)
+            return
+        binding = identity.get("binding") or {}
+        path = binding.get("path") or ""
+        if not path:
+            action = menu.addAction(T("宿主工程尚未保存"))
+            action.setEnabled(False)
+            return
+        rows = []
+        seen = set()
+        legacy = projectbind.legacy_sidecar(path)
+        for candidate in projectbind.sibling_candidates(path):
+            key = projectbind.path_key(candidate)
+            if key in seen:
+                continue
+            host = projectbind.read_host(candidate)
+            if host:
+                if not projectbind.same_project(host, binding):
+                    continue
+                timeline_name = host.get("timeline") or T("未指定")
+            else:
+                if key != projectbind.path_key(legacy):
+                    continue
+                timeline_name = T("未绑定旧文档")
+            seen.add(key)
+            rows.append((timeline_name, os.path.basename(candidate), candidate))
+        rows.sort(key=lambda item: (item[0].casefold(), item[1].casefold()))
+        if not rows:
+            action = menu.addAction(T("同工程暂无字幕文档"))
+            action.setEnabled(False)
+            return
+        current_key = projectbind.path_key(self.document.path) if self.document.path else ""
+        for timeline_name, name, candidate in rows:
+            prefix = "● " if current_key and projectbind.path_key(candidate) == current_key else ""
+            action = menu.addAction(prefix + T("%s · %s") % (timeline_name, name))
+            action.setToolTip(candidate)
+            action.triggered.connect(
+                lambda _checked=False, value=candidate:
+                self._open_host_document_path(value))
+
+    def _open_host_document_path(self, path: str) -> None:
+        if self.document.path and projectbind.path_key(path) \
+                == projectbind.path_key(self.document.path):
+            self.statusBar().showMessage(T("当前已打开该字幕文档"))
+            return
+        self._open_document_path(path, confirm=True, prepare=True)
+
+    def _sanitize_document_copy(self, clone) -> None:
+        """复制当前内容为新项目：保留字幕/卡片/段落/样式，清空发布记录与宿主轨道。"""
+        clone.anchor_published = -1
+        clone.retired = []
+        clone.static_clips = []
+        clone.static_sig = ""
+        clone.aux_clips = []
+        clone.aux_sig = ""
+        clone.nameplate_clips = []
+        clone.nameplate_sig = ""
+        clone.plate_clips = []
+        clone.plate_track = ""
+        clone.plate_owners = {}
+        clone.nameplate_track = ""
+        clone.card_clips = []
+        clone.tracks = []
+        clone.api = {}
+        for cue in clone.cues:
+            cue.clip = 0
+            cue.layer = 0
+            cue.block = 0
+            cue.pub = None
+        for card in clone.cards:
+            card.clip_ids = []
+            card.sig = ""
+            card.track = ""
+
+    def duplicate_document_as_new(self) -> bool:
+        """文件 → 复制当前字幕为新项目。"""
+        if not (self.document.cues or self.document.cards):
+            self.statusBar().showMessage(T("当前文档无内容可复制"))
+            return False
+        if not self._confirm_discard():
+            return False
+        identity = self._fresh_host_identity()
+        binding = projectbind.normalize_binding((identity or {}).get("binding") or {})
+        target = ""
+        if binding:
+            path = binding.get("path") or ""
+            timeline_name = (identity or {}).get("timeline") \
+                or binding.get("timeline") or ""
+            target = projectbind.sidecar_path(
+                path, timeline_name, self._host_timelines or 1) if path else ""
+            if target:
+                target = projectbind.unique_sidecar(target)
+        else:
+            base = self.document.path or docmod.default_doc_path(self.document.media)
+            if base.endswith(projectbind.DOC_SUFFIX):
+                base = base[:-len(projectbind.DOC_SUFFIX)]
+            default = projectbind.unique_sidecar(base + projectbind.DOC_SUFFIX)
+            target, _ = QFileDialog.getSaveFileName(
+                self, T("复制当前字幕为新项目"), default,
+                "titlefx cues (*.titlefx.json)")
+            if not target:
+                return False
+        clone = copy.deepcopy(self.document)
+        self._sanitize_document_copy(clone)
+        clone.host = binding
+        clone.path = target
+        if binding:
+            clone.source = "timeline"
+            clone.media = ""
+        self._adopt_document(clone)
+        if not binding:
+            try:
+                self.document.save(target)
+            except (OSError, ValueError) as error:
+                QMessageBox.critical(self, T("保存失败"), "%s" % error)
+                return False
+            self.dirty = False
+            self._remember_recent_document(target)
+            self._load_cached_media_or_message(self.document)
+            self._update_title()
+            self.statusBar().showMessage(
+                T("已复制为新项目「%s」") % os.path.basename(target))
+            return True
+        ok = self.take_timeline(quiet=True)
+        if ok:
+            self.statusBar().showMessage(
+                T("已复制为新项目「%s」") % os.path.basename(target))
+            return True
+        reason = self.statusBar().currentMessage()
+        if target:
+            try:
+                self.document.save(target)
+                self.dirty = False
+                self._remember_recent_document(target)
+            except (OSError, ValueError) as error:
+                QMessageBox.critical(self, T("保存失败"), "%s" % error)
+                return False
+        if reason:
+            self.statusBar().showMessage(
+                T("已复制为新项目「%s」；%s") % (os.path.basename(target), reason))
+        else:
+            self.statusBar().showMessage(
+                T("已复制为新项目「%s」") % os.path.basename(target))
+        return True
 
     def _confirm_discard(self) -> bool:
         """换文档/关窗前确认：有改动就先问，不静默丢掉。"""
@@ -2679,8 +2953,10 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, T("保存失败"), "%s" % error)
             return False
         self.dirty = False
+        self._remember_recent_document(saved)
         self._host_pending = None
         self._host_pending_matches = []
+        self._host_pending_migration = {}
         self._refresh_host_banner()
         self._update_title()
         self.statusBar().showMessage(T("已另存副本 %s") % saved)
@@ -2738,6 +3014,7 @@ class MainWindow(QMainWindow):
         if note:
             message += "；" + note
         self.statusBar().showMessage(message)
+        self._remember_recent_document(path)
         return True
 
     def _prepare_opened_document(self, document) -> str:
@@ -2762,6 +3039,7 @@ class MainWindow(QMainWindow):
             self._host_pending = identity
             self._host_pending_matches = self._matching_host_docs(
                 identity, exclude=document.path)
+            self._host_pending_migration = {}
             self._host_dismissed = ""
             self._refresh_host_banner()
             self._load_cached_media_or_message(document)
@@ -2796,6 +3074,7 @@ class MainWindow(QMainWindow):
                         self._load_cached_media_or_message(document)
                         return ""
                     self.dirty = False
+                    self._remember_recent_document(path)
                     self._refresh_all()
                 else:
                     document.host = projectbind.normalize_binding(binding)
@@ -2820,6 +3099,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, T("保存失败"), "%s" % error)
             return ""
         self.dirty = False
+        self._remember_recent_document(saved)
         self.statusBar().showMessage(T("已保存 %s") % saved)
         return saved
 
@@ -3023,6 +3303,7 @@ class MainWindow(QMainWindow):
             try:
                 self.document.save()
                 self.dirty = False
+                self._remember_recent_document(self.document.path)
                 note += T("；文档：%s") % os.path.basename(self.document.path)
             except OSError:
                 pass
@@ -3245,6 +3526,8 @@ class MainWindow(QMainWindow):
                 self.style_box.setCurrentIndex(index)
             self._update_template_actions()
             self.act_save_snippet.setEnabled(bool(self.document.cues))
+            self.act_duplicate_document.setEnabled(
+                bool(self.document.cues or self.document.cards))
             self._sync_language_actions()
             self.card_panel.set_document(self.document)
             self._apply_columns()
@@ -5317,6 +5600,7 @@ class MainWindow(QMainWindow):
         self._host_seen_count = 0
         self._host_pending = None
         self._host_pending_matches = []
+        self._host_pending_migration = {}
         self._host_dismissed = ""
         self._host_poll_ticks = 0
         self._refresh_host_banner()
@@ -5360,7 +5644,10 @@ class MainWindow(QMainWindow):
         if not binding:
             return {}
         identity = projectbind.identity_from_binding(binding, name=name, fps=fps)
-        return identity if identity else {}
+        if not identity:
+            return {}
+        identity["timelines"] = int(self._host_timelines or 0)
+        return identity
 
     def _matching_host_docs(self, identity, exclude=None) -> list:
         binding = (identity or {}).get("binding") or {}
@@ -5404,6 +5691,7 @@ class MainWindow(QMainWindow):
             self._host_seen_count = 0
             self._host_pending = None
             self._host_pending_matches = []
+            self._host_pending_migration = {}
             self._host_dismissed = ""
             if self.document.host and projectbind.mismatch(
                     self.document.host, identity.get("binding") or {}):
@@ -5417,6 +5705,7 @@ class MainWindow(QMainWindow):
             if self._host_pending and self._host_pending.get("key") != key:
                 self._host_pending = None
                 self._host_pending_matches = []
+                self._host_pending_migration = {}
             self._refresh_host_banner()
             return
         if confirm:
@@ -5430,6 +5719,7 @@ class MainWindow(QMainWindow):
             ready = self._host_seen_count >= 2
         if not ready:
             return
+        migration = self._rename_migration(old, identity)
         self._host_identity = identity
         self._host_seen_key = None
         self._host_seen_count = 0
@@ -5438,10 +5728,60 @@ class MainWindow(QMainWindow):
         if projectbind.matches(self.document.host or {}, identity.get("binding") or {}):
             self._host_pending = None
             self._host_pending_matches = []
+            self._host_pending_migration = {}
         else:
             self._host_pending = identity
             self._host_pending_matches = self._matching_host_docs(identity)
+            self._host_pending_migration = migration
         self._refresh_host_banner()
+
+    def _rename_migration(self, old: dict, new: dict) -> dict:
+        """检测同一工程/时间线改名（没有稳定 timeline id 时的保守可迁移情形）。"""
+        if not old or not new or not self.document.host:
+            return {}
+        old_binding = projectbind.normalize_binding(old.get("binding") or {})
+        new_binding = projectbind.normalize_binding(new.get("binding") or {})
+        if not old_binding or not new_binding:
+            return {}
+        if not projectbind.matches(self.document.host, old_binding):
+            return {}
+        old_path = old_binding.get("path") or ""
+        new_path = new_binding.get("path") or ""
+        if not old_path or not new_path:
+            return {}
+        old_timelines = int(old.get("timelines") or 0)
+        new_timelines = int(new.get("timelines") or 0)
+        old_timeline = old_binding.get("timeline") or ""
+        new_timeline = new_binding.get("timeline") or ""
+        if projectbind.path_key(old_path) == projectbind.path_key(new_path):
+            if old_timeline and new_timeline \
+                    and old_timeline.strip().casefold() != new_timeline.strip().casefold() \
+                    and old_timelines <= 1 and new_timelines <= 1:
+                target = self.document.path
+                return {"kind": "timeline", "binding": new_binding,
+                        "target": target}
+            return {}
+        if old_timeline.strip().casefold() != new_timeline.strip().casefold():
+            return {}
+        if old_timelines > 1 or new_timelines > 1:
+            return {}
+        old_dir = os.path.dirname(projectbind.norm_path(old_path))
+        new_dir = os.path.dirname(projectbind.norm_path(new_path))
+        if not old_dir or old_dir != new_dir:
+            return {}
+        if os.path.exists(projectbind.norm_path(old_path)):
+            return {}
+        doc_dir = os.path.dirname(projectbind.norm_path(self.document.path)) \
+            if self.document.path else ""
+        if not doc_dir or doc_dir != new_dir:
+            return {}
+        target = projectbind.sidecar_path(new_path, new_timeline, new_timelines or 1)
+        if target and self.document.path \
+                and projectbind.path_key(target) != projectbind.path_key(self.document.path) \
+                and os.path.exists(target):
+            return {}
+        return {"kind": "project", "binding": new_binding,
+                "target": target or self.document.path}
 
     def _style_host_banner(self) -> None:
         if not hasattr(self, "host_banner"):
@@ -5465,6 +5805,7 @@ class MainWindow(QMainWindow):
         if projectbind.matches(self.document.host or {}, pending.get("binding") or {}):
             self._host_pending = None
             self._host_pending_matches = []
+            self._host_pending_migration = {}
             self.host_banner.hide()
             return
         if QApplication.activeModalWidget() not in (None, self) \
@@ -5479,6 +5820,8 @@ class MainWindow(QMainWindow):
             text += "\n" + T("当前字幕文档属于工程「%s」· 时间线「%s」") % (
                 old.get("project") or T("未命名"), old.get("timeline") or T("未指定"))
         self.host_banner_label.setText(text)
+        migration = self._host_pending_migration or {}
+        self.host_banner_migrate.setVisible(bool(migration))
         matches = self._host_pending_matches
         if matches:
             self.host_banner_open.setText(T("打开已有文档（%s）")
@@ -5495,6 +5838,57 @@ class MainWindow(QMainWindow):
         if not matches:
             return
         self._open_document_path(matches[0]["path"], confirm=True, prepare=True)
+
+    def _host_banner_migrate_clicked(self) -> bool:
+        plan = self._host_pending_migration or {}
+        binding = projectbind.normalize_binding(plan.get("binding") or {})
+        if not binding:
+            return False
+        old_path = self.document.path
+        target = plan.get("target") or old_path or ""
+        target = projectbind.norm_path(target) if target else ""
+        if target and old_path \
+                and projectbind.path_key(target) != projectbind.path_key(old_path) \
+                and os.path.exists(target):
+            QMessageBox.warning(
+                self, T("迁移当前文档"),
+                T("目标字幕文档已存在：%s。\n未覆盖；请另存副本或先移动现有文件。") % target)
+            return False
+        previous_host = copy.deepcopy(self.document.host)
+        previous_path = self.document.path
+        self.document.host = binding
+        try:
+            if target and projectbind.path_key(target) != projectbind.path_key(old_path or ""):
+                self.document.path = target
+                self.document.save(target)
+                if old_path and old_path.endswith(projectbind.DOC_SUFFIX) \
+                        and os.path.isfile(old_path):
+                    try:
+                        os.remove(old_path)
+                    except OSError:
+                        pass
+            elif old_path:
+                self.document.path = target or old_path
+                self.document.save()
+            else:
+                self.dirty = True
+            self.dirty = False
+        except (OSError, ValueError) as error:
+            self.document.host = previous_host
+            self.document.path = previous_path
+            QMessageBox.critical(self, T("保存失败"), "%s" % error)
+            return False
+        self._host_pending = None
+        self._host_pending_matches = []
+        self._host_pending_migration = {}
+        self._host_dismissed = ""
+        if self.document.path:
+            self._remember_recent_document(self.document.path)
+        self._refresh_host_banner()
+        self._update_title()
+        self.statusBar().showMessage(
+            T("已迁移当前字幕文档到「%s」") % self._host_binding_label(binding))
+        return True
 
     def _host_banner_later_clicked(self) -> None:
         pending = self._host_pending

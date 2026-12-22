@@ -615,6 +615,15 @@ cd .. && python3 pack.py               # dist/：插件 .kkplugin + keytitler-ti
   多时间线旧文档提示绑定/另存时间线文档/保持未绑定。发布/模板/片段/插件零契约改动；新增
   `test_projectbind / test_new_subtitle_document / test_host_switch_guards`（+46 断言），自检 1199→**1245** 全绿；
   `en.json` 增补 39 条新文案（保留原键顺序，新键追加）。
+- 2026-12-22 崩溃修复 + P2（文档管理与迁移）：修复两个均有数据的时间线切换时崩溃——`Waveform.set_media`
+  换文档/换音频把 `playhead_s / cursor_s` 清零并规范时长，`_s_to_x` 对 0 时长/非法值返回 0，
+  `paintEvent` 只画落在画布内的播放头/光标并用 `finally` 结束 painter（旧走带位置在 0 时长下放大成天文坐标，
+  `libshiboken Overflow` → SIGSEGV）。P2：文件菜单加「最近字幕文档 / 同工程字幕文档」动态子菜单
+  （settings 记最近 10 条、缺失置灰，同工程按当前宿主工程列出 sidecar、当前项 `●`）、
+  「复制当前字幕为新项目…」（深拷贝内容、清空发布/宿主状态、绑定当前宿主自动仅同步音频或离线另存）、
+  工程/时间线改名切换条加「迁移当前文档」（保守判定单时间线或同目录+旧工程文件已不存在，改绑/搬 sidecar）。
+  新增 `test_p2_document_management`、扩 `test_projectbind / test_waveform_view / test_new_subtitle_document`；
+  自检 1245→**1264** 全绿（+19），`en.json` 再补 20 条新文案。
 - 关键入口：
   - `timing/titlefx_timing/timeline.py`：`Timeline.single_file / offline`、`compat_problem`；
   - `timing/titlefx_timing/ui.py`：`TASK_ORDER / task_buttons / card_task_button`、

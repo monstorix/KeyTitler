@@ -7,7 +7,7 @@
 > 2. 文档支持**可选宿主绑定**（宿主工程路径/名称 + 活动时间线），sidecar 命名在单时间线保持兼容、多时间线按时间线区分；
 > 3. 轮询发现宿主切换时给非模态切换条（打开已有 / 新建字幕文档 / 暂不切换），并在同步、打开文档、发布处加**绑定一致性守卫**。
 
-> 研判基线自检 1199 项全绿；已于 2026-12-22 按推荐落地（P0+P1，见 §7），自检 1245 项全绿。
+> 研判基线自检 1199 项全绿；已于 2026-12-22 按推荐落地 P0+P1+P2（见 §7），自检 1264 项全绿。
 
 ## 1. 现状：有“打开”，没有“新建”，也没有宿主绑定
 
@@ -211,7 +211,7 @@
 
 ## 7. 实施状态（2026-12-22）
 
-已按上述推荐落地 P0 与 P1，未改动发布器、模板、片段库与插件契约；自检 1199 → **1245** 全绿（+46）。
+已按上述推荐落地 P0、P1 与 P2，未改动发布器、模板、片段库与插件契约；自检 1199 → **1264** 全绿（+65）。
 
 - **绑定与命名**：新增 `timing/titlefx_timing/projectbind.py`（纯逻辑）；`Document` 增加可选 `host` 字段
   （空时不写入 JSON，旧文档按未绑定载入）；`timeline.Timeline` 增加 `name / active_timeline`。
@@ -226,5 +226,13 @@
   暂不切换后同身份不重复弹出。
 - **守卫**：`take_timeline` / `sync_timeline` / `open_document` / `do_publish` 均做绑定一致性与切换中 cut 过期校验；
   跨工程选「新建字幕文档」或「另存副本后继续」，取消不改旧 sidecar；`_audio_cache_path` 按文档路径/绑定唯一化。
-- **测试**：`test_projectbind`、`test_new_subtitle_document`、`test_host_switch_guards` 共 46 项断言；
-  中英目录 `en.json` 增补 39 条新文案，界面文案风格守卫通过。
+- **P2（文档管理与迁移）**：文件菜单新增「最近字幕文档」与「同工程字幕文档」两个动态子菜单
+  （`settings.ui.json` 记录最近 10 条，缺失项置灰并可清理；同工程菜单列出当前宿主工程下的 sidecar，当前项标 `●`）；
+  新增「复制当前字幕为新项目…」（复制字幕/卡片/段落/样式偏好，清空 `clip/pub/retired/tracks/plate/api/card_clip_ids` 等发布与宿主状态，
+  绑定当前宿主并自动仅同步音频或离线另存）；宿主工程/时间线改名时切换条提供「迁移当前文档」（单时间线或同目录、旧工程文件已不存在的保守判定），
+  迁移后重写绑定、工程改名时同时搬移 sidecar 文件名。
+- **崩溃修复**：`Waveform.set_media` 换文档/换音频时把 `playhead_s / cursor_s` 清零并规范时长，
+  `_s_to_x` 对 0 时长与非法值返回 0，`paintEvent` 只绘制落在画布范围内的播放头/光标并 `finally` 结束 painter，
+  避免“两个均有数据的时间线切换”时旧走带位置在 0 时长下放大成天文坐标导致 `libshiboken Overflow` 与 SIGSEGV。
+- **测试**：`test_projectbind`、`test_new_subtitle_document`、`test_host_switch_guards`、`test_p2_document_management`
+  与 `test_waveform_view` 扩展共 +65 断言；中英目录 `en.json` 累计增补 59 条新文案，界面文案风格守卫通过。

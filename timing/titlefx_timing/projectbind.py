@@ -199,6 +199,21 @@ def matches(binding, current) -> bool:
     return bool(_binding_labels(left) & _binding_labels(right))
 
 
+def same_project(binding, current) -> bool:
+    """两个绑定是否指向同一宿主工程（不看时间线；同目录按工程名回退）。"""
+    left = normalize_binding(binding)
+    right = normalize_binding(current)
+    if not left or not right:
+        return False
+    left_path = left.get("path") or ""
+    right_path = right.get("path") or ""
+    if left_path and right_path:
+        if path_key(left_path) == path_key(right_path):
+            return True
+        return bool(_binding_labels(left) & _binding_labels(right))
+    return bool(_binding_labels(left) & _binding_labels(right))
+
+
 def is_moved_binding(binding, current, document_path="") -> bool:
     """候选 sidecar 与当前工程同目录且工程名一致（宿主工程搬过目录）。"""
     left = normalize_binding(binding)

@@ -512,6 +512,18 @@ cd .. && python3 pack.py               # dist/: plugin .kkplugin + keytitler-tim
   save as timeline document or stay unbound. Publish/templates/snippets/plugin contracts untouched; new
   `test_projectbind / test_new_subtitle_document / test_host_switch_guards` (+46 assertions), self-tests
   1199→**1245** all green; `en.json` gains 39 new entries (original key order preserved, new keys appended).
+- 2026-12-22 crash fix + P2 (document management and migration): fixed the crash when switching between two
+  timelines that both have content — `Waveform.set_media` now resets `playhead_s / cursor_s` and normalizes duration
+  on document/media swap, `_s_to_x` returns 0 for zero-duration/invalid values, and `paintEvent` only draws
+  playhead/cursor lines inside the canvas and ends the painter in `finally` (a stale playhead at zero duration used to
+  blow up into an astronomical coordinate → `libshiboken Overflow` → SIGSEGV). P2 adds File menu submenus
+  "Recent Subtitle Documents / Subtitle Documents in This Project" (settings keeps the last 10, missing entries are
+  greyed out, current project docs list sidecars with `●` for the active one), "Duplicate Current Subtitles as New
+  Project…" (deep-copies content, clears publish/host state, binds current host and syncs audio only, or Save As when
+  offline), and a "Migrate Current Document" banner button for project/timeline renames (conservative single-timeline
+  or same-directory + old project file gone heuristic; rewrites binding and moves the sidecar filename on project
+  rename). Added `test_p2_document_management` and extended `test_projectbind / test_waveform_view /
+  test_new_subtitle_document`; self-tests 1245→**1264** all green (+19); `en.json` gains 20 more entries.
 - Key entry points:
   - `timing/titlefx_timing/timeline.py`: `Timeline.single_file / offline`, `compat_problem`;
   - `timing/titlefx_timing/ui.py`: `TASK_ORDER / task_buttons / card_task_button`, `DARK_PAGE_QSS / DARK_CHROME_QSS / DARK_MENU_QSS`, `rail / inspector_panel / timeline_page`, `params_page` (hidden by default, shown with Document Settings), `begin_cue_run / _show_cue_list_compact / edit_current_text`, `cue_len_spin / _cue_len_changed / cue_start_spin / cue_end_spin / _meta_changed`, `zoom_to_selection`, `_assign_icon / _refresh_icons / _refresh_theme / _theme_changed / theme_box`, `_inspector_toggled / _hide_inspector_by_user / _inspector_auto / _cue_running`, `program_page / program_stack / _set_program_mode / _program_view_changed`, `publish_scope_box / _set_publish_scope / _publish_scope_all`, `context_label / _update_context_strip / _pending_bottom`, `review_tree / _refresh_conflict_tab / _review_section / _review_child / _review_focus`, `insert_type_menu / _fill_card_template_menu / card_fields_button`, `show_shortcuts / _fill_shortcuts / empty_hint / _sync_empty_hint`, `slot_aux_spin / slot_overlay_spin / slot_fullscreen_spin / _slot_changed / _reset_slot_defaults / _update_slot_summary`, `open_document_settings / act_document_settings`;
